@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ scene.title }} · {{ world.name }}{% endblock %}
+{% block body %}
+<p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+
+<section class="card">
+  <form method="post" action="/worlds/{{ world.id }}/scenes/{{ scene.id }}/state" class="grid">
+    <label>Location<input name="location" value="{{ scene.location }}"></label>
+    <label>Time<input name="time" value="{{ scene.time }}"></label>
+    <label>Agenda<textarea name="agenda" rows="2">{{ scene.agenda }}</textarea></label>
+    <button>Update state</button>
+  </form>
+</section>
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<article class="transcript">
+{% for m in messages %}
+  <div class="msg {{ m.role }}">{{ m.content }}</div>
+{% endfor %}
+</article>
+
+<form method="post" action="/worlds/{{ world.id }}/scenes/{{ scene.id }}/message" class="card">
+  <textarea name="content" rows="5" autofocus></textarea>
+  <button>Send</button>
+</form>
+
+<details class="card">
+  <summary>World entities ({{ entities|length }})</summary>
+  <ul class="list">
+  {% for e in entities %}
+    <li><span class="muted">{{ e.kind }}</span> <strong>{{ e.name }}</strong> — {{ e.content }}</li>
+  {% endfor %}
+  </ul>
+</details>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Prompt · {{ world.name }}{% endblock %}
+{% block body %}
+<p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+{% if saved %}<p class="ok">Saved.</p>{% endif %}
+
+<form method="post" action="/worlds/{{ world.id }}/prompt">
+  <section class="card">
+    <h1>Prompt assembly</h1>
+    <p class="muted">Tokens: {{ '{{world_name}}' }} {{ '{{world_description}}' }} {{ '{{world_tone}}' }} {{ '{{world_rules}}' }} {{ '{{scene_location}}' }} {{ '{{scene_time}}' }} {{ '{{scene_agenda}}' }}</p>
+    {% for s in sections %}
+      <fieldset>
+        <legend>
+          <label class="inline">
+            <input type="checkbox" name="enabled_{{ s.id }}" {% if s.enabled %}checked{% endif %}>
+            Section {{ loop.index }}
+          </label>
+        </legend>
+        <input name="title_{{ s.id }}" value="{{ s.title }}">
+        <textarea name="content_{{ s.id }}" rows="5">{{ s.content }}</textarea>
+      </fieldset>
+    {% endfor %}
+    <button>Save sections</button>
+  </section>
+
+  <section class="card">
+    <h2>Full override</h2>
+    <label class="inline">
+      <input type="checkbox" name="use_raw_prompt" {% if world.use_raw_prompt %}checked{% endif %}>
+      Use this instead of the sections above
+    </label>
+    <textarea name="raw_prompt" rows="24" placeholder="Paste your full system prompt here.">{{ world.raw_prompt }}</textarea>
+    <button>Save override</button>
+  </section>
+</form>
+{% endblock %}

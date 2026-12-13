@@ -1,0 +1,322 @@
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import db, llm
+from .prompt import assemble
+
+BASE = Path(__file__).parent
+
+app = FastAPI(title="Worldkeeper")
+templates = Jinja2Templates(directory=str(BASE / "templates"))
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+
+
+class AuthGate:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        if path.startswith("/login") or path.startswith("/static"):
+            return await self.app(scope, receive, send)
+        if not Request(scope).session.get("auth"):
+            response = RedirectResponse("/login", status_code=303)
+            return await response(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(AuthGate)
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.environ.get("SECRET_KEY", "dev-secret-change-me"),
+)
+
+
+@app.on_event("startup")
+def startup():
+    db.init_db()
+
+
+def page(request, name, **ctx):
+    return templates.TemplateResponse(request, name, ctx)
+
+
+def world_or_404(conn, world_id):
+    world = db.one(conn.execute("SELECT * FROM world WHERE id = ?", (world_id,)))
+    if not world:
+        raise HTTPException(404)
+    return world
+
+
+def scene_or_404(conn, world_id, scene_id):
+    scene = db.one(
+        conn.execute(
+            "SELECT * FROM scene WHERE id = ? AND world_id = ?", (scene_id, world_id)
+        )
+    )
+    if not scene:
+        raise HTTPException(404)
+    return scene
+
+
+@app.get("/login")
+def login_form(request: Request):
+    return page(request, "login.html", error=None)
+
+
+@app.post("/login")
+def login(request: Request, password: str = Form("")):
+    if password != os.environ.get("APP_PASSWORD", "changeme"):
+        return page(request, "login.html", error="Wrong password.")
+    request.session["auth"] = True
+    return RedirectResponse("/", status_code=303)
+
+
+@app.post("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", status_code=303)
+
+
+@app.get("/")
+def index(request: Request):
+    with db.connect() as conn:
+        worlds = db.rows(conn.execute("SELECT * FROM world ORDER BY created DESC"))
+    return page(request, "worlds.html", worlds=worlds)
+
+
+@app.post("/worlds")
+def create_world(
+    name: str = Form("Untitled"),
+    description: str = Form(""),
+    tone: str = Form(""),
+    rules: str = Form(""),
+):
+    with db.connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO world (name, description, tone, rules) VALUES (?, ?, ?, ?)",
+            (name, description, tone, rules),
+        )
+        world_id = cur.lastrowid
+        db.seed_sections(conn, world_id)
+        cur = conn.execute("INSERT INTO scene (world_id, title) VALUES (?, 'Opening')", (world_id,))
+        scene_id = cur.lastrowid
+    return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+
+
+@app.get("/worlds/{world_id}")
+def world_detail(request: Request, world_id: int):
+    with db.connect() as conn:
+        world = world_or_404(conn, world_id)
+        entities = db.rows(
+            conn.execute("SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,))
+        )
+        scenes = db.rows(
+            conn.execute("SELECT * FROM scene WHERE world_id = ? ORDER BY id DESC", (world_id,))
+        )
+    return page(request, "world.html", world=world, entities=entities, scenes=scenes)
+
+
+@app.post("/worlds/{world_id}")
+def update_world(
+    world_id: int,
+    name: str = Form("Untitled"),
+    description: str = Form(""),
+    tone: str = Form(""),
+    rules: str = Form(""),
+):
+    with db.connect() as conn:
+        world_or_404(conn, world_id)
+        conn.execute(
+            "UPDATE world SET name = ?, description = ?, tone = ?, rules = ? WHERE id = ?",
+            (name, description, tone, rules, world_id),
+        )
+    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/entities")
+def add_entity(
+    world_id: int,
+    kind: str = Form("lore"),
+    name: str = Form(...),
+    keywords: str = Form(""),
+    content: str = Form(""),
+):
+    with db.connect() as conn:
+        world_or_404(conn, world_id)
+        conn.execute(
+            "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
+            (world_id, kind, name, keywords, content),
+        )
+    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/entities/{entity_id}/delete")
+def delete_entity(world_id: int, entity_id: int):
+    with db.connect() as conn:
+        conn.execute("DELETE FROM entity WHERE id = ? AND world_id = ?", (entity_id, world_id))
+    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/scenes")
+def create_scene(world_id: int, title: str = Form("New scene")):
+    with db.connect() as conn:
+        world_or_404(conn, world_id)
+        cur = conn.execute("INSERT INTO scene (world_id, title) VALUES (?, ?)", (world_id, title))
+        scene_id = cur.lastrowid
+    return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+
+
+@app.get("/worlds/{world_id}/scenes/{scene_id}")
+def chat(request: Request, world_id: int, scene_id: int):
+    with db.connect() as conn:
+        world = world_or_404(conn, world_id)
+        scene = scene_or_404(conn, world_id, scene_id)
+        entities = db.rows(
+            conn.execute("SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,))
+        )
+        messages = db.rows(
+            conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
+        )
+    return page(
+        request, "chat.html", world=world, scene=scene, entities=entities, messages=messages, error=None
+    )
+
+
+@app.post("/worlds/{world_id}/scenes/{scene_id}/state")
+def update_state(
+    world_id: int,
+    scene_id: int,
+    location: str = Form(""),
+    time: str = Form(""),
+    agenda: str = Form(""),
+):
+    with db.connect() as conn:
+        scene_or_404(conn, world_id, scene_id)
+        conn.execute(
+            "UPDATE scene SET location = ?, time = ?, agenda = ? WHERE id = ?",
+            (location, time, agenda, scene_id),
+        )
+    return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+
+
+def make_lookup(conn, world_id):
+    def lookup(query: str):
+        like = f"%{query.strip()}%"
+        found = db.rows(
+            conn.execute(
+                "SELECT kind, name, content FROM entity WHERE world_id = ? AND "
+                "(name LIKE ? OR keywords LIKE ? OR content LIKE ?) LIMIT 8",
+                (world_id, like, like, like),
+            )
+        )
+        if not found:
+            return "No matching world entries."
+        return "\n\n".join(f"[{e['kind']}] {e['name']}\n{e['content']}" for e in found)
+
+    return lookup
+
+
+@app.post("/worlds/{world_id}/scenes/{scene_id}/message")
+async def send_message(request: Request, world_id: int, scene_id: int, content: str = Form("")):
+    content = content.strip()
+    if not content:
+        return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+
+    with db.connect() as conn:
+        world = world_or_404(conn, world_id)
+        scene = scene_or_404(conn, world_id, scene_id)
+        conn.execute(
+            "INSERT INTO message (scene_id, role, content) VALUES (?, 'user', ?)",
+            (scene_id, content),
+        )
+        sections = db.rows(
+            conn.execute(
+                "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position", (world_id,)
+            )
+        )
+        history = db.rows(
+            conn.execute("SELECT role, content FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
+        )
+
+        messages = assemble(world, scene, sections, history)
+        lookup = make_lookup(conn, world_id)
+
+        try:
+            reply = await llm.generate(messages, lookup)
+        except Exception as exc:
+            entities = db.rows(conn.execute("SELECT * FROM entity WHERE world_id = ?", (world_id,)))
+            msgs = db.rows(conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,)))
+            return page(
+                request,
+                "chat.html",
+                world=world,
+                scene=scene,
+                entities=entities,
+                messages=msgs,
+                error=f"Generation failed: {exc}",
+            )
+
+        conn.execute(
+            "INSERT INTO message (scene_id, role, content) VALUES (?, 'assistant', ?)",
+            (scene_id, reply),
+        )
+
+    return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+
+
+@app.get("/worlds/{world_id}/prompt")
+def prompt_editor(request: Request, world_id: int):
+    with db.connect() as conn:
+        world = world_or_404(conn, world_id)
+        sections = db.rows(
+            conn.execute(
+                "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position", (world_id,)
+            )
+        )
+    return page(request, "prompt.html", world=world, sections=sections, saved=False)
+
+
+@app.post("/worlds/{world_id}/prompt")
+async def save_prompt(request: Request, world_id: int):
+    form = await request.form()
+    with db.connect() as conn:
+        world = world_or_404(conn, world_id)
+        sections = db.rows(
+            conn.execute(
+                "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position", (world_id,)
+            )
+        )
+        for s in sections:
+            sid = str(s["id"])
+            conn.execute(
+                "UPDATE prompt_section SET title = ?, content = ?, enabled = ? WHERE id = ?",
+                (
+                    form.get(f"title_{sid}", s["title"]),
+                    form.get(f"content_{sid}", s["content"]),
+                    1 if form.get(f"enabled_{sid}") else 0,
+                    s["id"],
+                ),
+            )
+        conn.execute(
+            "UPDATE world SET raw_prompt = ?, use_raw_prompt = ? WHERE id = ?",
+            (
+                form.get("raw_prompt", ""),
+                1 if form.get("use_raw_prompt") else 0,
+                world_id,
+            ),
+        )
+        sections = db.rows(
+            conn.execute(
+                "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position", (world_id,)
+            )
+        )
+    return page(request, "prompt.html", world=world, sections=sections, saved=True)

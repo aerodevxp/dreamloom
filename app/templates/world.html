@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ world.name }}{% endblock %}
+{% block body %}
+<section class="card">
+  <h1>{{ world.name }}</h1>
+  <form method="post" action="/worlds/{{ world.id }}" class="grid">
+    <label>Name<input name="name" value="{{ world.name }}"></label>
+    <label>Description<textarea name="description" rows="3">{{ world.description }}</textarea></label>
+    <label>Tone<input name="tone" value="{{ world.tone }}"></label>
+    <label>Rules<textarea name="rules" rows="3">{{ world.rules }}</textarea></label>
+    <button>Save world</button>
+  </form>
+  <p><a href="/worlds/{{ world.id }}/prompt">Prompt assembly</a></p>
+</section>
+
+<section class="card">
+  <h2>Add entity</h2>
+  <form method="post" action="/worlds/{{ world.id }}/entities" class="grid">
+    <label>Kind
+      <select name="kind">
+        <option>location</option><option>faction</option><option>npc</option>
+        <option>item</option><option>lore</option><option>rule</option>
+      </select>
+    </label>
+    <label>Name<input name="name" required></label>
+    <label>Keywords<input name="keywords"></label>
+    <label>Content<textarea name="content" rows="4"></textarea></label>
+    <button>Add</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Entities</h2>
+  <table>
+  {% for e in entities %}
+    <tr>
+      <td class="muted">{{ e.kind }}</td>
+      <td><strong>{{ e.name }}</strong></td>
+      <td>{{ e.content }}</td>
+      <td>
+        <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete">
+          <button class="link">delete</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </table>
+</section>
+
+<section class="card">
+  <h2>Scenes</h2>
+  <form method="post" action="/worlds/{{ world.id }}/scenes" class="inline">
+    <input name="title" placeholder="Scene title" required>
+    <button>New scene</button>
+  </form>
+  <ul class="list">
+  {% for s in scenes %}
+    <li><a href="/worlds/{{ world.id }}/scenes/{{ s.id }}">{{ s.title }}</a></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

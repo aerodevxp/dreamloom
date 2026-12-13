@@ -1,0 +1,110 @@
+import os
+import sqlite3
+from pathlib import Path
+
+DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS world (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    tone TEXT NOT NULL DEFAULT '',
+    rules TEXT NOT NULL DEFAULT '',
+    raw_prompt TEXT NOT NULL DEFAULT '',
+    use_raw_prompt INTEGER NOT NULL DEFAULT 0,
+    created TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS entity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'lore',
+    name TEXT NOT NULL,
+    keywords TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS scene (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT 'New scene',
+    location TEXT NOT NULL DEFAULT '',
+    time TEXT NOT NULL DEFAULT '',
+    agenda TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS message (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scene_id INTEGER NOT NULL REFERENCES scene(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS prompt_section (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1
+);
+"""
+
+DEFAULT_SECTIONS = [
+    ("Role", (
+        "You are the narrator and world engine of {{world_name}}. "
+        "You run the world, not the player's character. Write in present tense, "
+        "second person for the player, and stay consistent with established canon."
+    )),
+    ("World", "{{world_description}}"),
+    ("Tone", "{{world_tone}}"),
+    ("Rules", "{{world_rules}}"),
+    ("Current scene", (
+        "Location: {{scene_location}}\n"
+        "Time: {{scene_time}}\n"
+        "Active agenda: {{scene_agenda}}"
+    )),
+    ("Retrieval discipline", (
+        "Before inventing names, places, factions or history, call lookup_world to check "
+        "what already exists. Prefer established canon over invention. If nothing is found, "
+        "invent sparingly and keep it plausible."
+    )),
+    ("Style", (
+        "Prose, not bullet lists. Concrete sensory detail. End turns at a decision point. "
+        "Never narrate the player's choices for them."
+    )),
+]
+
+
+def connect():
+    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db():
+    with connect() as conn:
+        conn.executescript(SCHEMA)
+
+
+def rows(cur):
+    return [dict(r) for r in cur.fetchall()]
+
+
+def one(cur):
+    r = cur.fetchone()
+    return dict(r) if r else None
+
+
+def seed_sections(conn, world_id):
+    for pos, (title, content) in enumerate(DEFAULT_SECTIONS):
+        conn.execute(
+            "INSERT INTO prompt_section (world_id, position, title, content, enabled) "
+            "VALUES (?, ?, ?, ?, 1)",
+            (world_id, pos, title, content),
+        )

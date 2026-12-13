@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Worldkeeper{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav>
+  <a href="/" class="brand">Worldkeeper</a>
+  <form method="post" action="/logout"><button class="link">Log out</button></form>
+</nav>
+<main>
+{% block body %}{% endblock %}
+</main>
+</body>
+</html>
