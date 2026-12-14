@@ -17,7 +17,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-speaker-colours"
+BUILD = "2026-12-14-entry-cleanup"
 
 KINDS = db.KINDS
 
@@ -722,8 +722,12 @@ async def import_commit(request: Request, world_id: int):
 
 
 @app.get("/worlds/{world_id}/crunch")
-def crunch_page(request: Request, world_id: int, done: int = 0):
-    """Propose near-duplicate entries for merging. Read-only until committed."""
+def crunch_page(request: Request, world_id: int, merged: int = 0, dropped: int = 0):
+    """Propose duplicates to merge and dead entries to drop. Read-only until committed.
+
+    Works on whatever is already in the world, so it is the only cleanup path for entries
+    that arrived before the import-time dedupe existed.
+    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         found = db.entities(conn, world_id)
@@ -732,19 +736,24 @@ def crunch_page(request: Request, world_id: int, done: int = 0):
         "crunch.html",
         world=world,
         proposals=crunch.groups(found),
+        debris=crunch.dead(found),
         scanned=len(found),
-        merged=done,
+        merged=merged,
+        dropped=dropped,
     )
 
 
 @app.post("/worlds/{world_id}/crunch")
 async def crunch_commit(request: Request, world_id: int):
+    """Apply checked groups, then drop checked dead entries."""
     form = await request.form()
     mode = "union" if form.get("mode") == "union" else "longest"
     merged = 0
+    dropped = 0
 
     with db.session() as conn:
         world_or_404(conn, world_id)
+
         i = 0
         while i < 500 and f"group_{i}" in form:
             i += 1
@@ -762,7 +771,20 @@ async def crunch_commit(request: Request, world_id: int):
             if crunch.apply(conn, keep, ids, mode):
                 merged += 1
 
-    return RedirectResponse(f"/worlds/{world_id}/crunch?done={merged}", status_code=303)
+        # After the merges, so an id that was absorbed and also listed as dead is simply
+        # already gone; deleting a missing row is a no-op.
+        dead_ids = [
+            int(x) for x in form.getlist("dead") if str(x).strip().isdigit()
+        ]
+        if dead_ids:
+            db.delete_entities(conn, dead_ids)
+            dropped = len(dead_ids)
+
+    log.info("crunch on world %s merged %d group(s), dropped %d entr(ies)",
+             world_id, merged, dropped)
+    return RedirectResponse(
+        f"/worlds/{world_id}/crunch?merged={merged}&dropped={dropped}", status_code=303
+    )
 
 
 @app.get("/worlds/{world_id}")

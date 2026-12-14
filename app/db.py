@@ -478,10 +478,17 @@ def add_entity(conn, world_id, kind, name, keywords="", content="", color=None):
     return cur.lastrowid
 
 
-def update_entity(conn, entity_id, content, keywords):
+def update_entity(conn, entity_id, content, keywords, color=None):
+    """Rewrite an entity's body. `color` is left alone when not supplied."""
+    if color is None:
+        conn.execute(
+            "UPDATE entity SET content = ?, keywords = ? WHERE id = ?",
+            (content, keywords, entity_id),
+        )
+        return
     conn.execute(
-        "UPDATE entity SET content = ?, keywords = ? WHERE id = ?",
-        (content, keywords, entity_id),
+        "UPDATE entity SET content = ?, keywords = ?, color = ? WHERE id = ?",
+        (content, keywords, color, entity_id),
     )
 
 

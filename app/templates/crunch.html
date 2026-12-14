@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Crunch entries · {{ world.name }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+<h1>Crunch entries</h1>
+
+{% if merged or dropped %}
+  <p class="ok">
+    {% if merged %}Merged {{ merged }} group{{ '' if merged == 1 else 's' }}.{% endif %}
+    {% if dropped %} Dropped {{ dropped }} dead entr{{ 'y' if dropped == 1 else 'ies' }}.{% endif %}
+  </p>
+{% endif %}
+
+<p class="muted">
+  Scanned {{ scanned }} entr{{ 'y' if scanned == 1 else 'ies' }}. Duplicates are grouped on
+  matching names plus overlapping bodies; a group spanning two kinds needs near-identical
+  bodies, so one character saved as both <code>npc</code> and <code>lore</code> still merges
+  while an NPC and a place with the same name do not. Nothing is deleted until you commit,
+  and every group keeps the survivor you pick — its kind, name and colour stay.
+</p>
+
+{% if not proposals and not debris %}
+  <p class="ok">Nothing to clean up. No near-duplicates and no dead entries.</p>
+{% else %}
+<form method="post" action="/worlds/{{ world.id }}/crunch">
+  {% if proposals %}
+  <fieldset class="card">
+    <legend>Merge mode</legend>
+    <label class="inline">
+      <input type="radio" name="mode" value="longest" checked>
+      Keep the survivor's text, drop the rest (safest)
+    </label>
+    <label class="inline">
+      <input type="radio" name="mode" value="union">
+      Keep the survivor's text and append the sentences only the others have
+    </label>
+    <p class="muted tiny">Keywords always fold in from every member, whichever mode you pick.</p>
+  </fieldset>
+
+  {% for group in proposals %}
+    {% set g = loop.index0 %}
+    <fieldset class="card{% if group.cross %} crossed{% endif %}">
+      <legend>
+        {% if group.cross %}mixed kinds · {% endif %}match {{ (group.score * 100)|round|int }}%
+      </legend>
+      {% if group.cross %}
+        <p class="muted tiny">These share a name and an almost identical body but sit under different kinds. The survivor's kind wins.</p>
+      {% endif %}
+      {% for member in group.members %}
+        <label class="inline">
+          <input type="radio" name="keep_{{ g }}" value="{{ member.id }}"{% if member.id == group.survivor.id %} checked{% endif %}>
+          <span>
+            <span class="muted">{{ member.kind }}</span>
+            <strong>{{ member.name }}</strong>
+            <span class="muted">({{ member.content|length }} chars{% if member.keywords %} · {{ member.keywords }}{% endif %})</span>
+          </span>
+        </label>
+        <input type="hidden" name="group_{{ g }}" value="{{ member.id }}">
+        <p class="muted tiny">{{ member.content }}</p>
+      {% endfor %}
+      <label class="inline"><input type="checkbox" name="skip_{{ g }}"> leave this group alone</label>
+    </fieldset>
+  {% endfor %}
+  {% endif %}
+
+  {% if debris %}
+  <fieldset class="card">
+    <legend>Dead entries ({{ debris|length }})</legend>
+    <p class="muted tiny">Tick the ones to delete. Unticked rows stay exactly as they are.</p>
+    {% for d in debris %}
+      <label class="inline">
+        <input type="checkbox" name="dead" value="{{ d.entry.id }}" checked>
+        <span>
+          <span class="muted">{{ d.entry.kind }}</span>
+          <strong>{{ d.entry.name }}</strong>
+          <span class="muted">— {{ d.why }}</span>
+        </span>
+      </label>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
+
+  <div class="actions">
+    <button>Apply cleanup</button>
+    <a class="button ghost" href="/worlds/{{ world.id }}">Cancel</a>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

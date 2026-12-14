@@ -41,6 +41,7 @@
   <li>
     <a href="/worlds/{{ w.id }}">{{ w.name }}</a>
     <span class="muted">{{ w.entity_count }} entities · {{ w.created }}</span>
+    {% if w.entity_count %}<a href="/worlds/{{ w.id }}/crunch" title="Find duplicate and dead entries">crunch</a>{% endif %}
     <form method="post" action="/worlds/{{ w.id }}/delete"
           onsubmit="return confirm('Delete this world and all its entities and timelines?')">
       <button class="link">delete</button>
