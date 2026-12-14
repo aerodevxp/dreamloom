@@ -1,6 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Worlds{% endblock %}
+{% block title %}Dreamloom{% endblock %}
 {% block body %}
+{% if recent %}
+<section class="card">
+  <h1>Pick up where you left off</h1>
+  <ul class="list">
+  {% for t in recent %}
+    <li>
+      <a href="/worlds/{{ t.world_id }}/timelines/{{ t.id }}">{{ t.title }}</a>
+      <span class="muted">{{ t.world_name }} · {{ t.mode|mode }}{% if t.player %} · {{ t.player }}{% endif %} · {{ t.created }}</span>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <section class="card">
   <h1>Import a world</h1>
   <form method="post" action="/worlds/import" enctype="multipart/form-data" class="grid">
@@ -28,7 +42,7 @@
     <a href="/worlds/{{ w.id }}">{{ w.name }}</a>
     <span class="muted">{{ w.entity_count }} entities · {{ w.created }}</span>
     <form method="post" action="/worlds/{{ w.id }}/delete"
-          onsubmit="return confirm('Delete this world and all its entities and scenes?')">
+          onsubmit="return confirm('Delete this world and all its entities and timelines?')">
       <button class="link">delete</button>
     </form>
   </li>

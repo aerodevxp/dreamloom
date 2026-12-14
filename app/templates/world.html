@@ -3,18 +3,23 @@
 {% block body %}
 <section class="card">
   <h1>{{ world.name }}</h1>
-  <form method="post" action="/worlds/{{ world.id }}" class="grid">
-    <label>Name<input name="name" value="{{ world.name }}"></label>
-    <label>Description<textarea name="description" rows="3">{{ world.description }}</textarea></label>
-    <label>Tone<input name="tone" value="{{ world.tone }}"></label>
-    <label>Rules<textarea name="rules" rows="3">{{ world.rules }}</textarea></label>
-    <button>Save world</button>
+  <p class="muted">Timelines are the chats. Each one runs as long as you like and fills with scenes that carry their own summary.</p>
+  <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline">
+    <input name="title" placeholder="Timeline title" required>
+    <button>New timeline</button>
   </form>
-  <p><a href="/worlds/{{ world.id }}/import">Import source</a> · <a href="/worlds/{{ world.id }}/prompt">Prompt assembly</a></p>
-  <form method="post" action="/worlds/{{ world.id }}/delete" class="actions"
-        onsubmit="return confirm('Delete this world and all its entities and scenes?')">
-    <button class="danger">Delete world</button>
-  </form>
+  <ul class="list">
+  {% for t in timelines %}
+    <li>
+      <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
+      <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.mode|mode }}{% if t.player %} · {{ t.player }}{% endif %}{% if t.parent_id %} · branch{% endif %}</span>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
+            onsubmit="return confirm('Delete this timeline, its scenes and its transcript?')">
+        <button class="link">delete</button>
+      </form>
+    </li>
+  {% endfor %}
+  </ul>
 </section>
 
 <section class="card">
@@ -52,22 +57,18 @@
 </section>
 
 <section class="card">
-  <h2>Scenes</h2>
-  <form method="post" action="/worlds/{{ world.id }}/scenes" class="inline">
-    <input name="title" placeholder="Scene title" required>
-    <button>New scene</button>
+  <h2>World info</h2>
+  <form method="post" action="/worlds/{{ world.id }}" class="grid">
+    <label>Name<input name="name" value="{{ world.name }}"></label>
+    <label>Description<textarea name="description" rows="3">{{ world.description }}</textarea></label>
+    <label>Tone<input name="tone" value="{{ world.tone }}"></label>
+    <label>Rules<textarea name="rules" rows="3">{{ world.rules }}</textarea></label>
+    <button>Save world</button>
   </form>
-  <ul class="list">
-  {% for s in scenes %}
-    <li>
-      <a href="/worlds/{{ world.id }}/scenes/{{ s.id }}">{{ s.title }}</a>
-      <span class="muted">{{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}{% if s.parent_id %} · branch{% endif %}</span>
-      <form method="post" action="/worlds/{{ world.id }}/scenes/{{ s.id }}/delete"
-            onsubmit="return confirm('Delete this scene and its transcript?')">
-        <button class="link">delete</button>
-      </form>
-    </li>
-  {% endfor %}
-  </ul>
+  <p><a href="/worlds/{{ world.id }}/import">Import source</a> · <a href="/worlds/{{ world.id }}/prompt">Prompt assembly</a></p>
+  <form method="post" action="/worlds/{{ world.id }}/delete" class="actions"
+        onsubmit="return confirm('Delete this world and all its entities and timelines?')">
+    <button class="danger">Delete world</button>
+  </form>
 </section>
 {% endblock %}

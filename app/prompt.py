@@ -1,6 +1,7 @@
 import os
 
 LIMIT = int(os.environ.get("CONTEXT_MESSAGES", "40"))
+STORY_LIMIT = int(os.environ.get("SCENE_SUMMARY_CONTEXT", "5"))
 
 MODE_LABELS = {"narrator": "narrator", "character": "character"}
 
@@ -22,17 +23,17 @@ def normalize_mode(mode):
     return mode if mode in MODE_DIRECTIVES else "narrator"
 
 
-def context(world, scene):
+def context(world, timeline):
     return {
         "world_name": world["name"],
         "world_description": world["description"],
         "world_tone": world["tone"],
         "world_rules": world["rules"],
-        "scene_location": scene["location"],
-        "scene_time": scene["time"],
-        "scene_agenda": scene["agenda"],
-        "scene_mode": normalize_mode(scene.get("mode")),
-        "scene_player": scene.get("player") or "",
+        "scene_location": timeline["location"],
+        "scene_time": timeline["time"],
+        "scene_agenda": timeline["agenda"],
+        "scene_mode": normalize_mode(timeline.get("mode")),
+        "scene_player": timeline.get("player") or "",
     }
 
 
@@ -42,17 +43,37 @@ def render(text, ctx):
     return text
 
 
-def point_of_view(scene):
-    mode = normalize_mode(scene.get("mode"))
+def point_of_view(timeline):
+    mode = normalize_mode(timeline.get("mode"))
     directive = MODE_DIRECTIVES[mode]
     if "{who}" in directive:
-        who = (scene.get("player") or "").strip() or "their character"
+        who = (timeline.get("player") or "").strip() or "their character"
         directive = directive.replace("{who}", who)
     return directive
 
 
-def assemble(world, scene, sections, history):
-    ctx = context(world, scene)
+def story_blocks(scenes, current_id):
+    """Summaries of the scenes around the current one, older and later."""
+    before, after = [], []
+    passed = False
+    for s in scenes:
+        if s["id"] == current_id:
+            passed = True
+            continue
+        summary = (s.get("summary") or "").strip()
+        if not summary:
+            continue
+        before.append(f"- {s['title']}: {summary}") if not passed else (
+            after.append(f"- {s['title']}: {summary}")
+        )
+    return "\n".join(before[-STORY_LIMIT:]), "\n".join(after[:STORY_LIMIT])
+
+
+def assemble(world, timeline, scenes, current_id, sections, history):
+    before, after = story_blocks(scenes, current_id)
+    ctx = context(world, timeline)
+    ctx["story_before"] = before
+    ctx["story_after"] = after
 
     if world["use_raw_prompt"]:
         system = render(world["raw_prompt"], ctx)
@@ -60,7 +81,13 @@ def assemble(world, scene, sections, history):
         parts = [render(s["content"], ctx) for s in sections if s["enabled"]]
         system = "\n\n".join(p for p in parts if p.strip())
 
-    system = f"{system}\n\n{point_of_view(scene)}" if system.strip() else point_of_view(scene)
+    extras = [point_of_view(timeline)]
+    if before and before not in system:
+        extras.append("Previously in this timeline:\n" + before)
+    if after and after not in system:
+        extras.append("Later, already written in this timeline:\n" + after)
+
+    system = "\n\n".join([system] + extras) if system.strip() else "\n\n".join(extras)
 
     messages = [{"role": "system", "content": system}]
     for m in history[-LIMIT:]:

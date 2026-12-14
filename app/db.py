@@ -8,6 +8,7 @@ from pathlib import Path
 log = logging.getLogger("uvicorn.error")
 
 DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
+SCENE_TURNS = int(os.environ.get("SCENE_TURNS", "12"))
 
 KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
 
@@ -44,6 +45,17 @@ KIND_ALIASES = {
     "note": "lore",
 }
 
+SCENE_TABLE = """
+CREATE TABLE IF NOT EXISTS scene (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timeline_id INTEGER NOT NULL REFERENCES timeline(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL DEFAULT 'Scene',
+    summary TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS world (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,11 +78,11 @@ CREATE TABLE IF NOT EXISTS entity (
     content TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE IF NOT EXISTS scene (
+CREATE TABLE IF NOT EXISTS timeline (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
-    parent_id INTEGER REFERENCES scene(id) ON DELETE SET NULL,
-    title TEXT NOT NULL DEFAULT 'New scene',
+    parent_id INTEGER REFERENCES timeline(id) ON DELETE SET NULL,
+    title TEXT NOT NULL DEFAULT 'New timeline',
     location TEXT NOT NULL DEFAULT '',
     time TEXT NOT NULL DEFAULT '',
     agenda TEXT NOT NULL DEFAULT '',
@@ -78,7 +90,9 @@ CREATE TABLE IF NOT EXISTS scene (
     player TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
+"""
 
+SCHEMA += SCENE_TABLE + """
 CREATE TABLE IF NOT EXISTS message (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     scene_id INTEGER NOT NULL REFERENCES scene(id) ON DELETE CASCADE,
@@ -99,7 +113,7 @@ CREATE TABLE IF NOT EXISTS prompt_section (
 CREATE TABLE IF NOT EXISTS job (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
-    scene_id INTEGER REFERENCES scene(id) ON DELETE CASCADE,
+    timeline_id INTEGER REFERENCES timeline(id) ON DELETE CASCADE,
     kind TEXT NOT NULL DEFAULT 'text',
     status TEXT NOT NULL DEFAULT 'running',
     total INTEGER NOT NULL DEFAULT 0,
@@ -123,6 +137,13 @@ DEFAULT_SECTIONS = [
         "Location: {{scene_location}}\n"
         "Time: {{scene_time}}\n"
         "Active agenda: {{scene_agenda}}"
+    )),
+    ("Continuity", "{{story_before}}\n\n{{story_after}}"),
+    ("World state", (
+        "You own the world state. The moment a turn moves the party somewhere, shifts the "
+        "time of day, or changes what is being pursued, call set_state with the new values. "
+        "Keep them short and factual. The player may override them by hand; if they do, "
+        "honour the override."
     )),
     ("Retrieval discipline", (
         "Before inventing names, places, factions or history, call lookup_world to check "
@@ -163,6 +184,33 @@ def session():
         conn.close()
 
 
+def _migrate_legacy(conn):
+    """Fold the pre-timeline layout (world → scene → message) into world → timeline → scene."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(scene)")}
+    if not cols or "world_id" not in cols:
+        return
+
+    msg_cols = {r["name"] for r in conn.execute("PRAGMA table_info(message)")}
+    job_cols = {r["name"] for r in conn.execute("PRAGMA table_info(job)")}
+
+    if "scene_id" in msg_cols:
+        conn.execute("ALTER TABLE message RENAME COLUMN scene_id TO timeline_id")
+    conn.execute("ALTER TABLE scene RENAME TO timeline")
+    conn.executescript(SCENE_TABLE)
+    if "scene_id" not in msg_cols:
+        conn.execute("ALTER TABLE message ADD COLUMN scene_id INTEGER")
+    conn.execute(
+        "INSERT INTO scene (timeline_id, position, title) SELECT id, 0, 'Opening' FROM timeline"
+    )
+    conn.execute(
+        "UPDATE message SET scene_id = "
+        "(SELECT s.id FROM scene s WHERE s.timeline_id = message.timeline_id)"
+    )
+    if "scene_id" in job_cols:
+        conn.execute("ALTER TABLE job RENAME COLUMN scene_id TO timeline_id")
+    log.info("migrated legacy scenes to timelines")
+
+
 def _ensure_column(conn, table, column, decl):
     cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
     if column not in cols:
@@ -171,12 +219,20 @@ def _ensure_column(conn, table, column, decl):
 
 def init_db():
     with session() as conn:
+        _migrate_legacy(conn)
         conn.executescript(SCHEMA)
         _ensure_column(conn, "world", "source_text", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "job", "scene_id", "INTEGER")
-        _ensure_column(conn, "scene", "mode", "TEXT NOT NULL DEFAULT 'narrator'")
-        _ensure_column(conn, "scene", "player", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "scene", "parent_id", "INTEGER")
+        _ensure_column(conn, "timeline", "parent_id", "INTEGER")
+        _ensure_column(conn, "timeline", "location", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "timeline", "time", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "timeline", "agenda", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "timeline", "mode", "TEXT NOT NULL DEFAULT 'narrator'")
+        _ensure_column(conn, "timeline", "player", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "scene", "summary", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "message", "scene_id", "INTEGER")
+        _ensure_column(conn, "job", "timeline_id", "INTEGER")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_scene_timeline ON scene(timeline_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id)")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
                      "WHERE status = 'running'")
         conn.execute("DELETE FROM job WHERE created < datetime('now', '-2 days')")
@@ -214,11 +270,11 @@ def seed_sections(conn, world_id):
         )
 
 
-def create_job(conn, world_id, kind, total, payload=None, scene_id=None):
+def create_job(conn, world_id, kind, total, payload=None, timeline_id=None):
     cur = conn.execute(
-        "INSERT INTO job (world_id, scene_id, kind, status, total, done, payload) "
+        "INSERT INTO job (world_id, timeline_id, kind, status, total, done, payload) "
         "VALUES (?, ?, ?, 'running', ?, 0, ?)",
-        (world_id, scene_id, kind, total, json.dumps(payload or {})),
+        (world_id, timeline_id, kind, total, json.dumps(payload or {})),
     )
     return cur.lastrowid
 
@@ -227,12 +283,12 @@ def get_job(conn, job_id):
     return one(conn.execute("SELECT * FROM job WHERE id = ?", (job_id,)))
 
 
-def pending_job(conn, scene_id):
+def pending_job(conn, timeline_id):
     return one(
         conn.execute(
-            "SELECT * FROM job WHERE scene_id = ? AND kind = 'chat' AND status = 'running' "
+            "SELECT * FROM job WHERE timeline_id = ? AND kind = 'chat' AND status = 'running' "
             "ORDER BY id DESC LIMIT 1",
-            (scene_id,),
+            (timeline_id,),
         )
     )
 
@@ -258,26 +314,112 @@ def fail_job(job_id, message):
         )
 
 
-def last_message(conn, scene_id):
-    return one(
+def scenes(conn, timeline_id):
+    return rows(
         conn.execute(
-            "SELECT * FROM message WHERE scene_id = ? ORDER BY id DESC LIMIT 1", (scene_id,)
+            "SELECT * FROM scene WHERE timeline_id = ? ORDER BY position, id", (timeline_id,)
         )
     )
 
 
-def rewind(conn, scene_id, message_id):
-    """Drop message_id and everything after it. Returns how many rows went."""
+def current_scene(conn, timeline_id):
+    return one(
+        conn.execute(
+            "SELECT * FROM scene WHERE timeline_id = ? ORDER BY position DESC, id DESC LIMIT 1",
+            (timeline_id,),
+        )
+    )
+
+
+def add_scene(conn, timeline_id, title=None, summary=""):
+    position = conn.execute(
+        "SELECT COALESCE(MAX(position), -1) + 1 FROM scene WHERE timeline_id = ?", (timeline_id,)
+    ).fetchone()[0]
     cur = conn.execute(
-        "DELETE FROM message WHERE scene_id = ? AND id >= ?", (scene_id, message_id)
+        "INSERT INTO scene (timeline_id, position, title, summary) VALUES (?, ?, ?, ?)",
+        (timeline_id, position, title or f"Scene {position + 1}", summary),
+    )
+    return one(conn.execute("SELECT * FROM scene WHERE id = ?", (cur.lastrowid,)))
+
+
+def ensure_scene(conn, timeline_id):
+    """Return the open scene, cutting a fresh one once the current is full."""
+    scene = current_scene(conn, timeline_id)
+    if scene is None:
+        return add_scene(conn, timeline_id)
+    used = conn.execute(
+        "SELECT COUNT(*) FROM message WHERE scene_id = ?", (scene["id"],)
+    ).fetchone()[0]
+    if used >= SCENE_TURNS:
+        return add_scene(conn, timeline_id)
+    return scene
+
+
+def set_summary(conn, scene_id, summary):
+    conn.execute("UPDATE scene SET summary = ? WHERE id = ?", (summary, scene_id))
+
+
+def scene_messages(conn, scene_id, limit=40):
+    found = rows(
+        conn.execute(
+            "SELECT role, content FROM message WHERE scene_id = ? ORDER BY id", (scene_id,)
+        )
+    )
+    return found[-limit:]
+
+
+def last_message(conn, timeline_id):
+    return one(
+        conn.execute(
+            "SELECT m.* FROM message m JOIN scene s ON s.id = m.scene_id "
+            "WHERE s.timeline_id = ? ORDER BY m.id DESC LIMIT 1",
+            (timeline_id,),
+        )
+    )
+
+
+def rewind(conn, timeline_id, message_id):
+    """Drop message_id and everything after it in this timeline. Returns how many rows went."""
+    cur = conn.execute(
+        "DELETE FROM message WHERE scene_id IN (SELECT id FROM scene WHERE timeline_id = ?) "
+        "AND id >= ?",
+        (timeline_id, message_id),
     )
     return cur.rowcount
 
 
-def copy_messages(conn, dest_scene_id, source_scene_id, before_id):
-    """Copy the transcript prefix of one scene into another."""
+def prune_empty_scenes(conn, timeline_id):
+    conn.execute(
+        "DELETE FROM scene WHERE timeline_id = ? AND id NOT IN "
+        "(SELECT scene_id FROM message WHERE scene_id IS NOT NULL)",
+        (timeline_id,),
+    )
+    if current_scene(conn, timeline_id) is None:
+        add_scene(conn, timeline_id)
+
+
+def branch_timeline(conn, world_id, timeline, message_id):
+    """Fork a timeline at a message, keeping everything before it."""
+    cur = conn.execute(
+        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            world_id,
+            timeline["id"],
+            f"{timeline['title']} (branch)",
+            timeline["location"],
+            timeline["time"],
+            timeline["agenda"],
+            timeline["mode"],
+            timeline["player"],
+        ),
+    )
+    new_id = cur.lastrowid
+    scene = add_scene(conn, new_id, "Scene 1")
     conn.execute(
         "INSERT INTO message (scene_id, role, content, created) "
-        "SELECT ?, role, content, created FROM message WHERE scene_id = ? AND id < ? ORDER BY id",
-        (dest_scene_id, source_scene_id, before_id),
+        "SELECT ?, m.role, m.content, m.created FROM message m JOIN scene s ON s.id = m.scene_id "
+        "WHERE s.timeline_id = ? AND m.id < ? ORDER BY m.id",
+        (scene["id"], timeline["id"], message_id or (1 << 62)),
     )
+    return new_id

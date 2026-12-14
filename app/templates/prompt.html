@@ -7,7 +7,7 @@
 <form method="post" action="/worlds/{{ world.id }}/prompt">
   <section class="card">
     <h1>Prompt assembly</h1>
-    <p class="muted">Tokens: {{ '{{world_name}}' }} {{ '{{world_description}}' }} {{ '{{world_tone}}' }} {{ '{{world_rules}}' }} {{ '{{scene_location}}' }} {{ '{{scene_time}}' }} {{ '{{scene_agenda}}' }}</p>
+    <p class="muted">Tokens: {{ '{{world_name}}' }} {{ '{{world_description}}' }} {{ '{{world_tone}}' }} {{ '{{world_rules}}' }} {{ '{{scene_location}}' }} {{ '{{scene_time}}' }} {{ '{{scene_agenda}}' }} {{ '{{story_before}}' }} {{ '{{story_after}}' }}</p>
     {% for s in sections %}
       <fieldset>
         <legend>

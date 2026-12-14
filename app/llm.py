@@ -29,7 +29,23 @@ TOOLS = [
                 "required": ["query"],
             },
         },
-    }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_state",
+            "description": "Record the current location, time and active agenda after they change.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "location": {"type": "string", "description": "Where the scene now is."},
+                    "time": {"type": "string", "description": "Time of day or elapsed time."},
+                    "agenda": {"type": "string", "description": "What is currently being pursued."},
+                },
+                "required": ["location", "time", "agenda"],
+            },
+        },
+    },
 ]
 
 EXTRACT_TOOL = {
@@ -80,13 +96,19 @@ EXTRACT_SYSTEM = (
     "carries nothing new, call save_entries with an empty entries list."
 )
 
+SUMMARY_SYSTEM = (
+    "You keep the running notes of a roleplay. Summarise the scene in 2 to 4 sentences of "
+    "plain prose: who is present, where, when, and what changed or was decided. Fold in the "
+    "previous summary if one is given. No dialogue, no second person, no commentary."
+)
+
 HEADERS = {
     "Authorization": f"Bearer {API_KEY}",
     "Content-Type": "application/json",
 }
 
 
-async def generate(messages, lookup):
+async def generate(messages, lookup, state):
     async with httpx.AsyncClient(timeout=300) as client:
         for _ in range(MAX_ROUNDS):
             resp = await client.post(
@@ -108,15 +130,22 @@ async def generate(messages, lookup):
 
             messages.append(msg)
             for call in calls:
+                name = call["function"].get("name")
                 raw = call["function"].get("arguments") or "{}"
                 try:
-                    query = json.loads(raw).get("query", "")
+                    args = json.loads(raw)
                 except json.JSONDecodeError:
-                    query = raw
+                    args = {}
+
+                if name == "set_state":
+                    result = state(args)
+                else:
+                    result = lookup(args.get("query") or raw)
+
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call["id"],
-                    "content": lookup(query),
+                    "content": result,
                 })
 
         resp = await client.post(
@@ -126,6 +155,28 @@ async def generate(messages, lookup):
         )
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"].get("content") or ""
+
+
+async def summarize(title, previous, messages):
+    lines = "\n\n".join(f"{m['role']}: {m['content']}" for m in messages)
+    prompt = f"Scene title: {title}\n"
+    if previous.strip():
+        prompt += f"\nSummary so far:\n{previous.strip()}\n"
+    prompt += f"\nTranscript:\n{lines}"
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.post(
+            f"{BASE_URL}/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": MODEL,
+                "messages": [
+                    {"role": "system", "content": SUMMARY_SYSTEM},
+                    {"role": "user", "content": prompt},
+                ],
+            },
+        )
+        resp.raise_for_status()
+        return (resp.json()["choices"][0]["message"].get("content") or "").strip()
 
 
 def _units(text):
