@@ -75,8 +75,13 @@
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
         <label>You play
           <select name="mode">
-            <option value="narrator"{% if scene.mode != 'character' %} selected{% endif %}>the narrator — you speak for the world</option>
-            <option value="character"{% if scene.mode == 'character' %} selected{% endif %}>one character — the model runs the world</option>
+            {% if scene.mode == 'character' %}
+              <option value="narrator">the narrator — you speak for the world</option>
+              <option value="character" selected>one character — the model runs the world</option>
+            {% else %}
+              <option value="narrator" selected>the narrator — you speak for the world</option>
+              <option value="character">one character — the model runs the world</option>
+            {% endif %}
           </select>
         </label>
         <label>Character
