@@ -1,14 +1,20 @@
 {% extends "base.html" %}
 {% block title %}{{ world.name }}{% endblock %}
 {% block body %}
-{% if merged or dropped %}
+{% if failure %}
+  <section class="card">
+    <h2>Cleanup after import failed</h2>
+    <p class="error">{{ failure }}</p>
+    <p class="muted tiny">Your entries were written and committed before the cleanup started, so nothing was lost — the world is exactly what you reviewed. Duplicates and empty rows are still listed on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> if you want to merge or drop them by hand.</p>
+  </section>
+{% elif merged or dropped %}
   <section class="card">
     <h2>Cleanup after import</h2>
     <p class="ok">
       {% if merged %}Merged {{ merged }} duplicate group{{ '' if merged == 1 else 's' }}.{% endif %}
       {% if dropped %} Dropped {{ dropped }} empty entr{{ 'y' if dropped == 1 else 'ies' }} from this import.{% endif %}
     </p>
-    <p class="muted tiny">This runs on every import commit and only ever touches the rows that commit just created — nothing you typed by hand is in its reach. Within those rows, names that are forms of each other are merged with their text combined and body-less entries are dropped. Everything the sweep declines to decide — name-only bodies, single-character names, fuzzy names, cross-kind pairs — waits for you on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
+    <p class="muted tiny">This runs after every import commit and only ever touches the rows that commit just created — nothing you typed by hand is in its reach. Within those rows, names that are forms of each other are merged with their text combined and body-less entries are dropped. Everything the sweep declines to decide — name-only bodies, single-character names, fuzzy names, cross-kind pairs — waits for you on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
   </section>
 {% endif %}
 

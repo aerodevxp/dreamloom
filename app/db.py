@@ -482,6 +482,28 @@ def add_entity(conn, world_id, kind, name, keywords="", content="", color=None):
     return cur.lastrowid
 
 
+def add_entities(conn, world_id, entries):
+    """Insert many entries in one pass and return their ids.
+
+    add_entity() re-reads every colour in use for each row, so an import of a few hundred
+    entries fires a few hundred full scans — all of them inside the commit transaction, which
+    is exactly the window we are trying to keep short. Here the used-colour set is read once
+    and grown as colours are handed out. `entries` is (kind, name, keywords, content) tuples.
+    """
+    used = _used_colors(conn, world_id)
+    ids = []
+    for kind, name, keywords, content in entries:
+        color = _pick_color(used)
+        used.add(color)
+        cur = conn.execute(
+            "INSERT INTO entity (world_id, kind, name, keywords, content, color) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (world_id, normalize_kind(kind), name, keywords or "", content or "", color),
+        )
+        ids.append(cur.lastrowid)
+    return ids
+
+
 def update_entity(conn, entity_id, content, keywords, color=None):
     """Rewrite an entity's body. `color` is left alone when not supplied."""
     if color is None:
