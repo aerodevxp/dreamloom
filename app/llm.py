@@ -247,7 +247,7 @@ async def _extract_chunk(client, chunk, index, total, hint=""):
     return {}
 
 
-async def extract(text, hint="", entries=None):
+async def extract(text, hint="", entries=None, progress=None):
     total, used = plan_chunks(text)
     chunks = chunk_text(text)[:used]
     result = {
@@ -263,9 +263,14 @@ async def extract(text, hint="", entries=None):
         seed(result, entries)
     seen = {(e["kind"], e["name"].lower()) for e in result["entries"]}
 
+    if progress:
+        progress(0, len(chunks))
+
     async with httpx.AsyncClient(timeout=300) as client:
         for i, chunk in enumerate(chunks):
             data = await _extract_chunk(client, chunk, i, len(chunks), hint)
             _merge(result, data, seen)
+            if progress:
+                progress(i + 1, len(chunks))
 
     return result

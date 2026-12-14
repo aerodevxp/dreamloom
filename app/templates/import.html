@@ -15,12 +15,12 @@
   </form>
   {% if chunks_used %}
     <p class="muted">
-      This source will be sent as {{ chunks_used }} request{{ '' if chunks_used == 1 else 's' }}{% if chunks_total > chunks_used %} — the source is longer than the {{ chunks_used }}-chunk cap, so only the first {{ chunks_used }} of {{ chunks_total }} chunks get extracted{% endif %}.
+      This source will be sent as {{ chunks_used }} request{{ '' if chunks_used == 1 else 's' }}{% if chunks_total > chunks_used %} — the source is longer than the {{ chunks_used }}-chunk cap, so only the first {{ chunks_used }} of {{ chunks_total }} chunks get extracted{% endif %}. A progress page opens while it runs.
     </p>
   {% else %}
     <p class="muted">Nothing in the source yet.</p>
   {% endif %}
-  <p class="muted">Edit the text, save, then extract. Extraction is chunked over paragraph and sentence boundaries; nothing is written to the world until you commit the preview below.</p>
+  <p class="muted">Edit the text, save, then extract. Extraction is chunked over paragraph and sentence boundaries; nothing is written to the world until you commit the preview.</p>
 </section>
 
 {% if drafts %}

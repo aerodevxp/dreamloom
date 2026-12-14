@@ -1,9 +1,11 @@
+import asyncio
+import json
 import logging
 import os
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
@@ -13,7 +15,7 @@ from . import cards, db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-delete-world"
+BUILD = "2026-12-14-progress-jobs"
 
 KINDS = db.KINDS
 
@@ -138,6 +140,31 @@ def scene_or_404(conn, world_id, scene_id):
     return scene
 
 
+def job_or_404(conn, job_id):
+    job = db.get_job(conn, job_id)
+    if not job:
+        raise HTTPException(404)
+    return job
+
+
+async def run_job(job_id, text, hint="", entries=None):
+    """Extract in the background, reporting each finished chunk as progress."""
+    def progress(done, total):
+        db.bump_job(job_id, done, total)
+
+    try:
+        drafts = await llm.extract(text, hint, entries, progress=progress)
+    except Exception as exc:
+        db.fail_job(job_id, exc)
+        return
+
+    if not drafts["entries"]:
+        db.fail_job(job_id, "The model returned no entries for this text.")
+        return
+
+    db.finish_job(job_id, drafts)
+
+
 @app.get("/login")
 def login_form(request: Request):
     return page(request, "login.html", error=None)
@@ -227,28 +254,13 @@ async def import_card(request: Request, data: bytes, name: str):
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
         conn.execute("INSERT INTO scene (world_id, title) VALUES (?, 'Opening')", (world_id,))
-        world = world_or_404(conn, world_id)
+        _, used = llm.plan_chunks(payload["source_text"])
+        job_id = db.create_job(conn, world_id, "card", used)
 
-    seeds = payload["seed_entries"]
-    try:
-        drafts = await llm.extract(payload["source_text"], cards.CARD_HINT, seeds)
-    except Exception as exc:
-        return import_page_ctx(
-            request,
-            world,
-            drafts=None,
-            error=f"Card imported, but extraction failed: {exc}. Retry from the source below.",
-        )
-
-    if not drafts["entries"]:
-        drafts = None
-        error = "The model returned no entries for this card."
-    elif drafts["seeded"]:
-        error = None
-    else:
-        error = None
-
-    return import_page_ctx(request, world, drafts=drafts, error=error)
+    asyncio.create_task(
+        run_job(job_id, payload["source_text"], cards.CARD_HINT, payload["seed_entries"])
+    )
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
 @app.post("/worlds/import")
@@ -307,19 +319,48 @@ async def import_extract(request: Request, world_id: int):
     if not source.strip():
         return import_page_ctx(request, world, drafts=None, error="Source text is empty.")
 
-    try:
-        drafts = await llm.extract(source)
-    except Exception as exc:
-        return import_page_ctx(
-            request, world, drafts=None, error=f"Extraction failed: {exc}"
-        )
+    _, used = llm.plan_chunks(source)
+    with db.session() as conn:
+        job_id = db.create_job(conn, world_id, "text", used)
 
-    if not drafts["entries"]:
-        return import_page_ctx(
-            request, world, drafts=None, error="The model returned no entries for this text."
-        )
+    asyncio.create_task(run_job(job_id, source))
+    return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
-    return import_page_ctx(request, world, drafts=drafts, error=None)
+
+@app.get("/jobs/{job_id}")
+def job_page(request: Request, job_id: int):
+    with db.session() as conn:
+        job = job_or_404(conn, job_id)
+        world = world_or_404(conn, job["world_id"])
+    return page(request, "progress.html", job=job, world=world)
+
+
+@app.get("/jobs/{job_id}/status")
+def job_status(job_id: int):
+    with db.session() as conn:
+        job = job_or_404(conn, job_id)
+    return JSONResponse(
+        {
+            "status": job["status"],
+            "done": job["done"],
+            "total": job["total"],
+            "message": job["message"],
+        }
+    )
+
+
+@app.get("/worlds/{world_id}/import/draft/{job_id}")
+def draft_page(request: Request, world_id: int, job_id: int):
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        job = job_or_404(conn, job_id)
+
+    if job["world_id"] != world_id:
+        raise HTTPException(404)
+    if job["status"] != "done":
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+    return import_page_ctx(request, world, drafts=json.loads(job["payload"]), error=None)
 
 
 @app.post("/worlds/{world_id}/import/commit")

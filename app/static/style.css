@@ -80,3 +80,18 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 0.8rem
 legend { padding: 0 0.3rem; }
 table { width: 100%; border-collapse: collapse; }
 td { border-bottom: 1px solid var(--line); padding: 0.4rem; vertical-align: top; }
+.pending { border-color: var(--accent); }
+.bar {
+  height: 10px;
+  border-radius: 999px;
+  background: #101117;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  margin: 0.6rem 0;
+}
+.bar-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}

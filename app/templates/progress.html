@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Extracting · {{ world.name }}{% endblock %}
+{% block body %}
+<p><a href="/worlds/{{ world.id }}/import">← {{ world.name }}</a></p>
+<section class="card pending">
+  <h1 id="headline">Extracting entries…</h1>
+  <p class="muted">The model is reading the source one passage at a time. Keep this tab open.</p>
+  <div class="bar"><div class="bar-fill" id="fill"></div></div>
+  <p class="muted"><span id="counter">0</span> / {{ job.total }} passage{{ '' if job.total == 1 else 's' }} · <span id="pct">0%</span></p>
+  <p class="error" id="error" hidden></p>
+  <p><a href="/worlds/{{ world.id }}/import">Back to source</a></p>
+</section>
+<script>
+const fill = document.getElementById("fill");
+const counter = document.getElementById("counter");
+const pct = document.getElementById("pct");
+const headline = document.getElementById("headline");
+const errEl = document.getElementById("error");
+const draftUrl = "/worlds/{{ world.id }}/import/draft/{{ job.id }}";
+
+async function poll() {
+  try {
+    const r = await fetch("/jobs/{{ job.id }}/status", { cache: "no-store" });
+    const d = await r.json();
+    const p = d.total ? Math.round((d.done / d.total) * 100) : 0;
+    fill.style.width = p + "%";
+    counter.textContent = d.done;
+    pct.textContent = p + "%";
+
+    if (d.status === "done") {
+      fill.style.width = "100%";
+      pct.textContent = "100%";
+      headline.textContent = "Done — opening the preview…";
+      location.replace(draftUrl);
+      return;
+    }
+    if (d.status === "error") {
+      headline.textContent = "Extraction failed";
+      errEl.hidden = false;
+      errEl.textContent = d.message || "Unknown error.";
+      return;
+    }
+    setTimeout(poll, 800);
+  } catch (e) {
+    setTimeout(poll, 1500);
+  }
+}
+poll();
+</script>
+{% endblock %}

@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 import sqlite3
@@ -91,6 +92,18 @@ CREATE TABLE IF NOT EXISTS prompt_section (
     content TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1
 );
+
+CREATE TABLE IF NOT EXISTS job (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'text',
+    status TEXT NOT NULL DEFAULT 'running',
+    total INTEGER NOT NULL DEFAULT 0,
+    done INTEGER NOT NULL DEFAULT 0,
+    message TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '{}',
+    created TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 DEFAULT_SECTIONS = [
@@ -156,6 +169,9 @@ def init_db():
     with session() as conn:
         conn.executescript(SCHEMA)
         _ensure_column(conn, "world", "source_text", "TEXT NOT NULL DEFAULT ''")
+        conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
+                     "WHERE status = 'running'")
+        conn.execute("DELETE FROM job WHERE created < datetime('now', '-2 days')")
 
 
 def check_writable():
@@ -187,4 +203,38 @@ def seed_sections(conn, world_id):
             "INSERT INTO prompt_section (world_id, position, title, content, enabled) "
             "VALUES (?, ?, ?, ?, 1)",
             (world_id, pos, title, content),
+        )
+
+
+def create_job(conn, world_id, kind, total, payload=None):
+    cur = conn.execute(
+        "INSERT INTO job (world_id, kind, status, total, done, payload) "
+        "VALUES (?, ?, 'running', ?, 0, ?)",
+        (world_id, kind, total, json.dumps(payload or {})),
+    )
+    return cur.lastrowid
+
+
+def get_job(conn, job_id):
+    return one(conn.execute("SELECT * FROM job WHERE id = ?", (job_id,)))
+
+
+def bump_job(job_id, done, total):
+    with session() as conn:
+        conn.execute("UPDATE job SET done = ?, total = ? WHERE id = ?", (done, total, job_id))
+
+
+def finish_job(job_id, payload):
+    with session() as conn:
+        conn.execute(
+            "UPDATE job SET status = 'done', payload = ? WHERE id = ?",
+            (json.dumps(payload), job_id),
+        )
+
+
+def fail_job(job_id, message):
+    with session() as conn:
+        conn.execute(
+            "UPDATE job SET status = 'error', message = ? WHERE id = ?",
+            (str(message)[:500], job_id),
         )
