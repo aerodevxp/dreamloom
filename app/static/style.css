@@ -126,6 +126,7 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 0.8rem
 legend { padding: 0 0.3rem; }
 fieldset.crossed { border-color: #c3d95c; }
 fieldset.aliased { border-color: #7fd1ae; }
+fieldset.ai { border-color: #6fb6f2; }
 table { width: 100%; border-collapse: collapse; }
 td { border-bottom: 1px solid var(--line); padding: 0.4rem; vertical-align: top; }
 .pending { border-color: var(--accent); }

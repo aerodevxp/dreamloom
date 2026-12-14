@@ -84,6 +84,38 @@ EXTRACT_TOOL = {
     },
 }
 
+MERGE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "propose_merges",
+        "description": "Report every group of catalogue ids that describe the same subject.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "ids": {
+                                "type": "array",
+                                "items": {"type": "integer"},
+                                "description": "Two or more catalogue ids, all describing one subject.",
+                            },
+                            "reason": {
+                                "type": "string",
+                                "description": "One short clause saying why these are one subject.",
+                            },
+                        },
+                        "required": ["ids"],
+                    },
+                }
+            },
+            "required": ["groups"],
+        },
+    },
+}
+
 EXTRACT_SYSTEM = (
     "You are a world-building analyst. Read the passage and turn it into a world bible.\n"
     "For every distinct place, faction, character, item, rule of the world and lore fact, "
@@ -100,6 +132,23 @@ SUMMARY_SYSTEM = (
     "You keep the running notes of a roleplay. Summarise the scene in 2 to 4 sentences of "
     "plain prose: who is present, where, when, and what changed or was decided. Fold in the "
     "previous summary if one is given. No dialogue, no second person, no commentary."
+)
+
+MERGE_SYSTEM = (
+    "You are tidying a world bible. You get a catalogue, one entry per line: id | kind | "
+    "name | snippet. Entries were written by different passes and by hand, so the same "
+    "subject is often saved more than once.\n"
+    "Find the entries that are the same subject and belong in a single entry: a nickname "
+    "beside its full name, the same character written twice, the same place spelled two "
+    "ways, a name with a descriptor tacked on, or one subject saved under two kinds because "
+    "someone guessed wrong. Call propose_merges with groups of ids only, and a short reason "
+    "for each.\n"
+    "Rules: a group needs at least two ids, every id must appear in the catalogue, and no id "
+    "may appear in two groups. Be conservative — two characters who know each other are not "
+    "one character, a faction is not its leader, and two people who share a role are not the "
+    "same person. Group only what a careful editor would fold together without asking. Return "
+    "an empty list when nothing is clearly the same subject, and do not repeat a group that "
+    "is already a single subject."
 )
 
 HEADERS = {
@@ -278,6 +327,44 @@ async def summarize(title, previous, messages):
         )
         resp.raise_for_status()
         return (resp.json()["choices"][0]["message"].get("content") or "").strip()
+
+
+async def propose_merges(catalogue: str, used: int, total: int) -> dict:
+    """Ask the model which catalogue ids are the same subject.
+
+    Returns the raw tool payload: {"groups": [{"ids": [...], "reason": "..."}]}. Cleaning the
+    ids up is crunch.hydrate's job, not this function's.
+    """
+    note = ""
+    if total > used:
+        note = (
+            f"\n\nOnly the first {used} of {total} entries are listed; "
+            "propose groups from these alone."
+        )
+    prompt = f"Catalogue ({used} entries):\n\n{catalogue}{note}"
+    async with httpx.AsyncClient(timeout=180) as client:
+        resp = await client.post(
+            f"{BASE_URL}/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": MODEL,
+                "messages": [
+                    {"role": "system", "content": MERGE_SYSTEM},
+                    {"role": "user", "content": prompt},
+                ],
+                "tools": [MERGE_TOOL],
+                "tool_choice": {"type": "function", "function": {"name": "propose_merges"}},
+            },
+        )
+        resp.raise_for_status()
+        msg = resp.json()["choices"][0]["message"]
+        for call in msg.get("tool_calls") or []:
+            raw = call["function"].get("arguments") or "{}"
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+    return {}
 
 
 def _units(text):

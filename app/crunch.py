@@ -2,24 +2,22 @@
 
 Lexical and reviewable: nothing is deleted until the review page is committed.
 
-Duplicates are matched on identity, not on an identical string. A name is exploded into every
-alias it declares — "Raph (Raphael)" yields both "raph" and "raphael" — and an alias that is a
-prefix of another counts as the same subject ("Raph"/"Raphael", "Ann"/"Anna"). Verbs and
-descriptors after the first comma ("Kaelen, the smith" → "smith") are held as weak aliases so
-two entries sharing only a job title do not glue together. Remaining pairs fall back to a body
-similarity floor.
+Duplicates come from two passes over the same catalogue:
 
-Comparison is blocked on the first two characters of each alias, so a large world does not
-compare every pair with SequenceMatcher.
+  1. Lexical. Names are matched on identity, not on an identical string. A name is exploded
+     into every alias it declares — "Raph (Raphael)" yields both "raph" and "raphael" — and an
+     alias that is a prefix of another counts as the same subject ("Raph"/"Raphael",
+     "Ann"/"Anna"). Descriptors after the first comma ("Kaelen, the smith" → "smith") are
+     held as weak aliases so two entries sharing only a job title do not glue together.
+     Comparison is blocked on the first two characters of each alias, so a large world does
+     not compare every pair with SequenceMatcher.
+  2. Model. The catalogue is handed to the LLM and it names the groups itself. This is the
+     only pass that catches two entries with unrelated names or with nothing lexically in
+     common, which is most real duplication. Its groups are hydrated against the entries and
+     subtracted from whatever the lexical pass already claimed.
 
-Two sweeps:
-
-  1. Duplicates. Grouped with union-find. Inside one kind the body floor is lenient, and lower
-     still when the names are aliases of each other. Across kinds it is near-identical-only,
-     which catches one character saved as both `npc` and `lore` without gluing an NPC to a
-     place that merely shares a name.
-  2. Debris. Empty bodies, bodies that only restate one of the entry's own names, and
-     one-character names.
+Dead entries are a separate sweep: empty bodies, bodies that only restate one of the entry's
+own names, and one-character names.
 
 The survivor keeps its row, kind and colour, defaults to the most complete name, and inherits
 a colour when it has none. Absorbed rows are deleted, their names and keywords always fold
@@ -51,6 +49,10 @@ MIN_NAME = 2
 MIN_ALIAS = 2
 BLOCK = 2
 BODY_CAP = 600
+
+# What the model is shown per entry, and how many entries it is shown at all.
+SNIPPET = 110
+CATALOGUE_LIMIT = 400
 
 
 def normalize(text) -> str:
@@ -270,10 +272,72 @@ def groups(entities) -> list:
             "score": round(sum(s for s, _ in pair) / len(pair), 3),
             "cross": len({m["kind"] for m in members}) > 1,
             "alias": any(st for _, st in pair),
+            "source": "lexical",
+            "reason": "",
         })
 
     found.sort(key=lambda g: (-g["score"], g["survivor"]["name"].lower()))
     return found
+
+
+def build_catalogue(entities) -> tuple:
+    """The listing the model is asked about: (text, used, total).
+
+    One line per entry, id first so the answer can come back as bare numbers. Entries are
+    sorted by kind then name to keep related material near each other, and the body is cut to
+    a snippet — enough to tell two entries apart, small enough to fit many in one call.
+    """
+    items = sorted(entities, key=lambda e: (e["kind"], e["name"].lower()))
+    total = len(items)
+    used = items[:CATALOGUE_LIMIT]
+    lines = []
+    for e in used:
+        snippet = " ".join((e["content"] or "").split())[:SNIPPET]
+        lines.append(f"{e['id']} | {e['kind']} | {e['name']} | {snippet}")
+    return "\n".join(lines), len(used), total
+
+
+def hydrate(groups, entities, taken=()) -> list:
+    """Turn the model's id groups into the same shape the lexical pass returns.
+
+    Ids the model invented, repeated, or already covered by a lexical group are dropped; a
+    group that falls below two members goes with them. Accepted ids are added to `taken` so an
+    entry can only appear in one proposal.
+    """
+    by_id = {e["id"]: e for e in entities}
+    taken = set(taken)
+    out = []
+
+    for group in groups or []:
+        if not isinstance(group, dict):
+            continue
+        ids = []
+        for raw in group.get("ids") or []:
+            try:
+                found = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if found in by_id and found not in taken and found not in ids:
+                ids.append(found)
+        if len(ids) < 2:
+            continue
+
+        members = [by_id[i] for i in ids]
+        members.sort(key=lambda e: (len(e["name"]), len(e["content"])), reverse=True)
+        members = members[:MAX_GROUP]
+        taken.update(e["id"] for e in members)
+
+        out.append({
+            "members": members,
+            "survivor": members[0],
+            "score": None,
+            "cross": len({m["kind"] for m in members}) > 1,
+            "alias": False,
+            "source": "model",
+            "reason": str(group.get("reason") or "").strip(),
+        })
+
+    return out
 
 
 def dead(entities) -> list:

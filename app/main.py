@@ -17,7 +17,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-entry-cleanup"
+BUILD = "2026-12-14-model-crunch"
 
 KINDS = db.KINDS
 
@@ -301,6 +301,33 @@ async def run_job(job_id, text, hint="", entries=None):
         return
 
     db.finish_job(job_id, drafts)
+
+
+async def run_proposal(job_id, world_id):
+    """Ask the model which entries of this world are the same subject.
+
+    The answer is stored raw in the job payload; hydrate() cleans the ids up at render time,
+    so a model that invents or repeats an id cannot put anything bad on the review page.
+    """
+    try:
+        with db.session() as conn:
+            found = db.entities(conn, world_id)
+        catalogue, used, total = crunch.build_catalogue(found)
+        if not catalogue:
+            db.fail_job(job_id, "This world has no entries to compare.")
+            return
+        data = await llm.propose_merges(catalogue, used, total)
+        groups = data.get("groups") if isinstance(data, dict) else None
+        db.finish_job(job_id, {
+            "groups": groups or [],
+            "used": used,
+            "total": total,
+        })
+        log.info("crunch job %s proposed %d group(s) over %d entries",
+                 job_id, len(groups or []), used)
+    except Exception as exc:
+        log.exception("crunch job %s failed (world=%s)", job_id, world_id)
+        db.fail_job(job_id, reason(exc))
 
 
 async def run_chat(job_id, world_id, timeline_id, scene_id):
@@ -721,25 +748,73 @@ async def import_commit(request: Request, world_id: int):
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
+@app.post("/worlds/{world_id}/crunch/ask")
+def crunch_ask(world_id: int):
+    """Queue the model pass. Returns at once and lets the page poll the job."""
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        total = conn.execute(
+            "SELECT COUNT(*) FROM entity WHERE world_id = ?", (world_id,)
+        ).fetchone()[0]
+        job_id = db.create_job(conn, world_id, "crunch", total)
+    spawn(run_proposal(job_id, world_id))
+    return RedirectResponse(f"/worlds/{world_id}/crunch?job={job_id}", status_code=303)
+
+
 @app.get("/worlds/{world_id}/crunch")
-def crunch_page(request: Request, world_id: int, merged: int = 0, dropped: int = 0):
+def crunch_page(request: Request, world_id: int, merged: int = 0, dropped: int = 0, job: int = 0):
     """Propose duplicates to merge and dead entries to drop. Read-only until committed.
 
-    Works on whatever is already in the world, so it is the only cleanup path for entries
-    that arrived before the import-time dedupe existed.
+    Lexical groups render immediately. `job` is a model pass: while it runs the page polls it,
+    and once it lands its groups are hydrated onto the same form so both passes share one
+    review page and one commit.
     """
+    pending = None
+    failure = ""
+    finished = None
+
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         found = db.entities(conn, world_id)
+        proposals = crunch.groups(found)
+        debris = crunch.dead(found)
+
+        if job:
+            record = db.get_job(conn, job)
+            if record and record["world_id"] == world_id and record["kind"] == "crunch":
+                if record["status"] == "running":
+                    pending = record
+                elif record["status"] == "error":
+                    failure = record["message"] or "The model call failed."
+                elif record["status"] == "done":
+                    finished = record
+
+    if finished is not None:
+        try:
+            answered = json.loads(finished["payload"] or "{}")
+        except json.JSONDecodeError:
+            answered = {}
+        taken = {m["id"] for g in proposals for m in g["members"]}
+        proposals += crunch.hydrate(answered.get("groups"), found, taken)
+
+        if answered.get("total") and answered.get("used") < answered.get("total"):
+            failure = (
+                f"Only the first {answered['used']} of {answered['total']} entries were sent "
+                "to the model; clean up in passes."
+            )
+
     return page(
         request,
         "crunch.html",
         world=world,
-        proposals=crunch.groups(found),
-        debris=crunch.dead(found),
+        proposals=proposals,
+        debris=debris,
         scanned=len(found),
         merged=merged,
         dropped=dropped,
+        pending=pending,
+        failure=failure,
+        job=job if finished is not None else 0,
     )
 
 
