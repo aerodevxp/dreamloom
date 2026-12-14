@@ -68,7 +68,25 @@ app.add_middleware(
 
 @app.on_event("startup")
 def startup():
-    db.init_db()
+    try:
+        db.init_db()
+    except Exception:
+        log.exception(
+            "\n"
+            "=============================================================\n"
+            " Database init failed at %s — the process stays up so you\n"
+            " can read this, but every request will fail until fixed.\n"
+            " Bind-mounting ./data instead of a named volume? Then:\n"
+            "  - SELinux host: mount needs the :Z flag (./data:/data:Z)\n"
+            "  - ownership:  sudo chown -R %s:%s ./data\n"
+            " Or just use the named volume from docker-compose.yml.\n"
+            "=============================================================",
+            db.DB_PATH,
+            os.getuid() if hasattr(os, "getuid") else "you",
+            os.getgid() if hasattr(os, "getgid") else "you",
+        )
+        return
+
     if not db.check_writable():
         log.warning(
             "\n"

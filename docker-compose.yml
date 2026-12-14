@@ -5,5 +5,8 @@ services:
       - "8000:8000"
     env_file: .env
     volumes:
-      - ./data:/data:Z
+      - worldkeeper_data:/data
     restart: unless-stopped
+
+volumes:
+  worldkeeper_data:
