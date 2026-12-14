@@ -6,9 +6,9 @@
     <h2>Cleanup after import</h2>
     <p class="ok">
       {% if merged %}Merged {{ merged }} duplicate group{{ '' if merged == 1 else 's' }}.{% endif %}
-      {% if dropped %} Dropped {{ dropped }} dead entr{{ 'y' if dropped == 1 else 'ies' }}.{% endif %}
+      {% if dropped %} Dropped {{ dropped }} empty entr{{ 'y' if dropped == 1 else 'ies' }} from this import.{% endif %}
     </p>
-    <p class="muted tiny">This runs on every commit: names that are forms of each other are merged with their text combined, and bodies that are empty or only restate the name are dropped. Fuzzy-name pairs, cross-kind pairs and single-character names were left alone — <a href="/worlds/{{ world.id }}/crunch">review those</a>, and ask the model there for the ones no string match can see.</p>
+    <p class="muted tiny">This runs on every import commit and only ever touches the rows that commit just created — nothing you typed by hand is in its reach. Within those rows, names that are forms of each other are merged with their text combined and body-less entries are dropped. Everything the sweep declines to decide — name-only bodies, single-character names, fuzzy names, cross-kind pairs — waits for you on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
   </section>
 {% endif %}
 
@@ -52,11 +52,12 @@
     <label>Content<textarea name="content" rows="4"></textarea></label>
     <button>Add</button>
   </form>
+  <p class="muted tiny">Name is required, content is not. The post-import sweep is limited to rows the import itself wrote, so an entity added here stays whether or not it has a body yet.</p>
 </section>
 
 <section class="card">
   <h2>Entities</h2>
-  <p class="muted tiny">NPCs here are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Importing runs <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> automatically: <code>Raph</code>, <code>Raphael</code> and <code>Raph (Raphael)</code> are folded together as the import commits, and anything it leaves for you — fuzzy names, cross-kind pairs, single-character names — waits on that page with a review.</p>
+  <p class="muted tiny">NPCs here are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Only two things remove an entity: the delete button on its row, and a commit on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> where you ticked a box. A refresh never does.</p>
   <table>
   {% for e in entities %}
     <tr>
@@ -69,7 +70,8 @@
       </td>
       <td>{{ e.content }}</td>
       <td>
-        <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete">
+        <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete"
+              onsubmit="return confirm('Delete {{ e.name }}?')">
           <button class="link">delete</button>
         </form>
       </td>

@@ -17,7 +17,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-auto-crunch-on-import"
+BUILD = "2026-12-14-sweep-scoped-to-import"
 
 KINDS = db.KINDS
 
@@ -742,13 +742,18 @@ def draft_page(request: Request, world_id: int, job_id: int):
 
 @app.post("/worlds/{world_id}/import/commit")
 async def import_commit(request: Request, world_id: int):
-    """Write the reviewed entries, then clean them up without asking.
+    """Write the reviewed entries, then clean up what this commit just wrote.
 
     The sweep is the same work as the crunch page minus the review step, run inside this
-    transaction so the world never exists in a duplicated state: certain duplicates are merged
-    with bodies unioned, and bodies that are empty or only restate a name are dropped. What it
-    will not touch — fuzzy-name pairs, cross-kind pairs, single-character names — is left on
-    /crunch with a link from the banner.
+    transaction so the world never exists in a duplicated state. Crucially it is handed the
+    ids inserted *here*, so its deletions are limited to this import's own output: rows the
+    author typed by hand earlier cannot be swept up by a later import. Merging still runs
+    world-wide, because folding two duplicates together never costs prose.
+
+    This is also the answer to "my entities vanished after a refresh" — an entity added with
+    an empty body was previously deleted by the next import commit, world-wide, unannounced.
+    What the sweep still declines to decide — name-only bodies, single-character names,
+    fuzzy-name pairs, cross-kind pairs — waits on /crunch with a link from the banner.
     """
     form = await request.form()
     try:
@@ -756,6 +761,7 @@ async def import_commit(request: Request, world_id: int):
     except ValueError:
         count = 0
 
+    written = set()
     with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute(
@@ -774,15 +780,17 @@ async def import_commit(request: Request, world_id: int):
             content = (form.get(f"content_{i}") or "").strip()
             if not name or not content:
                 continue
-            db.add_entity(
-                conn,
-                world_id,
-                form.get(f"kind_{i}"),
-                name,
-                (form.get(f"keywords_{i}") or "").strip(),
-                content,
+            written.add(
+                db.add_entity(
+                    conn,
+                    world_id,
+                    form.get(f"kind_{i}"),
+                    name,
+                    (form.get(f"keywords_{i}") or "").strip(),
+                    content,
+                )
             )
-        merged, dropped = crunch.sweep(conn, world_id)
+        merged, dropped = crunch.sweep(conn, world_id, written)
 
     if merged or dropped:
         log.info("import into world %s auto-merged %d group(s), dropped %d entr(ies)",
@@ -908,7 +916,11 @@ async def crunch_commit(request: Request, world_id: int):
 
 @app.get("/worlds/{world_id}")
 def world_detail(request: Request, world_id: int, merged: int = 0, dropped: int = 0):
-    """The world page. `merged`/`dropped` report the auto-cleanup that follows an import."""
+    """The world page. `merged`/`dropped` report the auto-cleanup that follows an import.
+
+    Read-only apart from cast_colors(), which stamps a colour onto an NPC that has none. No
+    code path here can delete an entity, so a refresh is always non-destructive.
+    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         entities = db.entities(conn, world_id)
@@ -961,9 +973,18 @@ def add_entity(
     keywords: str = Form(""),
     content: str = Form(""),
 ):
+    """Add an entity by hand. Name is required; the body is trimmed but optional.
+
+    The body used to be the trap: a body-less row was deleted by the next import commit,
+    world-wide and without a word. The sweep is now scoped to the ids an import itself
+    writes, so whatever goes in here stays.
+    """
+    name = name.strip()
+    content = content.strip()
     with db.session() as conn:
         world_or_404(conn, world_id)
-        db.add_entity(conn, world_id, kind, name, keywords, content)
+        if name:
+            db.add_entity(conn, world_id, kind, name, keywords.strip(), content)
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 

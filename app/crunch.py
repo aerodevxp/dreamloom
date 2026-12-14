@@ -55,8 +55,9 @@ BODY_CAP = 600
 SNIPPET = 110
 CATALOGUE_LIMIT = 400
 
-# Debris codes. `sweep()` drops the first two automatically; `short` is left alone because a
-# one-character name can be deliberate ("X"), so it is worth a human glance.
+# Debris codes. `sweep()` drops only `empty`; a body that merely restates the name can still
+# be a name worth keeping ("X", "The Vault") and a one-character name is often deliberate, so
+# both wait for a human instead of being auto-removed.
 DEAD_EMPTY = "empty"
 DEAD_RESTATES = "restates"
 DEAD_SHORT = "short"
@@ -366,7 +367,7 @@ def dead(entities) -> list:
     return out
 
 
-def sweep(conn, world_id) -> tuple:
+def sweep(conn, world_id, only=None) -> tuple:
     """Merge the certain duplicates and drop the certain debris. No review step.
 
     Called straight after an import commits, so a freshly imported world arrives already
@@ -377,9 +378,17 @@ def sweep(conn, world_id) -> tuple:
     careful editor would not hesitate over. Fuzzy-name groups and cross-kind pairs are left
     for review. Merges union the bodies, so no sentence is lost either way.
 
-    Debris is recomputed after the merges, since a survivor's body changes as things fold in;
-    empty and name-only bodies are dropped, single-character names are left for review.
-    Returns (merged, dropped).
+    **Deletion is scoped by `only`** — the ids the caller just inserted. Merging can safely
+    run world-wide because it never takes prose away; *dropping* is what an author notices,
+    and a row typed by hand must not vanish because an unrelated import ran a day later.
+    Callers with no fresh rows pass `only=None` to sweep the whole world.
+
+    Only empty bodies are dropped even then. A body that restates the name, or a
+    one-character name, reads as deliberate as often as it reads as debris, and every
+    auto-deletion is a row the author cannot get back — the review page lists both instead.
+
+    Empty bodies are recomputed after the merges, since a survivor can end up empty once its
+    duplicates fold into it. Returns (merged, dropped).
     """
     merged = 0
     for group in groups(db.entities(conn, world_id)):
@@ -398,7 +407,7 @@ def sweep(conn, world_id) -> tuple:
     doomed = [
         d["entry"]["id"]
         for d in dead(db.entities(conn, world_id))
-        if d["code"] != DEAD_SHORT
+        if d["code"] == DEAD_EMPTY and (only is None or d["entry"]["id"] in only)
     ]
     if doomed:
         db.delete_entities(conn, doomed)
