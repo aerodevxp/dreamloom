@@ -49,3 +49,5 @@ scratch/
 *.swp
 .DS_Store
 Thumbs.db
+
+.aider.*
