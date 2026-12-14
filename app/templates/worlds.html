@@ -2,14 +2,14 @@
 {% block title %}Worlds{% endblock %}
 {% block body %}
 <section class="card">
-  <h1>Import a world from text</h1>
+  <h1>Import a world</h1>
   <form method="post" action="/worlds/import" enctype="multipart/form-data" class="grid">
-    <label>World name<input name="name" placeholder="Leave blank to use the filename"></label>
-    <label>.txt file<input type="file" name="file" accept=".txt,text/plain"></label>
-    <label>…or paste the text<textarea name="text" rows="8"></textarea></label>
-    <button>Continue to source</button>
+    <label>World name<input name="name" placeholder="Leave blank to use the filename or card name"></label>
+    <label>.txt, .json or .png<input type="file" name="file" accept=".txt,.json,.png,text/plain,application/json,image/png"></label>
+    <label>…or paste the text or card JSON<textarea name="text" rows="8"></textarea></label>
+    <button>Continue</button>
   </form>
-  <p class="muted">The text is stored on the world as editable source. Nothing is extracted until you hit the extract button on the next page.</p>
+  <p class="muted">Plain text is stored as editable source and extracted in chunks on the next page. A character card (JSON or PNG) is mapped straight into entities and skips extraction.</p>
 </section>
 
 <section class="card">

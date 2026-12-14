@@ -5,11 +5,11 @@
   <h1>Import a world</h1>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/worlds/import" enctype="multipart/form-data" class="grid">
-    <label>World name<input name="name" placeholder="Leave blank to use the filename"></label>
-    <label>.txt file<input type="file" name="file" accept=".txt,text/plain"></label>
-    <label>…or paste the text<textarea name="text" rows="16"></textarea></label>
-    <button>Continue to source</button>
+    <label>World name<input name="name" placeholder="Leave blank to use the filename or card name"></label>
+    <label>.txt, .json or .png<input type="file" name="file" accept=".txt,.json,.png,text/plain,application/json,image/png"></label>
+    <label>…or paste the text or card JSON<textarea name="text" rows="16"></textarea></label>
+    <button>Continue</button>
   </form>
-  <p class="muted">The text is stored on the world and can be edited before anything is extracted.</p>
+  <p class="muted">Plain text is stored on the world and can be edited before anything is extracted. A character card is mapped into entities immediately.</p>
 </section>
 {% endblock %}

@@ -9,11 +9,11 @@ from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import db, llm
+from . import cards, db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-db-writable"
+BUILD = "2026-12-14-card-import"
 
 KINDS = db.KINDS
 
@@ -193,6 +193,35 @@ def import_form(request: Request):
     return page(request, "import_new.html", error=None)
 
 
+def import_card(request: Request, data: bytes, name: str):
+    try:
+        payload = cards.build_world(cards.load(data), name)
+    except cards.CardError as exc:
+        return page(request, "import_new.html", error=str(exc))
+
+    with db.session() as conn:
+        cur = conn.execute(
+            "INSERT INTO world (name, description, tone, rules, source_text) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                payload["name"],
+                payload["description"],
+                payload["tone"],
+                payload["rules"],
+                payload["source_text"],
+            ),
+        )
+        world_id = cur.lastrowid
+        db.seed_sections(conn, world_id)
+        conn.execute("INSERT INTO scene (world_id, title) VALUES (?, 'Opening')", (world_id,))
+        for entry in payload["entries"]:
+            conn.execute(
+                "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
+                (world_id, entry["kind"], entry["name"], entry["keywords"], entry["content"]),
+            )
+    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+
 @app.post("/worlds/import")
 async def import_world(
     request: Request,
@@ -200,18 +229,24 @@ async def import_world(
     text: str = Form(""),
     file: UploadFile = File(None),
 ):
-    raw = text
+    stem = ""
     if file is not None and file.filename:
-        raw = (await file.read()).decode("utf-8", "replace")
-        if not name.strip():
-            name = Path(file.filename).stem
-    if not raw.strip():
+        data = await file.read()
+        stem = Path(file.filename).stem
+    else:
+        data = text.encode("utf-8", "replace")
+
+    if not data.strip():
         return page(request, "import_new.html", error="Nothing to import.")
 
+    if cards.looks_like_card(data):
+        return import_card(request, data, name.strip() or stem)
+
+    raw = data.decode("utf-8", "replace")
     with db.session() as conn:
         cur = conn.execute(
             "INSERT INTO world (name, source_text) VALUES (?, ?)",
-            (name.strip() or "Imported world", raw),
+            (name.strip() or stem or "Imported world", raw),
         )
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
