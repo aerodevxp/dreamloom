@@ -1,0 +1,7 @@
+data
+.git
+.gitignore
+__pycache__
+*.pyc
+*.db
+nerdctl*

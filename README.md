@@ -10,9 +10,17 @@ Single-user, world-first roleplay frontend. World is the root entity; scenes are
 
 Then open http://localhost:8000 and log in.
 
-**Rebuild after every code change.** `docker compose restart` reuses the old image; new routes and template edits don't appear until you pass `--build`.
+## Live reload
 
-Every page carries a build stamp in the footer and is served with `Cache-Control: no-store`. If the stamp doesn't match the current `BUILD` constant in `app/main.py`, you are looking at a stale image or a cached page, not the code.
+`app/` is bind-mounted into the container and uvicorn runs with `--reload`, so edits apply without a rebuild:
+
+- Editing a `.py` file restarts the worker within a second.
+- Editing a template or stylesheet needs no restart — Jinja runs with `auto_reload` and static files are served from disk. Refresh the browser.
+- The watcher is scoped to `app/`, so database writes to the `/data` volume don't trigger restarts.
+- The `:Z` on the mount is required on SELinux hosts (Fedora, RHEL, CentOS).
+- Only rebuild with `--build` when `requirements.txt` or the `Dockerfile` changes. The image `CMD` has no `--reload`; compose overrides it, so the image remains usable for a plain deployment.
+
+Every page carries a build stamp in the footer and is served with `Cache-Control: no-store`, so a cached page never masks a change.
 
 ## Troubleshooting
 

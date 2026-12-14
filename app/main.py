@@ -13,14 +13,14 @@ from . import cards, db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-card-assist"
+BUILD = "2026-12-14-live-reload"
 
 KINDS = db.KINDS
 
 log = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="Worldkeeper")
-templates = Jinja2Templates(directory=str(BASE / "templates"))
+templates = Jinja2Templates(directory=str(BASE / "templates"), auto_reload=True)
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 templates.env.filters["kind"] = db.normalize_kind
 templates.env.globals["build"] = BUILD
