@@ -17,6 +17,7 @@ KINDS = db.KINDS
 app = FastAPI(title="Worldkeeper")
 templates = Jinja2Templates(directory=str(BASE / "templates"))
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+templates.env.filters["kind"] = db.normalize_kind
 
 
 class AuthGate:

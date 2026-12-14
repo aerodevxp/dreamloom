@@ -30,14 +30,15 @@
     <input type="hidden" name="count" value="{{ drafts.entries|length }}">
     <table>
     {% for e in drafts.entries %}
+      {% set row_kind = e.kind|kind %}
       <tr>
         <td>
           <select name="kind_{{ loop.index0 }}">
           {% for k in kinds %}
-            <option value="{{ k }}"{% if k == e.kind %} selected{% endif %}>{{ k }}</option>
+            <option value="{{ k }}"{% if k == row_kind %} selected{% endif %}>{{ k }}</option>
           {% endfor %}
-          {% if e.kind not in kinds %}
-            <option value="{{ e.kind }}" selected>{{ e.kind }} (unknown)</option>
+          {% if e.kind and e.kind != row_kind %}
+            <option value="{{ e.kind }}">{{ e.kind }} (as written)</option>
           {% endif %}
           </select>
         </td>
