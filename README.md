@@ -86,3 +86,6 @@ If extraction fails on a card the import still completes: the world holds the fu
 - `MAX_TOOL_ROUNDS` caps retrieval loops per turn (default 4).
 - `cards.py` imports nothing but `db.normalize_kind`, so there's no cycle: `main → cards → db`.
 - Jobs run in the single uvicorn worker. For one user that's fine; multiple workers would need sticky routing or a real broker.
+
+# AI Disclosure
+This is a heavily AI-Assisted repository. It was built with Local LLMs. There are great alternatives out there like SillyTavern if that's not your thing.
