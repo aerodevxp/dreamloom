@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -22,7 +23,102 @@ KINDS = db.KINDS
 
 log = logging.getLogger("uvicorn.error")
 
-app = FastAPI(title="Dreamloom")
+# The server's event loop, captured at startup, plus strong references to the jobs we
+# scheduled on it. Handler threads have no running loop of their own, so nothing here may
+# rely on asyncio.get_running_loop() being callable from the current thread.
+_loop = None
+_tasks = set()
+
+
+def reason(exc):
+    """Exception → the shortest useful string.
+
+    A bare `raise SomeError()` stringifies to "" and would land in the job row as a blank
+    error, leaving the client toast reading "unknown error". Fall back to the class name.
+    """
+    return str(exc) or exc.__class__.__name__
+
+
+def spawn(coro):
+    """Schedule a coroutine on the server loop from any thread.
+
+    Sync handlers run in a worker thread where asyncio.create_task() has no loop to attach
+    to, so everything background goes through here. The future is held until it completes:
+    an unreferenced one can be collected while still running.
+    """
+    if _loop is None:
+        raise RuntimeError("Event loop not captured — lifespan has not started.")
+    future = asyncio.run_coroutine_threadsafe(coro, _loop)
+    _tasks.add(future)
+
+    def _done(f):
+        _tasks.discard(f)
+        try:
+            f.result()
+        except Exception:
+            log.exception("background job crashed")
+
+    future.add_done_callback(_done)
+    return future
+
+
+@asynccontextmanager
+async def lifespan(app):
+    # First, before anything that can raise: a request that lands during a failed startup
+    # should hit the DB error, not a None loop.
+    global _loop
+    _loop = asyncio.get_running_loop()
+
+    try:
+        db.init_db()
+    except Exception:
+        log.exception(
+            "\n"
+            "=============================================================\n"
+            " Database init failed at %s — the process stays up so you\n"
+            " can read this, but every request will fail until fixed.\n"
+            " Bind-mounting ./data instead of a named volume? Then:\n"
+            "  - SELinux host: mount needs the :Z flag (./data:/data:Z)\n"
+            "  - ownership:  sudo chown -R %s:%s ./data\n"
+            " Or just use the named volume from docker-compose.yml.\n"
+            "=============================================================",
+            db.DB_PATH,
+            os.getuid() if hasattr(os, "getuid") else "you",
+            os.getgid() if hasattr(os, "getgid") else "you",
+        )
+    else:
+        if not db.check_writable():
+            log.warning(
+                "\n"
+                "=============================================================\n"
+                " The database at %s is NOT writable. Reads work, writes 500.\n"
+                " Fix one of these:\n"
+                "  - SELinux host: the volume needs the :Z flag (./data:/data:Z)\n"
+                "  - ownership:  sudo chown -R %s:%s ./data\n"
+                "  - or use a named volume instead of a bind mount\n"
+                "=============================================================",
+                db.DB_PATH,
+                os.getuid() if hasattr(os, "getuid") else "you",
+                os.getgid() if hasattr(os, "getgid") else "you",
+            )
+
+    try:
+        yield
+    finally:
+        # Give a half-written reply or a running extraction a chance to land before the loop
+        # goes away. Bounded: a hung upstream model must not hold the restart hostage.
+        pending = list(_tasks)
+        if pending:
+            log.info("waiting on %d background job(s) before shutdown", len(pending))
+            try:
+                await asyncio.wait(
+                    [asyncio.wrap_future(f) for f in pending], timeout=10
+                )
+            except Exception:
+                log.exception("background drain failed")
+
+
+app = FastAPI(title="Dreamloom", lifespan=lifespan)
 templates = Jinja2Templates(directory=str(BASE / "templates"), auto_reload=True)
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 templates.env.filters["kind"] = db.normalize_kind
@@ -68,43 +164,6 @@ app.add_middleware(
     SessionMiddleware,
     secret_key=os.environ.get("SECRET_KEY", "dev-secret-change-me"),
 )
-
-
-@app.on_event("startup")
-def startup():
-    try:
-        db.init_db()
-    except Exception:
-        log.exception(
-            "\n"
-            "=============================================================\n"
-            " Database init failed at %s — the process stays up so you\n"
-            " can read this, but every request will fail until fixed.\n"
-            " Bind-mounting ./data instead of a named volume? Then:\n"
-            "  - SELinux host: mount needs the :Z flag (./data:/data:Z)\n"
-            "  - ownership:  sudo chown -R %s:%s ./data\n"
-            " Or just use the named volume from docker-compose.yml.\n"
-            "=============================================================",
-            db.DB_PATH,
-            os.getuid() if hasattr(os, "getuid") else "you",
-            os.getgid() if hasattr(os, "getgid") else "you",
-        )
-        return
-
-    if not db.check_writable():
-        log.warning(
-            "\n"
-            "=============================================================\n"
-            " The database at %s is NOT writable. Reads work, writes 500.\n"
-            " Fix one of these:\n"
-            "  - SELinux host: the volume needs the :Z flag (./data:/data:Z)\n"
-            "  - ownership:  sudo chown -R %s:%s ./data\n"
-            "  - or use a named volume instead of a bind mount\n"
-            "=============================================================",
-            db.DB_PATH,
-            os.getuid() if hasattr(os, "getuid") else "you",
-            os.getgid() if hasattr(os, "getgid") else "you",
-        )
 
 
 def page(request, name, **ctx):
@@ -232,7 +291,7 @@ async def run_job(job_id, text, hint="", entries=None):
     try:
         drafts = await llm.extract(text, hint, entries, progress=progress)
     except Exception as exc:
-        db.fail_job(job_id, exc)
+        db.fail_job(job_id, reason(exc))
         return
 
     if not drafts["entries"]:
@@ -248,6 +307,10 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     The user turn is written by the request handler, not here — that keeps the transcript
     honest even if the job dies before this function runs.
     """
+    message_id = None
+    buf = []
+    last = 0.0
+
     try:
         with db.session() as conn:
             world = world_or_404(conn, world_id)
@@ -271,9 +334,6 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
 
         db.set_job_message(job_id, message_id)
 
-        buf = []
-        last = 0.0
-
         def on_delta(piece):
             nonlocal last
             buf.append(piece)
@@ -286,13 +346,30 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
         state = make_state(timeline_id)
         reply = await llm.generate_stream(messages, lookup, state, on_delta)
         db.set_message_content(message_id, reply or "".join(buf))
-
-        await refresh_summary(scene_id)
     except Exception as exc:
-        db.fail_job(job_id, exc)
+        # An assistant turn that never got a single character would sit in the transcript as
+        # an empty bubble with nothing pointing past it, and the retry controls stay hidden
+        # while the job is pending. Drop it so the user turn is last and a plain resend works.
+        if message_id is not None:
+            try:
+                with db.session() as conn:
+                    row = db.one(
+                        conn.execute(
+                            "SELECT content FROM message WHERE id = ?", (message_id,)
+                        )
+                    )
+                    if not ((row or {}).get("content") or "").strip():
+                        db.drop_message(message_id)
+            except Exception:
+                log.exception("could not clear empty message %s", message_id)
+        db.fail_job(job_id, reason(exc))
         return
 
+    # Close the job before summarizing. The client reloads on `done` and the summarizer is a
+    # whole second round-trip; leaving it in front of the finish holds the stream open and the
+    # composer disabled long after the prose is complete.
     db.finish_job(job_id, {"scene_id": scene_id, "message_id": message_id})
+    spawn(refresh_summary(scene_id))
 
 
 def start_chat(world_id, timeline_id, scene_id):
@@ -303,7 +380,7 @@ def start_chat(world_id, timeline_id, scene_id):
         job_id = db.create_job(
             conn, world_id, "chat", 1, timeline_id=timeline_id, scene_id=scene_id
         )
-    asyncio.create_task(run_chat(job_id, world_id, timeline_id, scene_id))
+    spawn(run_chat(job_id, world_id, timeline_id, scene_id))
     return job_id
 
 
@@ -416,9 +493,7 @@ async def import_card(request: Request, data: bytes, name: str):
         _, used = llm.plan_chunks(payload["source_text"])
         job_id = db.create_job(conn, world_id, "card", used)
 
-    asyncio.create_task(
-        run_job(job_id, payload["source_text"], cards.CARD_HINT, payload["seed_entries"])
-    )
+    spawn(run_job(job_id, payload["source_text"], cards.CARD_HINT, payload["seed_entries"]))
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
@@ -485,7 +560,7 @@ async def import_extract(request: Request, world_id: int):
     with db.session() as conn:
         job_id = db.create_job(conn, world_id, "text", used)
 
-    asyncio.create_task(run_job(job_id, source))
+    spawn(run_job(job_id, source))
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
@@ -529,22 +604,27 @@ async def job_stream(job_id: int, cursor: int = 0):
                 if job is None:
                     yield "event: error\ndata: " + json.dumps({"message": "Job vanished."}) + "\n\n"
                     return
+                # Status before text: the writer stores content and only then flips to done,
+                # so reading status first means a done status guarantees the body is whole.
+                status = job["status"]
+                message = job["message"]
+                message_id = job["message_id"]
                 text = ""
-                if job["message_id"]:
+                if message_id:
                     row = db.one(
                         conn.execute(
-                            "SELECT content FROM message WHERE id = ?", (job["message_id"],)
+                            "SELECT content FROM message WHERE id = ?", (message_id,)
                         )
                     )
                     text = (row or {}).get("content") or ""
-                status = job["status"]
-                message = job["message"]
 
             if len(text) > seen:
                 yield "event: delta\ndata: " + json.dumps({"text": text[seen:]}) + "\n\n"
                 seen = len(text)
 
-            if status == "done":
+            # `cancelled` closes like `done`: nothing more will be written, and leaving the
+            # stream open would spin the EventSource forever.
+            if status in ("done", "cancelled"):
                 yield "event: done\ndata: {}\n\n"
                 return
             if status == "error":
