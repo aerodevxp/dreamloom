@@ -39,7 +39,11 @@
 
   {% for group in proposals %}
     {% set g = loop.index0 %}
-    <fieldset class="card{% if group.cross %} crossed{% endif %}">
+    {% if group.cross %}
+      <fieldset class="card crossed">
+    {% else %}
+      <fieldset class="card">
+    {% endif %}
       <legend>
         {% if group.cross %}mixed kinds · {% endif %}match {{ (group.score * 100)|round|int }}%
       </legend>
@@ -48,7 +52,11 @@
       {% endif %}
       {% for member in group.members %}
         <label class="inline">
-          <input type="radio" name="keep_{{ g }}" value="{{ member.id }}"{% if member.id == group.survivor.id %} checked{% endif %}>
+          {% if member.id == group.survivor.id %}
+            <input type="radio" name="keep_{{ g }}" value="{{ member.id }}" checked>
+          {% else %}
+            <input type="radio" name="keep_{{ g }}" value="{{ member.id }}">
+          {% endif %}
           <span>
             <span class="muted">{{ member.kind }}</span>
             <strong>{{ member.name }}</strong>
