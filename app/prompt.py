@@ -53,6 +53,28 @@ def point_of_view(scene):
     return directive
 
 
+def speaker_directive(cast, scene):
+    """How to tag speakers. Empty when the world has no cast to draw from."""
+    names = [c.strip() for c in cast or () if c and c.strip()]
+    if not names:
+        return ""
+    text = (
+        "Speaker tags: begin every beat on a new line with a tag and nothing before it. "
+        "Use [narrator] for description, environment, action and anything not spoken by one "
+        "character. For a line spoken or performed by a cast member, tag it [char:Name] with "
+        "the name exactly as listed and write their words and business under that tag. One "
+        "tag per beat; several paragraphs may share it, so keep a continuous run of narration "
+        "or a continuous run of one speaker under a single tag instead of re-tagging each "
+        "line. Never put a tag mid-line, never nest tags, and never tag a speaker outside "
+        f"this list: {', '.join(names)}."
+    )
+    if normalize_mode(scene.get("mode")) == "character":
+        who = (scene.get("player") or "").strip()
+        if who:
+            text += f" Do not write [char:{who}] beats; the player supplies those."
+    return text
+
+
 def story_blocks(scenes, current_id):
     """Summaries of the sibling scenes around the current one, earlier and later."""
     before, after = [], []
@@ -71,7 +93,7 @@ def story_blocks(scenes, current_id):
     return "\n".join(before[-STORY_LIMIT:]), "\n".join(after[:STORY_LIMIT])
 
 
-def assemble(world, timeline, scenes, current, sections, history):
+def assemble(world, timeline, scenes, current, sections, history, cast=()):
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
     ctx["story_before"] = before
@@ -84,6 +106,9 @@ def assemble(world, timeline, scenes, current, sections, history):
         system = "\n\n".join(p for p in parts if p.strip())
 
     extras = [point_of_view(current or {})]
+    speaker = speaker_directive(cast, current or {})
+    if speaker:
+        extras.append(speaker)
     if before and before not in system:
         extras.append("Earlier scenes in this timeline:\n" + before)
     if after and after not in system:

@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cards, db, llm
+from . import cards, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
@@ -123,6 +123,7 @@ templates = Jinja2Templates(directory=str(BASE / "templates"), auto_reload=True)
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 templates.env.filters["kind"] = db.normalize_kind
 templates.env.filters["mode"] = lambda m: MODE_LABELS[normalize_mode(m)]
+templates.env.filters["speech"] = speech.parse_message
 templates.env.globals["build"] = BUILD
 
 
@@ -317,6 +318,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             timeline = timeline_or_404(conn, world_id, timeline_id)
             scene = scene_or_404(conn, timeline_id, scene_id)
             scenes = db.scenes(conn, timeline_id)
+            cast = db.cast(conn, world_id)
             sections = db.rows(
                 conn.execute(
                     "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position",
@@ -329,7 +331,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
                     (scene_id,),
                 )
             )
-            messages = assemble(world, timeline, scenes, scene, sections, history)
+            messages = assemble(world, timeline, scenes, scene, sections, history, cast)
             message_id = db.add_message(conn, scene_id, "assistant")
 
         db.set_job_message(job_id, message_id)
@@ -345,7 +347,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
         lookup = make_lookup(world_id)
         state = make_state(timeline_id)
         reply = await llm.generate_stream(messages, lookup, state, on_delta)
-        db.set_message_content(message_id, reply or "".join(buf))
+        db.set_message_content(message_id, speech.normalize_reply(reply or "".join(buf), cast))
     except Exception as exc:
         # An assistant turn that never got a single character would sit in the transcript as
         # an empty bubble with nothing pointing past it, and the retry controls stay hidden
@@ -589,15 +591,16 @@ def job_status(job_id: int):
 
 @app.get("/jobs/{job_id}/stream")
 async def job_stream(job_id: int, cursor: int = 0):
-    """Server-sent events tailing the assistant message a chat job is writing into.
+    """Server-sent events carrying the assistant message a chat job is writing into.
 
-    `cursor` is the number of characters the client already holds, so a reload mid-reply
-    resumes instead of replaying. The job itself runs independently of this connection.
+    Segments are emitted, not raw text, so the client can attribute each beat to a speaker
+    without reimplementing the tag parser. Each event carries the whole message, which keeps
+    a re-attribution honest when a speaker tag arrives a few characters late. `cursor` is
+    accepted for old clients and otherwise unused. The job runs independently of this
+    connection.
     """
-    start = max(0, cursor)
-
     async def events():
-        seen = start
+        last = ""
         while True:
             with db.session() as conn:
                 job = db.get_job(conn, job_id)
@@ -609,6 +612,7 @@ async def job_stream(job_id: int, cursor: int = 0):
                 status = job["status"]
                 message = job["message"]
                 message_id = job["message_id"]
+                cast = db.cast(conn, job["world_id"])
                 text = ""
                 if message_id:
                     row = db.one(
@@ -618,9 +622,10 @@ async def job_stream(job_id: int, cursor: int = 0):
                     )
                     text = (row or {}).get("content") or ""
 
-            if len(text) > seen:
-                yield "event: delta\ndata: " + json.dumps({"text": text[seen:]}) + "\n\n"
-                seen = len(text)
+            if text != last:
+                last = text
+                payload = json.dumps({"segments": speech.parse(text, cast)})
+                yield "event: segments\ndata: " + payload + "\n\n"
 
             # `cancelled` closes like `done`: nothing more will be written, and leaving the
             # stream open would spin the EventSource forever.
@@ -903,7 +908,6 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int):
             conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
         )
         pending = db.pending_chat(conn, scene_id)
-    cast = [e["name"] for e in entities if e["kind"] == "npc"]
     return page(
         request,
         "chat.html",
@@ -913,7 +917,7 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int):
         entities=entities,
         messages=messages,
         pending=pending,
-        cast=cast,
+        cast=[e["name"] for e in entities if e["kind"] == "npc"],
         error=None,
     )
 
