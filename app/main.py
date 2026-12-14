@@ -17,7 +17,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-sweep-scoped-to-import"
+BUILD = "2026-12-14-crunch-form-ceiling"
 
 KINDS = db.KINDS
 
@@ -28,6 +28,15 @@ log = logging.getLogger("uvicorn.error")
 # rely on asyncio.get_running_loop() being callable from the current thread.
 _loop = None
 _tasks = set()
+
+# Starlette parses forms with max_fields=1000 by default, and both bulk forms count fields
+# against the *rows*, not against anything fixed: the import posts four per entry and the
+# crunch review posts three per group member. The ceilings here are set well past what the
+# chunk cap, the card size cap and crunch.CATALOGUE_LIMIT can actually produce, so neither
+# form can be rejected before its handler runs. Requests that carry no explicit ceiling fall
+# back to Starlette's, which is why only the two bulk writers pass these.
+MAX_FILES = 200
+MAX_FIELDS = 40000
 
 
 def reason(exc):
@@ -224,7 +233,8 @@ def running_import(conn, world_id):
     """The world's newest still-running extraction, if one is in flight.
 
     Makes the import page a stable way back to a job you navigated away from, and lets
-    import_extract refuse a second run over the same source.
+    import_extract refuse a second run over the same source. Cleanup jobs are excluded on
+    purpose: they are not extractions, so they must not disable the extract button.
     """
     return db.one(
         conn.execute(
@@ -315,6 +325,34 @@ async def run_job(job_id, text, hint="", entries=None):
         return
 
     db.finish_job(job_id, drafts)
+
+
+def _sweep(world_id, written):
+    """crunch.sweep() on its own connection, shaped for a worker thread."""
+    with db.session() as conn:
+        return crunch.sweep(conn, world_id, written)
+
+
+async def run_cleanup(job_id, world_id, written):
+    """Merge and drop the debris from the import that just committed.
+
+    Separate from the commit on purpose. The entries are already on disk in their own
+    transaction by the time this runs, so the sweep is additive: if it raises, the job records
+    the error and the world keeps every row that was written. The sweep is a chunk of CPU-bound
+    matching plus its own SQLite writes, so it goes to a thread — inline it would block the
+    loop for the whole pass while the browser waits.
+
+    Merging is world-wide (it never costs prose) but the drop pass is limited to `written`, the
+    ids this import inserted.
+    """
+    try:
+        merged, dropped = await asyncio.to_thread(_sweep, world_id, set(written))
+        db.finish_job(job_id, {"merged": merged, "dropped": dropped})
+        log.info("cleanup job %s on world %s merged %d group(s), dropped %d entr(ies)",
+                 job_id, world_id, merged, dropped)
+    except Exception as exc:
+        log.exception("cleanup job %s failed (world=%s)", job_id, world_id)
+        db.fail_job(job_id, reason(exc))
 
 
 async def run_proposal(job_id, world_id):
@@ -742,26 +780,42 @@ def draft_page(request: Request, world_id: int, job_id: int):
 
 @app.post("/worlds/{world_id}/import/commit")
 async def import_commit(request: Request, world_id: int):
-    """Write the reviewed entries, then clean up what this commit just wrote.
+    """Write the reviewed entries, then hand cleanup to a job and leave.
 
-    The sweep is the same work as the crunch page minus the review step, run inside this
-    transaction so the world never exists in a duplicated state. Crucially it is handed the
-    ids inserted *here*, so its deletions are limited to this import's own output: rows the
-    author typed by hand earlier cannot be swept up by a later import. Merging still runs
-    world-wide, because folding two duplicates together never costs prose.
+    The writes are deliberately in a **separate, short transaction** that commits before any
+    sweeping. When the sweep shared that transaction, anything it raised rolled the entries
+    back with it, and because the sweep is a chunk of CPU-bound matching the request could
+    still be running long after the browser was ready to move on — so navigating away from a
+    slow commit could land you on a world with nothing in it. Saving first makes the entries
+    unconditionally durable: the sweep is now purely additive, and it failing costs you a
+    banner, not the import.
 
-    This is also the answer to "my entities vanished after a refresh" — an entity added with
-    an empty body was previously deleted by the next import commit, world-wide, unannounced.
-    What the sweep still declines to decide — name-only bodies, single-character names,
-    fuzzy-name pairs, cross-kind pairs — waits on /crunch with a link from the banner.
+    Two more things live here because they can stop the save before it starts:
+
+    * **Field ceiling.** A character card seeds a preview row per lorebook entry and the
+      extraction chunk cap is 60 passages, so the four-fields-per-entry POST is routinely in
+      the thousands; the default 1000-field limit rejects the whole thing with "Too many
+      fields" before a row is written. MAX_FIELDS covers 5000 rows, with a TypeError fallback
+      for a Starlette old enough not to take the kwargs.
+    * **Colour scans.** db.add_entities() allocates every speaker colour in one pass instead
+      of re-reading the used set per row, which keeps the transaction short at this size.
     """
-    form = await request.form()
     try:
-        count = int(form.get("count", 0))
+        count = int(request.query_params.get("count", 0))
     except ValueError:
         count = 0
 
-    written = set()
+    try:
+        form = await request.form(max_files=MAX_FILES, max_fields=MAX_FIELDS)
+    except TypeError:
+        form = await request.form()
+
+    try:
+        count = int(form.get("count", count))
+    except ValueError:
+        pass
+
+    rows = []
     with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute(
@@ -780,24 +834,47 @@ async def import_commit(request: Request, world_id: int):
             content = (form.get(f"content_{i}") or "").strip()
             if not name or not content:
                 continue
-            written.add(
-                db.add_entity(
-                    conn,
-                    world_id,
-                    form.get(f"kind_{i}"),
-                    name,
-                    (form.get(f"keywords_{i}") or "").strip(),
-                    content,
-                )
-            )
-        merged, dropped = crunch.sweep(conn, world_id, written)
+            rows.append((
+                form.get(f"kind_{i}"),
+                name,
+                (form.get(f"keywords_{i}") or "").strip(),
+                content,
+            ))
+        written = set(db.add_entities(conn, world_id, rows)) if rows else set()
 
-    if merged or dropped:
-        log.info("import into world %s auto-merged %d group(s), dropped %d entr(ies)",
-                 world_id, merged, dropped)
-    return RedirectResponse(
-        f"/worlds/{world_id}?merged={merged}&dropped={dropped}", status_code=303
-    )
+    # Everything above is committed. From here on a failure is cosmetic.
+    if not written:
+        return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+    try:
+        with db.session() as conn:
+            job_id = db.create_job(conn, world_id, "cleanup", len(written))
+        spawn(run_cleanup(job_id, world_id, written))
+    except Exception:
+        log.exception("could not queue cleanup for world %s", world_id)
+        return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+    return RedirectResponse(f"/worlds/{world_id}/cleanup/{job_id}", status_code=303)
+
+
+@app.get("/worlds/{world_id}/cleanup/{job_id}")
+def cleanup_page(request: Request, world_id: int, job_id: int):
+    """The wait between "entries saved" and "world page".
+
+    A job that already closed bounces straight through to the world page, so a refresh here is
+    never a dead end. The sweep is bounded work, so there is no progress bar — just the spinner
+    and the job id.
+    """
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        job = job_or_404(conn, job_id)
+
+    if job["world_id"] != world_id or job["kind"] != "cleanup":
+        raise HTTPException(404)
+    if job["status"] in ("done", "error"):
+        return RedirectResponse(f"/worlds/{world_id}?cleanup={job_id}", status_code=303)
+
+    return page(request, "cleanup.html", world=world, job=job)
 
 
 @app.post("/worlds/{world_id}/crunch/ask")
@@ -872,8 +949,29 @@ def crunch_page(request: Request, world_id: int, merged: int = 0, dropped: int =
 
 @app.post("/worlds/{world_id}/crunch")
 async def crunch_commit(request: Request, world_id: int):
-    """Apply checked groups, then drop checked dead entries."""
-    form = await request.form()
+    """Apply checked groups, then drop checked dead entries.
+
+    Every rendered group posts three fields per member (a `keep_N` radio, a `group_N` hidden
+    id and a `skip_N` box) on top of the `dead` boxes, so the field count tracks how much was
+    found, not how big the world is. At crunch.MAX_GROUP × a full catalogue that is several
+    thousand fields — past Starlette's 1000 default, which rejects the POST outright instead of
+    applying any of it.
+
+    The group indices are read off the payload rather than counted to a fixed number, so a
+    hard-coded cap cannot silently leave the tail of a long review unapplied. A group is only
+    visited if its hidden ids actually arrived.
+    """
+    try:
+        form = await request.form(max_files=MAX_FILES, max_fields=MAX_FIELDS)
+    except TypeError:
+        form = await request.form()
+
+    indices = sorted({
+        int(key.rsplit("_", 1)[1])
+        for key in form.keys()
+        if key.startswith("group_") and key.rsplit("_", 1)[1].isdigit()
+    })
+
     mode = "union" if form.get("mode") == "union" else "longest"
     merged = 0
     dropped = 0
@@ -881,16 +979,14 @@ async def crunch_commit(request: Request, world_id: int):
     with db.session() as conn:
         world_or_404(conn, world_id)
 
-        i = 0
-        while i < 500 and f"group_{i}" in form:
-            i += 1
-            if form.get(f"skip_{i - 1}"):
+        for i in indices:
+            if form.get(f"skip_{i}"):
                 continue
-            ids = [int(x) for x in form.getlist(f"group_{i - 1}") if str(x).strip().isdigit()]
+            ids = [int(x) for x in form.getlist(f"group_{i}") if str(x).strip().isdigit()]
             if len(ids) < 2:
                 continue
             try:
-                keep = int(form.get(f"keep_{i - 1}") or 0)
+                keep = int(form.get(f"keep_{i}") or 0)
             except (TypeError, ValueError):
                 keep = 0
             if keep not in ids:
@@ -915,12 +1011,19 @@ async def crunch_commit(request: Request, world_id: int):
 
 
 @app.get("/worlds/{world_id}")
-def world_detail(request: Request, world_id: int, merged: int = 0, dropped: int = 0):
-    """The world page. `merged`/`dropped` report the auto-cleanup that follows an import.
+def world_detail(
+    request: Request, world_id: int, merged: int = 0, dropped: int = 0, cleanup: int = 0
+):
+    """The world page. `merged`/`dropped` report the cleanup that follows an import.
+
+    `cleanup` is the id of the job that ran it: the counts of a finished pass are read from the
+    job's payload rather than passed in the URL, and a failed pass is reported here as a
+    banner — the entries it never got to are already on disk either way.
 
     Read-only apart from cast_colors(), which stamps a colour onto an NPC that has none. No
     code path here can delete an entity, so a refresh is always non-destructive.
     """
+    failure = ""
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         entities = db.entities(conn, world_id)
@@ -936,6 +1039,19 @@ def world_detail(request: Request, world_id: int, merged: int = 0, dropped: int 
                 (world_id,),
             )
         )
+        if cleanup:
+            record = db.get_job(conn, cleanup)
+            if record and record["world_id"] == world_id and record["kind"] == "cleanup":
+                if record["status"] == "error":
+                    failure = record["message"] or "The cleanup pass failed."
+                elif record["status"] == "done":
+                    try:
+                        answered = json.loads(record["payload"] or "{}")
+                    except json.JSONDecodeError:
+                        answered = {}
+                    merged = int(answered.get("merged") or 0)
+                    dropped = int(answered.get("dropped") or 0)
+
     return page(
         request,
         "world.html",
@@ -945,6 +1061,7 @@ def world_detail(request: Request, world_id: int, merged: int = 0, dropped: int 
         timelines=timelines,
         merged=merged,
         dropped=dropped,
+        failure=failure,
     )
 
 
