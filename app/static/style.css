@@ -395,4 +395,23 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   .pov > summary { padding: 0.5rem; font-size: 0.8rem; }
   .scene-bar { top: 3.05rem; }
   .rename form input { width: 100%; max-width: none; }
+
+  /* A speaker label is one glyph on a phone. The word stays in the DOM at font-size 0, so it
+     is still the accessible name, and the beat's tinted label plus coloured left border
+     carry who is talking. data-kind is stamped by the template and the stream renderer. */
+  .beat .who { font-size: 0; letter-spacing: 0; }
+  .beat .who::before { font-size: 0.9rem; line-height: 1.25; }
+  .beat[data-kind="narrator"] .who::before { content: "🎙"; }
+  .beat[data-kind="char"] .who::before { content: "🎭"; }
+
+  /* Send keeps its word for assistive tech and shows an arrow instead; the box is sized as a
+     tap target rather than by the hidden text. */
+  #send-btn {
+    display: grid;
+    place-items: center;
+    width: 2.6rem;
+    padding: 0.45rem 0;
+    font-size: 0;
+  }
+  #send-btn::before { content: "➤"; font-size: 1.05rem; line-height: 1; }
 }

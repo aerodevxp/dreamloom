@@ -33,7 +33,7 @@
       {% endif %}
       {% for seg in m.content|speech(cast, fb) %}
         {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
-        <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}"{% if tint %} style="--who: {{ tint }}"{% endif %}>
+        <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint %} style="--who: {{ tint }}"{% endif %}>
           <span class="who">{% if seg.speaker == 'char' %}{{ seg.name }}{% else %}Narrator{% endif %}</span>
           <div class="msg-body">{% for part in seg.parts %}{% if part.quoted %}<span class="q">{{ part.text }}</span>{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
         </div>
@@ -258,6 +258,7 @@ async function probe() {
 function beat(seg) {
   const el = document.createElement("div");
   el.className = "beat" + (seg.speaker === "char" ? " as-char" : "");
+  el.dataset.kind = seg.speaker === "char" ? "char" : "narrator";
   const tint = seg.speaker === "char" ? colors[(seg.name || "").toLowerCase()] : null;
   if (tint) el.style.setProperty("--who", tint);
   const who = document.createElement("span");
