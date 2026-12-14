@@ -34,8 +34,11 @@
         <td>
           <select name="kind_{{ loop.index0 }}">
           {% for k in kinds %}
-            <option {% if k == e.kind %}selected{% endif %}>{{ k }}</option>
+            <option value="{{ k }}"{% if k == e.kind %} selected{% endif %}>{{ k }}</option>
           {% endfor %}
+          {% if e.kind not in kinds %}
+            <option value="{{ e.kind }}" selected>{{ e.kind }} (unknown)</option>
+          {% endif %}
           </select>
         </td>
         <td>

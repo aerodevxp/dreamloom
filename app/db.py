@@ -4,6 +4,41 @@ from pathlib import Path
 
 DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
 
+KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
+
+KIND_ALIASES = {
+    "place": "location",
+    "city": "location",
+    "town": "location",
+    "region": "location",
+    "settlement": "location",
+    "landmark": "location",
+    "group": "faction",
+    "organization": "faction",
+    "organisation": "faction",
+    "house": "faction",
+    "order": "faction",
+    "character": "npc",
+    "person": "npc",
+    "people": "npc",
+    "deity": "npc",
+    "god": "npc",
+    "creature": "npc",
+    "object": "item",
+    "artifact": "item",
+    "artefact": "item",
+    "weapon": "item",
+    "relic": "item",
+    "law": "rule",
+    "constraint": "rule",
+    "physics": "rule",
+    "magic": "rule",
+    "event": "lore",
+    "history": "lore",
+    "fact": "lore",
+    "note": "lore",
+}
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS world (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,6 +113,13 @@ DEFAULT_SECTIONS = [
         "Never narrate the player's choices for them."
     )),
 ]
+
+
+def normalize_kind(kind):
+    kind = (kind or "").strip().lower()
+    if kind in KINDS:
+        return kind
+    return KIND_ALIASES.get(kind, "lore")
 
 
 def connect():

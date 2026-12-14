@@ -3,6 +3,8 @@ import os
 
 import httpx
 
+from . import db
+
 BASE_URL = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
 API_KEY = os.environ.get("LLM_API_KEY", "none")
 MODEL = os.environ.get("LLM_MODEL", "local-model")
@@ -45,7 +47,7 @@ EXTRACT_TOOL = {
                         "properties": {
                             "kind": {
                                 "type": "string",
-                                "enum": ["location", "faction", "npc", "item", "lore", "rule"],
+                                "enum": db.KINDS,
                             },
                             "name": {"type": "string"},
                             "keywords": {
@@ -185,7 +187,7 @@ async def extract(text):
                     result[field] = value
             for entry in data.get("entries") or []:
                 name = (entry.get("name") or "").strip()
-                kind = (entry.get("kind") or "lore").strip().lower()
+                kind = db.normalize_kind(entry.get("kind"))
                 content = (entry.get("content") or "").strip()
                 key = (kind, name.lower())
                 if not name or not content or key in seen:

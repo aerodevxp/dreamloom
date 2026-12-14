@@ -12,7 +12,7 @@ from .prompt import assemble
 
 BASE = Path(__file__).parent
 
-KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
+KINDS = db.KINDS
 
 app = FastAPI(title="Worldkeeper")
 templates = Jinja2Templates(directory=str(BASE / "templates"))
@@ -215,7 +215,7 @@ async def import_commit(request: Request, world_id: int):
             content = (form.get(f"content_{i}") or "").strip()
             if not name or not content:
                 continue
-            kind = (form.get(f"kind_{i}") or "lore").strip().lower()
+            kind = db.normalize_kind(form.get(f"kind_{i}"))
             conn.execute(
                 "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
                 (world_id, kind, name, (form.get(f"keywords_{i}") or "").strip(), content),
@@ -265,7 +265,7 @@ def add_entity(
         world_or_404(conn, world_id)
         conn.execute(
             "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
-            (world_id, kind, name, keywords, content),
+            (world_id, db.normalize_kind(kind), name, keywords, content),
         )
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
