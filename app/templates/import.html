@@ -25,7 +25,7 @@
     {% endif %}
   </form>
   {% if chunks_used %}
-    {% set capped = chunks_total > chunks_used %}
+    {% set capped = chunks_total is gt(chunks_used) %}
     <p class="muted">
       This source will be sent as {{ chunks_used }} request{{ '' if chunks_used == 1 else 's' }}. A progress page opens while it runs.
     </p>
