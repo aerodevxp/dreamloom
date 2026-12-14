@@ -13,7 +13,7 @@ from . import cards, db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-card-import"
+BUILD = "2026-12-14-card-assist"
 
 KINDS = db.KINDS
 
@@ -193,7 +193,7 @@ def import_form(request: Request):
     return page(request, "import_new.html", error=None)
 
 
-def import_card(request: Request, data: bytes, name: str):
+async def import_card(request: Request, data: bytes, name: str):
     try:
         payload = cards.build_world(cards.load(data), name)
     except cards.CardError as exc:
@@ -214,12 +214,28 @@ def import_card(request: Request, data: bytes, name: str):
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
         conn.execute("INSERT INTO scene (world_id, title) VALUES (?, 'Opening')", (world_id,))
-        for entry in payload["entries"]:
-            conn.execute(
-                "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
-                (world_id, entry["kind"], entry["name"], entry["keywords"], entry["content"]),
-            )
-    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+        world = world_or_404(conn, world_id)
+
+    seeds = payload["seed_entries"]
+    try:
+        drafts = await llm.extract(payload["source_text"], cards.CARD_HINT, seeds)
+    except Exception as exc:
+        return import_page_ctx(
+            request,
+            world,
+            drafts=None,
+            error=f"Card imported, but extraction failed: {exc}. Retry from the source below.",
+        )
+
+    if not drafts["entries"]:
+        drafts = None
+        error = "The model returned no entries for this card."
+    elif drafts["seeded"]:
+        error = None
+    else:
+        error = None
+
+    return import_page_ctx(request, world, drafts=drafts, error=error)
 
 
 @app.post("/worlds/import")
@@ -240,7 +256,7 @@ async def import_world(
         return page(request, "import_new.html", error="Nothing to import.")
 
     if cards.looks_like_card(data):
-        return import_card(request, data, name.strip() or stem)
+        return await import_card(request, data, name.strip() or stem)
 
     raw = data.decode("utf-8", "replace")
     with db.session() as conn:

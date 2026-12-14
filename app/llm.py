@@ -183,14 +183,50 @@ def plan_chunks(text):
     return total, min(total, MAX_CHUNKS)
 
 
-async def _extract_chunk(client, chunk, index, total):
+def _merge(result, data, seen):
+    for field in ("description", "tone", "rules"):
+        value = (data.get(field) or "").strip()
+        if value and not result[field]:
+            result[field] = value
+    for entry in data.get("entries") or []:
+        name = (entry.get("name") or "").strip()
+        kind = db.normalize_kind(entry.get("kind"))
+        content = (entry.get("content") or "").strip()
+        key = (kind, name.lower())
+        if not name or not content or key in seen:
+            continue
+        seen.add(key)
+        result["entries"].append({
+            "kind": kind,
+            "name": name,
+            "keywords": (entry.get("keywords") or "").strip(),
+            "content": content,
+        })
+
+
+def seed(result, entries):
+    """Put already-trusted entries at the front and mark them seen."""
+    seen = {(e["kind"], e["name"].lower()) for e in result["entries"]}
+    fresh = []
+    for entry in entries:
+        key = (entry["kind"], entry["name"].lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        fresh.append(entry)
+    result["entries"] = fresh + result["entries"]
+    result["seeded"] = len(fresh)
+    return result
+
+
+async def _extract_chunk(client, chunk, index, total, hint=""):
     resp = await client.post(
         f"{BASE_URL}/chat/completions",
         headers=HEADERS,
         json={
             "model": MODEL,
             "messages": [
-                {"role": "system", "content": EXTRACT_SYSTEM},
+                {"role": "system", "content": EXTRACT_SYSTEM + hint},
                 {
                     "role": "user",
                     "content": f"Passage {index + 1} of {total}:\n\n{chunk}",
@@ -211,7 +247,7 @@ async def _extract_chunk(client, chunk, index, total):
     return {}
 
 
-async def extract(text):
+async def extract(text, hint="", entries=None):
     total, used = plan_chunks(text)
     chunks = chunk_text(text)[:used]
     result = {
@@ -219,31 +255,17 @@ async def extract(text):
         "tone": "",
         "rules": "",
         "entries": [],
+        "seeded": 0,
         "truncated": total > used,
         "chunks_used": used,
     }
-    seen = set()
+    if entries:
+        seed(result, entries)
+    seen = {(e["kind"], e["name"].lower()) for e in result["entries"]}
 
     async with httpx.AsyncClient(timeout=300) as client:
         for i, chunk in enumerate(chunks):
-            data = await _extract_chunk(client, chunk, i, len(chunks))
-            for field in ("description", "tone", "rules"):
-                value = (data.get(field) or "").strip()
-                if value and not result[field]:
-                    result[field] = value
-            for entry in data.get("entries") or []:
-                name = (entry.get("name") or "").strip()
-                kind = db.normalize_kind(entry.get("kind"))
-                content = (entry.get("content") or "").strip()
-                key = (kind, name.lower())
-                if not name or not content or key in seen:
-                    continue
-                seen.add(key)
-                result["entries"].append({
-                    "kind": kind,
-                    "name": name,
-                    "keywords": (entry.get("keywords") or "").strip(),
-                    "content": content,
-                })
+            data = await _extract_chunk(client, chunk, i, len(chunks), hint)
+            _merge(result, data, seen)
 
     return result

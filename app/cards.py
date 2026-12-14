@@ -11,19 +11,28 @@ from .db import normalize_kind
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 CARD_KEYWORDS = {"chara", "ccv3", "character", "card"}
 MAX_CARD_BYTES = 4 * 1024 * 1024
+DESCRIPTION_LIMIT = 600
+
+CARD_HINT = (
+    "\n\nThe passage is a character card, not prose. The named character is one entry of kind "
+    "npc: fold their description and personality into it and keep the voice detail. Split the "
+    "scenario, every greeting, the example dialogue and any lorebook residue into separate "
+    "entries of their own. Give every named person, place, faction and item its own entry "
+    "rather than leaving them inside one blob."
+)
 
 SOURCE_FIELDS = (
     ("Description", "description"),
     ("Personality", "personality"),
     ("Scenario", "scenario"),
     ("First message", "first_mes"),
+    ("Alternate greetings", "alternate_greetings"),
     ("Example dialogue", "mes_example"),
     ("System prompt", "system_prompt"),
     ("Post-history instructions", "post_history_instructions"),
     ("Creator notes", "creator_notes"),
+    ("Character book", "character_book"),
 )
-
-GREETING_KEYS = ("alternate_greetings", "alternate_greetings_v2")
 
 
 class CardError(ValueError):
@@ -50,6 +59,13 @@ def _split(value):
     if isinstance(value, (list, tuple)):
         return [str(v).strip() for v in value if str(v).strip()]
     return []
+
+
+def _clamp(text: str, limit: int = DESCRIPTION_LIMIT) -> str:
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    return flat[:limit].rsplit(" ", 1)[0] + "…"
 
 
 def _png_payloads(data: bytes):
@@ -114,10 +130,28 @@ def load(data: bytes) -> dict:
     raise CardError("That file is not a readable character card.")
 
 
+def _render_book(book) -> str:
+    if not isinstance(book, dict):
+        return ""
+    lines = []
+    for entry in book.get("entries") or []:
+        if not isinstance(entry, dict) or entry.get("enabled") is False:
+            continue
+        content = _text(entry.get("content"))
+        if not content:
+            continue
+        keys = _split(entry.get("keys") or entry.get("key"))
+        label = _text(entry.get("comment")) or _text(entry.get("name"))
+        if not label:
+            label = keys[0] if keys else "lorebook entry"
+        lines.append(f"### {label} ({', '.join(keys) or 'no keys'})\n{content}")
+    return "\n\n".join(lines)
+
+
 def _render_source(name: str, core: dict) -> str:
     parts = [f"# {name}"]
     for label, key in SOURCE_FIELDS:
-        value = _text(core.get(key))
+        value = _render_book(core.get(key)) if key == "character_book" else _text(core.get(key))
         if value:
             parts.append(f"## {label}\n{value}")
     return "\n\n".join(parts)
@@ -129,59 +163,15 @@ def build_world(card: dict, fallback_name: str = "") -> dict:
     name = _text(core.get("name")) or fallback_name.strip() or "Imported card"
     description = _text(core.get("description"))
     personality = _text(core.get("personality"))
-    scenario = _text(core.get("scenario"))
-    greeting = _text(core.get("first_mes"))
-    example = _text(core.get("mes_example"))
     system = _text(core.get("system_prompt"))
     post = _text(core.get("post_history_instructions"))
-    notes = _text(core.get("creator_notes")) or _text(core.get("creatorcomment"))
     keywords = ", ".join(_split(core.get("tags")))
 
-    entries = []
+    seeds = []
 
     body = "\n\n".join(p for p in (description, personality) if p)
     if body:
-        entries.append({"kind": "npc", "name": name, "keywords": keywords, "content": body})
-    if scenario:
-        entries.append({
-            "kind": "lore",
-            "name": f"Scenario: {name}",
-            "keywords": "scenario, premise, opening situation",
-            "content": scenario,
-        })
-    if greeting:
-        entries.append({
-            "kind": "lore",
-            "name": f"Opening message: {name}",
-            "keywords": "opening, greeting, first message",
-            "content": greeting,
-        })
-
-    alternates = []
-    for key in GREETING_KEYS:
-        alternates.extend(_split(core.get(key)) if isinstance(core.get(key), list) else [])
-    for i, alt in enumerate([a for a in (_text(x) for x in alternates) if a], start=1):
-        entries.append({
-            "kind": "lore",
-            "name": f"Alternate greeting {i}: {name}",
-            "keywords": "alternate greeting, opening variant",
-            "content": alt,
-        })
-
-    if example:
-        entries.append({
-            "kind": "lore",
-            "name": f"Example dialogue: {name}",
-            "keywords": "example dialogue, voice, sample lines",
-            "content": example,
-        })
-    if notes:
-        entries.append({
-            "kind": "lore",
-            "name": f"Creator notes: {name}",
-            "keywords": "creator notes, author",
-            "content": notes,
-        })
+        seeds.append({"kind": "npc", "name": name, "keywords": keywords, "content": body})
 
     book = core.get("character_book")
     if isinstance(book, dict):
@@ -195,7 +185,7 @@ def build_world(card: dict, fallback_name: str = "") -> dict:
             label = _text(entry.get("comment")) or _text(entry.get("name"))
             if not label:
                 label = keys[0] if keys else f"Lorebook entry {i}"
-            entries.append({
+            seeds.append({
                 "kind": normalize_kind(entry.get("type") or entry.get("kind")),
                 "name": label,
                 "keywords": ", ".join(keys),
@@ -204,9 +194,9 @@ def build_world(card: dict, fallback_name: str = "") -> dict:
 
     return {
         "name": name,
-        "description": description,
-        "tone": personality if len(personality) <= 400 else "",
+        "description": _clamp(description),
+        "tone": _clamp(personality, 400),
         "rules": "\n\n".join(p for p in (system, post) if p),
         "source_text": _render_source(name, core),
-        "entries": entries,
+        "seed_entries": seeds,
     }
