@@ -2,10 +2,11 @@ import asyncio
 import json
 import logging
 import os
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
@@ -15,7 +16,7 @@ from . import cards, db, llm
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-pov-per-scene"
+BUILD = "2026-12-14-streaming-composer"
 
 KINDS = db.KINDS
 
@@ -162,8 +163,8 @@ def job_or_404(conn, job_id):
 def make_lookup(world_id):
     """Return a lookup callable that opens its own connection.
 
-    The result is handed to llm.generate() and called while no session of ours is open,
-    so it must not capture a connection.
+    The result is handed to llm.generate_stream() and called while no session of ours is
+    open, so it must not capture a connection.
     """
 
     def lookup(query: str):
@@ -241,22 +242,17 @@ async def run_job(job_id, text, hint="", entries=None):
     db.finish_job(job_id, drafts)
 
 
-async def run_chat(job_id, world_id, timeline_id, scene_id, content=None):
-    """Generate a reply in the background so the client can drop out.
+async def run_chat(job_id, world_id, timeline_id, scene_id):
+    """Stream a reply into a fresh assistant message so the client can watch it land.
 
-    With content the turn is appended first. Without it the existing transcript is used —
-    that is the regeneration path after a rewind, so the user turn is not duplicated.
+    The user turn is written by the request handler, not here — that keeps the transcript
+    honest even if the job dies before this function runs.
     """
     try:
         with db.session() as conn:
             world = world_or_404(conn, world_id)
             timeline = timeline_or_404(conn, world_id, timeline_id)
             scene = scene_or_404(conn, timeline_id, scene_id)
-            if content is not None:
-                conn.execute(
-                    "INSERT INTO message (scene_id, role, content) VALUES (?, 'user', ?)",
-                    (scene_id, content),
-                )
             scenes = db.scenes(conn, timeline_id)
             sections = db.rows(
                 conn.execute(
@@ -271,26 +267,35 @@ async def run_chat(job_id, world_id, timeline_id, scene_id, content=None):
                 )
             )
             messages = assemble(world, timeline, scenes, scene, sections, history)
+            message_id = db.add_message(conn, scene_id, "assistant")
+
+        db.set_job_message(job_id, message_id)
+
+        buf = []
+        last = 0.0
+
+        def on_delta(piece):
+            nonlocal last
+            buf.append(piece)
+            now = time.monotonic()
+            if now - last > 0.15:
+                last = now
+                db.set_message_content(message_id, "".join(buf))
 
         lookup = make_lookup(world_id)
         state = make_state(timeline_id)
-        reply = await llm.generate(messages, lookup, state)
-
-        with db.session() as conn:
-            conn.execute(
-                "INSERT INTO message (scene_id, role, content) VALUES (?, 'assistant', ?)",
-                (scene_id, reply),
-            )
+        reply = await llm.generate_stream(messages, lookup, state, on_delta)
+        db.set_message_content(message_id, reply or "".join(buf))
 
         await refresh_summary(scene_id)
     except Exception as exc:
         db.fail_job(job_id, exc)
         return
 
-    db.finish_job(job_id, {"scene_id": scene_id})
+    db.finish_job(job_id, {"scene_id": scene_id, "message_id": message_id})
 
 
-def start_chat(world_id, timeline_id, scene_id, content=None):
+def start_chat(world_id, timeline_id, scene_id):
     """Open a chat job and schedule it. Returns None when one is already running."""
     with db.session() as conn:
         if db.pending_chat(conn, scene_id):
@@ -298,7 +303,7 @@ def start_chat(world_id, timeline_id, scene_id, content=None):
         job_id = db.create_job(
             conn, world_id, "chat", 1, timeline_id=timeline_id, scene_id=scene_id
         )
-    asyncio.create_task(run_chat(job_id, world_id, timeline_id, scene_id, content))
+    asyncio.create_task(run_chat(job_id, world_id, timeline_id, scene_id))
     return job_id
 
 
@@ -502,7 +507,56 @@ def job_status(job_id: int):
             "done": job["done"],
             "total": job["total"],
             "message": job["message"],
+            "message_id": job["message_id"],
         }
+    )
+
+
+@app.get("/jobs/{job_id}/stream")
+async def job_stream(job_id: int, cursor: int = 0):
+    """Server-sent events tailing the assistant message a chat job is writing into.
+
+    `cursor` is the number of characters the client already holds, so a reload mid-reply
+    resumes instead of replaying. The job itself runs independently of this connection.
+    """
+    start = max(0, cursor)
+
+    async def events():
+        seen = start
+        while True:
+            with db.session() as conn:
+                job = db.get_job(conn, job_id)
+                if job is None:
+                    yield "event: error\ndata: " + json.dumps({"message": "Job vanished."}) + "\n\n"
+                    return
+                text = ""
+                if job["message_id"]:
+                    row = db.one(
+                        conn.execute(
+                            "SELECT content FROM message WHERE id = ?", (job["message_id"],)
+                        )
+                    )
+                    text = (row or {}).get("content") or ""
+                status = job["status"]
+                message = job["message"]
+
+            if len(text) > seen:
+                yield "event: delta\ndata: " + json.dumps({"text": text[seen:]}) + "\n\n"
+                seen = len(text)
+
+            if status == "done":
+                yield "event: done\ndata: {}\n\n"
+                return
+            if status == "error":
+                yield "event: error\ndata: " + json.dumps({"message": message}) + "\n\n"
+                return
+
+            await asyncio.sleep(0.12)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
 
 
@@ -785,24 +839,36 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int):
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/message")
-async def send_message(
+def send_message(
     request: Request,
     world_id: int,
     timeline_id: int,
     scene_id: int,
     content: str = Form(""),
+    action: str = Form("send"),
 ):
+    """Write the turn here, then hand generation to a job.
+
+    `action=add` writes the turn and stops, so you can voice several characters in a row.
+    An empty box with `action=send` writes nothing and just asks for the next reply.
+    """
     url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     content = content.strip()
-    if not content:
+    add_only = action == "add"
+
+    if not content and add_only:
         return RedirectResponse(url, status_code=303)
 
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline_or_404(conn, world_id, timeline_id)
         scene_or_404(conn, timeline_id, scene_id)
+        if content:
+            db.add_message(conn, scene_id, "user", content)
+        busy = bool(db.pending_chat(conn, scene_id))
 
-    start_chat(world_id, timeline_id, scene_id, content)
+    if not add_only and not busy:
+        start_chat(world_id, timeline_id, scene_id)
     return RedirectResponse(url, status_code=303)
 
 

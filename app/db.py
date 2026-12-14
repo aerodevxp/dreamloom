@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS job (
     world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
     timeline_id INTEGER REFERENCES timeline(id) ON DELETE CASCADE,
     scene_id INTEGER REFERENCES scene(id) ON DELETE CASCADE,
+    message_id INTEGER REFERENCES message(id) ON DELETE SET NULL,
     kind TEXT NOT NULL DEFAULT 'text',
     status TEXT NOT NULL DEFAULT 'running',
     total INTEGER NOT NULL DEFAULT 0,
@@ -245,6 +246,7 @@ def init_db():
         _ensure_column(conn, "message", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "timeline_id", "INTEGER")
         _ensure_column(conn, "job", "scene_id", "INTEGER")
+        _ensure_column(conn, "job", "message_id", "INTEGER")
 
         # Point of view moved from the timeline onto the scene. Backfill once, from the
         # timeline each scene belongs to, so existing chats keep the POV they ran under.
@@ -326,6 +328,11 @@ def bump_job(job_id, done, total):
         conn.execute("UPDATE job SET done = ?, total = ? WHERE id = ?", (done, total, job_id))
 
 
+def set_job_message(job_id, message_id):
+    with session() as conn:
+        conn.execute("UPDATE job SET message_id = ? WHERE id = ?", (message_id, job_id))
+
+
 def finish_job(job_id, payload):
     with session() as conn:
         conn.execute(
@@ -340,6 +347,19 @@ def fail_job(job_id, message):
             "UPDATE job SET status = 'error', message = ? WHERE id = ?",
             (str(message)[:500], job_id),
         )
+
+
+def add_message(conn, scene_id, role, content=""):
+    cur = conn.execute(
+        "INSERT INTO message (scene_id, role, content) VALUES (?, ?, ?)",
+        (scene_id, role, content),
+    )
+    return cur.lastrowid
+
+
+def set_message_content(message_id, content):
+    with session() as conn:
+        conn.execute("UPDATE message SET content = ? WHERE id = ?", (content, message_id))
 
 
 def scenes(conn, timeline_id):

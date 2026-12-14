@@ -108,7 +108,89 @@ HEADERS = {
 }
 
 
+def _resolve(name, args, raw, lookup, state):
+    if name == "set_state":
+        return state(args)
+    return lookup(args.get("query") or raw)
+
+
+def _append_result(messages, call_id, result):
+    messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
+
+
+def _parse(raw):
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+
+
+async def _plain_round(client, messages):
+    resp = await client.post(
+        f"{BASE_URL}/chat/completions",
+        headers=HEADERS,
+        json={"model": MODEL, "messages": messages},
+    )
+    resp.raise_for_status()
+    return resp.json()["choices"][0]["message"].get("content") or ""
+
+
+async def _stream_round(client, messages, on_delta):
+    """One streamed model call. Returns (prose written this round, completed tool calls)."""
+    content = ""
+    calls = []
+    payload = {
+        "model": MODEL,
+        "messages": messages,
+        "tools": TOOLS,
+        "tool_choice": "auto",
+        "stream": True,
+    }
+    async with client.stream(
+        "POST", f"{BASE_URL}/chat/completions", headers=HEADERS, json=payload
+    ) as resp:
+        resp.raise_for_status()
+        async for line in resp.aiter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            obj = _parse(data)
+            choices = obj.get("choices") or []
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+
+            piece = delta.get("content")
+            if piece:
+                content += piece
+                on_delta(piece)
+
+            for call in delta.get("tool_calls") or []:
+                index = call.get("index")
+                if index is None:
+                    index = len(calls)
+                while len(calls) <= index:
+                    calls.append({"id": "", "function": {"name": "", "arguments": ""}})
+                slot = calls[index]
+                if call.get("id"):
+                    slot["id"] = call["id"]
+                fn = call.get("function") or {}
+                if fn.get("name"):
+                    slot["function"]["name"] += fn["name"]
+                if fn.get("arguments"):
+                    slot["function"]["arguments"] += fn["arguments"]
+
+    calls = [c for c in calls if c["function"]["name"]]
+    for i, call in enumerate(calls):
+        if not call["id"]:
+            call["id"] = f"call_{i}"
+    return content, calls
+
+
 async def generate(messages, lookup, state):
+    """Non-streaming loop. Kept for callers that want the whole reply at once."""
     async with httpx.AsyncClient(timeout=300) as client:
         for _ in range(MAX_ROUNDS):
             resp = await client.post(
@@ -132,29 +214,48 @@ async def generate(messages, lookup, state):
             for call in calls:
                 name = call["function"].get("name")
                 raw = call["function"].get("arguments") or "{}"
-                try:
-                    args = json.loads(raw)
-                except json.JSONDecodeError:
-                    args = {}
+                _append_result(
+                    messages, call["id"], _resolve(name, _parse(raw), raw, lookup, state)
+                )
 
-                if name == "set_state":
-                    result = state(args)
-                else:
-                    result = lookup(args.get("query") or raw)
+        return await _plain_round(client, messages)
 
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": call["id"],
-                    "content": result,
-                })
 
-        resp = await client.post(
-            f"{BASE_URL}/chat/completions",
-            headers=HEADERS,
-            json={"model": MODEL, "messages": messages},
-        )
-        resp.raise_for_status()
-        return resp.json()["choices"][0]["message"].get("content") or ""
+async def generate_stream(messages, lookup, state, on_delta):
+    """Same loop as generate(), but prose is handed to on_delta the moment it arrives.
+
+    Tool rounds still run; the fragments written before a tool call stay in the reply. A
+    server that ignores `stream` yields no deltas, so the round is retried without it.
+    """
+    async with httpx.AsyncClient(timeout=300) as client:
+        for _ in range(MAX_ROUNDS):
+            content, calls = await _stream_round(client, messages, on_delta)
+            if not calls:
+                if not content:
+                    content = await _plain_round(client, messages)
+                    if content:
+                        on_delta(content)
+                return content
+
+            messages.append({
+                "role": "assistant",
+                "content": content or None,
+                "tool_calls": [
+                    {"id": c["id"], "type": "function", "function": c["function"]}
+                    for c in calls
+                ],
+            })
+            for call in calls:
+                name = call["function"].get("name")
+                raw = call["function"].get("arguments") or "{}"
+                _append_result(
+                    messages, call["id"], _resolve(name, _parse(raw), raw, lookup, state)
+                )
+
+        content = await _plain_round(client, messages)
+        if content:
+            on_delta(content)
+        return content
 
 
 async def summarize(title, previous, messages):

@@ -21,40 +21,10 @@
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
-{% if pending %}
-<div class="toast" id="gen">
-  <span class="dot"></span>
-  <span id="gen-label">Generating…</span>
-</div>
-<script>
-const genLabel = document.getElementById("gen-label");
-const toast = document.getElementById("gen");
-async function pollGen() {
-  try {
-    const r = await fetch("/jobs/{{ pending.id }}/status", { cache: "no-store" });
-    const d = await r.json();
-    if (d.status === "done") {
-      location.reload();
-      return;
-    }
-    if (d.status === "error") {
-      toast.classList.add("bad");
-      genLabel.textContent = "Generation failed: " + (d.message || "unknown error");
-      return;
-    }
-    setTimeout(pollGen, 1200);
-  } catch (e) {
-    setTimeout(pollGen, 2000);
-  }
-}
-pollGen();
-</script>
-{% endif %}
-
 <section class="stage">
   {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
   {% for m in messages %}
-    <div class="msg {{ m.role }}">
+    <div class="msg {{ m.role }}" data-mid="{{ m.id }}">
       <div class="msg-body">{{ m.content }}</div>
       {% if not pending %}
       <div class="msg-tools">
@@ -78,13 +48,18 @@ pollGen();
   {% else %}
     <p class="muted empty">Nothing written here yet. Set who you play, then start the scene.</p>
   {% endfor %}
+  <div class="msg assistant streaming" id="live" hidden><div class="msg-body"></div></div>
 </section>
+
+<div class="toast" id="gen" hidden>
+  <span class="dot"></span>
+  <span id="gen-label">Generating…</span>
+</div>
 
 <div class="dock">
   <div class="dock-inner">
-    <form class="composer" method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/message">
-      <textarea name="content" rows="2" placeholder="Write…" {% if not pending %}autofocus{% endif %}></textarea>
-      <button{% if pending %} disabled{% endif %}>Send</button>
+    <form class="composer" id="composer" method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/message">
+      <textarea name="content" rows="2" placeholder="Write… (empty box + Send asks for a reply)" {% if not pending %}autofocus{% endif %}></textarea>
     </form>
 
     <details class="pov">
@@ -108,6 +83,15 @@ pollGen();
         <p class="muted tiny">Applies to this scene only. The next scene starts with the same point of view; change it whenever you like. As a character the model never puts words in your mouth.</p>
       </form>
     </details>
+
+    <div class="send-group">
+      <div class="send-menu" id="send-menu" hidden>
+        <button type="submit" form="composer" name="action" value="add">＋ Add without generating</button>
+        <p class="muted tiny">Saves your turn and stops. Good for voicing a second character before the model answers.</p>
+      </div>
+      <button type="button" class="arrow" id="send-arrow" aria-controls="send-menu" aria-expanded="false" title="More send options">▴</button>
+      <button type="submit" form="composer" name="action" value="send" id="send-btn"{% if pending %} disabled{% endif %}>Send</button>
+    </div>
   </div>
 </div>
 
@@ -161,6 +145,62 @@ function setDrawer(open) {
 }
 drawerBtn.addEventListener("click", () => setDrawer(!drawer.classList.contains("open")));
 document.getElementById("drawer-close").addEventListener("click", () => setDrawer(false));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") setDrawer(false); });
+
+const arrow = document.getElementById("send-arrow");
+const menu = document.getElementById("send-menu");
+function setMenu(open) {
+  menu.hidden = !open;
+  arrow.setAttribute("aria-expanded", String(open));
+}
+arrow.addEventListener("click", () => setMenu(menu.hidden));
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".send-group")) setMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { setDrawer(false); setMenu(false); }
+});
 </script>
+
+{% if pending %}
+<script>
+const jobId = {{ pending.id }};
+const pendingMid = {{ pending.message_id or "null" }};
+const genToast = document.getElementById("gen");
+const genLabel = document.getElementById("gen-label");
+const live = document.getElementById("live");
+
+let target = pendingMid
+  ? document.querySelector('.msg[data-mid="' + pendingMid + '"] .msg-body')
+  : null;
+let cursor = 0;
+
+if (target) {
+  cursor = target.textContent.length;
+} else {
+  target = live.querySelector(".msg-body");
+  live.hidden = false;
+}
+genToast.hidden = false;
+window.scrollTo(0, document.body.scrollHeight);
+
+const source = new EventSource("/jobs/" + jobId + "/stream?cursor=" + cursor);
+
+source.addEventListener("delta", (e) => {
+  target.textContent += JSON.parse(e.data).text;
+  window.scrollTo(0, document.body.scrollHeight);
+});
+
+source.addEventListener("done", () => {
+  source.close();
+  location.reload();
+});
+
+source.addEventListener("error", (e) => {
+  if (!e.data) return;
+  source.close();
+  genToast.classList.add("bad");
+  genLabel.textContent = "Generation failed: " + (JSON.parse(e.data).message || "unknown error");
+});
+</script>
+{% endif %}
 {% endblock %}

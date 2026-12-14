@@ -24,9 +24,13 @@ Every page carries a build stamp in the footer and is served with `Cache-Control
 
 ## The chat page
 
-The scene *is* the page: the transcript fills the viewport, the title bar sticks to the top, the composer is pinned to the bottom. Everything else is an overlay — a settings drawer on the right (world state, scene actions, entity list) and a character switcher that drops up beside Send. Nothing occupies the prose area.
+The scene *is* the page: the transcript fills the viewport, the title bar sticks to the top, the composer is pinned to the bottom. Everything else is an overlay — a settings drawer on the right (world state, scene actions, entity list) and a character switcher that drops up beside the fetch controls. Nothing occupies the prose area.
 
-**The switcher.** `🎭` next to Send shows who you currently play *in this scene*. It posts that scene's point of view and character name. The name field offers the world's `npc` entries; anything you type wins.
+**The composer.** Textarea, then the `🎭` switcher, then `▴` and Send. Send writes your turn immediately and starts a generation. The `▴` opens a drop-up whose *Add without generating* saves the turn and stops there, so you can voice a second character before the model answers. Sending an empty box skips the write and only asks for a reply. Enter inside the textarea is a newline; Send is the trigger.
+
+**Streaming.** Replies are streamed token by token into a live bubble. The assistant row is created before generation begins and filled as it arrives, so a reload mid-reply picks the text back up rather than restarting it — the page resumes from the character offset it already holds.
+
+**The switcher.** `🎭` shows who you currently play *in this scene*. It posts that scene's point of view and character name. The name field offers the world's `npc` entries; anything you type wins.
 
 ## Timelines and scenes
 
@@ -52,9 +56,9 @@ Branching the whole scene is in the drawer. Rewind and branch refuse to fire whi
 
 ## Jobs
 
-Nothing long-running is tied to the browser. Extraction and chat replies are both `job` rows driven by `asyncio` tasks inside the worker; the request returns immediately and the page polls the job.
+Nothing long-running is tied to the browser. Extraction and chat replies are both `job` rows driven by `asyncio` tasks inside the worker; the request returns immediately and the page follows the job.
 
-- **Chat.** `POST …/message` writes your turn, creates a job and redirects. The reply is generated server-side and inserted when it lands. The chat page polls and reloads itself on completion, so a refresh, a closed tab or a phone lock changes nothing. One generation per scene at a time; a second send while one runs is ignored.
+- **Chat.** `POST …/message` writes your turn and creates a job in the same request, so the turn is in the transcript before the redirect lands even if generation never starts. The reply streams into a fresh assistant row that the job records on itself. `GET /jobs/{id}/stream` is a server-sent event feed over that row, tailing it from a character offset; the page renders the deltas and reloads when the job finishes. Keeping the feed separate from generation is what makes a refresh, a closed tab or a phone lock harmless. One generation per scene at a time.
 - **Jobs survive navigation, not a restart.** A Python edit or crash marks running jobs failed at startup, and finished jobs expire after two days. An aborted chat keeps your turn in the transcript so you can retry.
 
 ## Importing
@@ -73,11 +77,12 @@ If extraction fails on a card the import still completes: the world holds the fu
 
 ## Schema
 
-`init_db` handles two migrations. The pre-timeline one still runs once on very old databases: `message.scene_id` is renamed to `timeline_id`, `scene` is renamed to `timeline`, a fresh `scene` table is created, every existing timeline gets one `Opening` scene, and its messages are re-pointed at it. The second moves point of view from the timeline onto the scene: `scene` gains `mode` and `player` and every existing scene is backfilled from the timeline it belongs to, so a chat keeps the POV it was running under. `timeline.mode`/`timeline.player` stay behind as the fallback for a timeline's first scene.
+`init_db` handles three migrations. The pre-timeline one still runs once on very old databases: `message.scene_id` is renamed to `timeline_id`, `scene` is renamed to `timeline`, a fresh `scene` table is created, every existing timeline gets one `Opening` scene, and its messages are re-pointed at it. The second moves point of view from the timeline onto the scene, backfilled from the owning timeline so a chat keeps the POV it was running under. The third adds `job.message_id`, the assistant row a chat job streams into.
 
 ## Notes
 
-- Any OpenAI-compatible `/chat/completions` endpoint works. The endpoint must support `tools` and forced `tool_choice`.
+- Any OpenAI-compatible `/chat/completions` endpoint works. The endpoint must support `tools`, forced `tool_choice` and `stream`. A server that ignores `stream` still works: the round falls back to a plain request and the reply arrives in one piece.
+- Streaming can be buffered by a reverse proxy. The SSE route sends `X-Accel-Buffering: no` for nginx's benefit; nothing in front means nothing to configure.
 - `MAX_TOOL_ROUNDS` caps retrieval loops per turn (default 4).
 - `cards.py` imports nothing but `db.normalize_kind`, so there's no cycle: `main → cards → db`.
 - Jobs run in the single uvicorn worker. For one user that's fine; multiple workers would need sticky routing or a real broker.
