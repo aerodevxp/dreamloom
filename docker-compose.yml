@@ -2,18 +2,18 @@ services:
   worldkeeper:
     build: .
     ports:
-      - "8000:8000"
+      - "2986:2986"
     env_file: .env
     volumes:
       - ./app:/app/app:Z
-      - worldkeeper_data:/data
+      - ./worldkeeper_data:/data
     command:
       - uvicorn
       - app.main:app
       - --host
       - 0.0.0.0
       - --port
-      - "8000"
+      - "2986"
       - --reload
       - --reload-dir
       - app
