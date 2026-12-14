@@ -15,7 +15,7 @@ from . import cards, db, llm
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-branch-to-timeline"
+BUILD = "2026-12-14-pov-per-scene"
 
 KINDS = db.KINDS
 
@@ -648,20 +648,23 @@ def branch_timeline(world_id: int, timeline_id: int):
     return RedirectResponse(f"/worlds/{world_id}/timelines/{new_id}", status_code=303)
 
 
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/mode")
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/mode")
 def update_mode(
     world_id: int,
     timeline_id: int,
+    scene_id: int,
     mode: str = Form("narrator"),
     player: str = Form(""),
 ):
     with db.session() as conn:
-        timeline_or_404(conn, world_id, timeline_id)
+        scene = scene_or_404(conn, timeline_id, scene_id)
         conn.execute(
-            "UPDATE timeline SET mode = ?, player = ? WHERE id = ?",
-            (normalize_mode(mode), player.strip(), timeline_id),
+            "UPDATE scene SET mode = ?, player = ? WHERE id = ?",
+            (normalize_mode(mode), player.strip(), scene["id"]),
         )
-    return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/state")
@@ -696,13 +699,8 @@ def timeline_overview(request: Request, world_id: int):
             )
         )
         for t in timelines:
-            t["latest"] = db.one(
-                conn.execute(
-                    "SELECT id FROM scene WHERE timeline_id = ? "
-                    "ORDER BY position DESC, id DESC LIMIT 1",
-                    (t["id"],),
-                )
-            )
+            latest = db.latest_scene(conn, t["id"])
+            t["latest"] = latest
             t["recent"] = db.rows(
                 conn.execute(
                     "SELECT title, summary FROM scene WHERE timeline_id = ? AND summary != '' "
@@ -728,7 +726,6 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
                 (timeline_id,),
             )
         )
-    cast = [e["name"] for e in entities if e["kind"] == "npc"]
     return page(
         request,
         "timeline.html",
@@ -736,7 +733,6 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
         timeline=timeline,
         entities=entities,
         scenes=scenes,
-        cast=cast,
     )
 
 

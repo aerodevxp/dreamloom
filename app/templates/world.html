@@ -17,7 +17,7 @@
       {% else %}
         <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
       {% endif %}
-      <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }} · {{ t.mode|mode }}{% if t.player %} · {{ t.player }}{% endif %}{% if t.parent_id %} · branch{% endif %}</span>
+      <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}{% if t.parent_id %} · branch{% endif %}</span>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
             onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
         <button class="link">delete</button>

@@ -33,8 +33,8 @@ def context(world, timeline, scene):
         "scene_location": timeline["location"],
         "scene_time": timeline["time"],
         "scene_agenda": timeline["agenda"],
-        "scene_mode": normalize_mode(timeline.get("mode")),
-        "scene_player": timeline.get("player") or "",
+        "scene_mode": normalize_mode(scene.get("mode")),
+        "scene_player": scene.get("player") or "",
     }
 
 
@@ -44,11 +44,11 @@ def render(text, ctx):
     return text
 
 
-def point_of_view(timeline):
-    mode = normalize_mode(timeline.get("mode"))
+def point_of_view(scene):
+    mode = normalize_mode(scene.get("mode"))
     directive = MODE_DIRECTIVES[mode]
     if "{who}" in directive:
-        who = (timeline.get("player") or "").strip() or "their character"
+        who = (scene.get("player") or "").strip() or "their character"
         directive = directive.replace("{who}", who)
     return directive
 
@@ -83,7 +83,7 @@ def assemble(world, timeline, scenes, current, sections, history):
         parts = [render(s["content"], ctx) for s in sections if s["enabled"]]
         system = "\n\n".join(p for p in parts if p.strip())
 
-    extras = [point_of_view(timeline)]
+    extras = [point_of_view(current or {})]
     if before and before not in system:
         extras.append("Earlier scenes in this timeline:\n" + before)
     if after and after not in system:

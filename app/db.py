@@ -44,6 +44,8 @@ KIND_ALIASES = {
     "note": "lore",
 }
 
+MODES = ("narrator", "character")
+
 SCENE_TABLE = """
 CREATE TABLE IF NOT EXISTS scene (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,6 +53,8 @@ CREATE TABLE IF NOT EXISTS scene (
     position INTEGER NOT NULL DEFAULT 0,
     title TEXT NOT NULL DEFAULT 'Scene',
     summary TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT 'narrator',
+    player TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
@@ -165,6 +169,11 @@ def normalize_kind(kind):
     return KIND_ALIASES.get(kind, "lore")
 
 
+def normalize_mode(mode):
+    mode = (mode or "").strip().lower()
+    return mode if mode in MODES else "narrator"
+
+
 def connect():
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=15)
@@ -213,9 +222,12 @@ def _migrate_legacy(conn):
 
 
 def _ensure_column(conn, table, column, decl):
+    """Add a column when missing. Returns True only on the run that creates it."""
     cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-    if column not in cols:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    if column in cols:
+        return False
+    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    return True
 
 
 def init_db():
@@ -233,6 +245,20 @@ def init_db():
         _ensure_column(conn, "message", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "timeline_id", "INTEGER")
         _ensure_column(conn, "job", "scene_id", "INTEGER")
+
+        # Point of view moved from the timeline onto the scene. Backfill once, from the
+        # timeline each scene belongs to, so existing chats keep the POV they ran under.
+        if _ensure_column(conn, "scene", "mode", "TEXT NOT NULL DEFAULT 'narrator'"):
+            conn.execute(
+                "UPDATE scene SET mode = COALESCE("
+                "(SELECT t.mode FROM timeline t WHERE t.id = scene.timeline_id), 'narrator')"
+            )
+        if _ensure_column(conn, "scene", "player", "TEXT NOT NULL DEFAULT ''"):
+            conn.execute(
+                "UPDATE scene SET player = COALESCE("
+                "(SELECT t.player FROM timeline t WHERE t.id = scene.timeline_id), '')"
+            )
+
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scene_timeline ON scene(timeline_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id)")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
@@ -333,13 +359,37 @@ def current_scene(conn, timeline_id):
     )
 
 
-def add_scene(conn, timeline_id, title=None, summary=""):
+def latest_scene(conn, timeline_id):
+    """The most recent scene, for list views that need a POV to display."""
+    return current_scene(conn, timeline_id)
+
+
+def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None):
+    """Append a scene, inheriting point of view from the previous one when not given."""
     position = conn.execute(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM scene WHERE timeline_id = ?", (timeline_id,)
     ).fetchone()[0]
+
+    if mode is None or player is None:
+        previous = current_scene(conn, timeline_id)
+        if previous is None:
+            timeline = one(conn.execute("SELECT * FROM timeline WHERE id = ?", (timeline_id,)))
+            timeline = timeline or {}
+            if mode is None:
+                mode = timeline.get("mode") or "narrator"
+            if player is None:
+                player = timeline.get("player") or ""
+        else:
+            if mode is None:
+                mode = previous["mode"]
+            if player is None:
+                player = previous["player"]
+
     cur = conn.execute(
-        "INSERT INTO scene (timeline_id, position, title, summary) VALUES (?, ?, ?, ?)",
-        (timeline_id, position, title or f"Scene {position + 1}", summary),
+        "INSERT INTO scene (timeline_id, position, title, summary, mode, player) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (timeline_id, position, title or f"Scene {position + 1}", summary,
+         normalize_mode(mode), player or ""),
     )
     return one(conn.execute("SELECT * FROM scene WHERE id = ?", (cur.lastrowid,)))
 
@@ -382,8 +432,9 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
     """Fork a whole new timeline at a message inside one of its scenes.
 
     Everything before this scene comes along in full; the scene itself is copied only up to
-    the branch point. Later scenes stay behind with the original. State and point of view
-    carry over, so the fork reads as the same arc that took a different turn.
+    the branch point. Later scenes stay behind with the original. State carries over, and each
+    scene keeps its own point of view, so the fork reads as the same arc that took a
+    different turn.
     """
     cur = conn.execute(
         "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player) "
@@ -404,14 +455,19 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
     for earlier in scenes(conn, timeline["id"]):
         if earlier["id"] == scene["id"] or earlier["position"] > scene["position"]:
             continue
-        copy = add_scene(conn, new_timeline, earlier["title"], earlier["summary"])
+        copy = add_scene(
+            conn, new_timeline, earlier["title"], earlier["summary"],
+            earlier["mode"], earlier["player"],
+        )
         conn.execute(
             "INSERT INTO message (scene_id, role, content, created) "
             "SELECT ?, role, content, created FROM message WHERE scene_id = ? ORDER BY id",
             (copy["id"], earlier["id"]),
         )
 
-    fork = add_scene(conn, new_timeline, scene["title"], scene["summary"])
+    fork = add_scene(
+        conn, new_timeline, scene["title"], scene["summary"], scene["mode"], scene["player"]
+    )
     conn.execute(
         "INSERT INTO message (scene_id, role, content, created) "
         "SELECT ?, role, content, created FROM message WHERE scene_id = ? AND id < ? ORDER BY id",
@@ -421,7 +477,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
 
 
 def branch_timeline(conn, world_id, timeline):
-    """Fork a whole timeline: same state and point of view, every transcript copied."""
+    """Fork a whole timeline: same state, every transcript and every point of view copied."""
     cur = conn.execute(
         "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -438,7 +494,9 @@ def branch_timeline(conn, world_id, timeline):
     )
     new_id = cur.lastrowid
     for scene in scenes(conn, timeline["id"]):
-        copy = add_scene(conn, new_id, scene["title"], scene["summary"])
+        copy = add_scene(
+            conn, new_id, scene["title"], scene["summary"], scene["mode"], scene["player"]
+        )
         conn.execute(
             "INSERT INTO message (scene_id, role, content, created) "
             "SELECT ?, role, content, created FROM message WHERE scene_id = ? ORDER BY id",

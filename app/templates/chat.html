@@ -88,24 +88,24 @@ pollGen();
     </form>
 
     <details class="pov">
-      <summary title="Who you play">
-        🎭 {% if timeline.mode == 'character' and timeline.player %}{{ timeline.player }}{% else %}{{ timeline.mode|mode }}{% endif %}
+      <summary title="Who you play in this scene">
+        🎭 {% if scene.mode == 'character' and scene.player %}{{ scene.player }}{% else %}{{ scene.mode|mode }}{% endif %}
       </summary>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/mode" class="pov-panel">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
         <label>You play
           <select name="mode">
-            <option value="narrator"{% if timeline.mode != 'character' %} selected{% endif %}>the narrator — you speak for the world</option>
-            <option value="character"{% if timeline.mode == 'character' %} selected{% endif %}>one character — the model runs the world</option>
+            <option value="narrator"{% if scene.mode != 'character' %} selected{% endif %}>the narrator — you speak for the world</option>
+            <option value="character"{% if scene.mode == 'character' %} selected{% endif %}>one character — the model runs the world</option>
           </select>
         </label>
         <label>Character
-          <input name="player" value="{{ timeline.player }}" list="cast" placeholder="Pick from the cast or type a name">
+          <input name="player" value="{{ scene.player }}" list="cast" placeholder="Pick from the cast or type a name">
         </label>
         <datalist id="cast">
         {% for name in cast %}<option value="{{ name }}"></option>{% endfor %}
         </datalist>
         <button>Switch</button>
-        <p class="muted tiny">Applies to the whole timeline. As a character the model never puts words in your mouth.</p>
+        <p class="muted tiny">Applies to this scene only. The next scene starts with the same point of view; change it whenever you like. As a character the model never puts words in your mouth.</p>
       </form>
     </details>
   </div>
@@ -122,7 +122,7 @@ pollGen();
       <label>Agenda<textarea name="agenda" rows="2">{{ timeline.agenda }}</textarea></label>
       <button>Update state</button>
     </form>
-    <p class="muted tiny">The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model.</p>
+    <p class="muted tiny">Shared by every scene in this timeline. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model.</p>
   </section>
 
   <section>
