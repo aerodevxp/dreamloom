@@ -6,6 +6,7 @@ Single-user, world-first roleplay frontend. World is the root entity; scenes are
 
     cp .env.example .env
     # set APP_PASSWORD, SECRET_KEY, LLM_BASE_URL, LLM_MODEL
+    mkdir -p data
     docker compose up --build
 
 Then open http://localhost:8000 and log in.
@@ -13,6 +14,16 @@ Then open http://localhost:8000 and log in.
 **Rebuild after every code change.** `docker compose restart` reuses the old image; new routes and template edits don't appear until you pass `--build`.
 
 Every page carries a build stamp in the footer and is served with `Cache-Control: no-store`. If the stamp doesn't match the current `BUILD` constant in `app/main.py`, you are looking at a stale image or a cached page, not the code.
+
+## Troubleshooting
+
+`sqlite3.OperationalError: attempt to write a readonly database` on a POST means the container can read `./data` but not write it. Reads only, then the first insert 500s.
+
+- **SELinux hosts (Fedora, RHEL, CentOS):** the bind mount needs the `:Z` flag — `./data:/data:Z`. Compose ignores it elsewhere.
+- **Wrong ownership:** `sudo chown -R $(id -u):$(id -g) ./data`.
+- **Named volume instead:** swap the volume for `worldkeeper_data:/data` and add a top-level `volumes: { worldkeeper_data: }`. Sidesteps host permissions entirely.
+
+The app probes write access at startup and prints the same hints to the log when it fails.
 
 ## Importing a world
 

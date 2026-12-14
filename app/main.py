@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -12,9 +13,11 @@ from . import db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-inline-import"
+BUILD = "2026-12-14-db-writable"
 
 KINDS = db.KINDS
+
+log = logging.getLogger("uvicorn.error")
 
 app = FastAPI(title="Worldkeeper")
 templates = Jinja2Templates(directory=str(BASE / "templates"))
@@ -66,6 +69,20 @@ app.add_middleware(
 @app.on_event("startup")
 def startup():
     db.init_db()
+    if not db.check_writable():
+        log.warning(
+            "\n"
+            "=============================================================\n"
+            " The database at %s is NOT writable. Reads work, writes 500.\n"
+            " Fix one of these:\n"
+            "  - SELinux host: the volume needs the :Z flag (./data:/data:Z)\n"
+            "  - ownership:  sudo chown -R %s:%s ./data\n"
+            "  - or use a named volume instead of a bind mount\n"
+            "=============================================================",
+            db.DB_PATH,
+            os.getuid() if hasattr(os, "getuid") else "you",
+            os.getgid() if hasattr(os, "getgid") else "you",
+        )
 
 
 def page(request, name, **ctx):
@@ -129,7 +146,7 @@ def import_alias():
 
 @app.get("/")
 def index(request: Request):
-    with db.connect() as conn:
+    with db.session() as conn:
         worlds = db.rows(conn.execute("SELECT * FROM world ORDER BY created DESC"))
     return page(request, "worlds.html", worlds=worlds, error=None)
 
@@ -141,7 +158,7 @@ def create_world(
     tone: str = Form(""),
     rules: str = Form(""),
 ):
-    with db.connect() as conn:
+    with db.session() as conn:
         cur = conn.execute(
             "INSERT INTO world (name, description, tone, rules) VALUES (?, ?, ?, ?)",
             (name, description, tone, rules),
@@ -173,7 +190,7 @@ async def import_world(
     if not raw.strip():
         return page(request, "import_new.html", error="Nothing to import.")
 
-    with db.connect() as conn:
+    with db.session() as conn:
         cur = conn.execute(
             "INSERT INTO world (name, source_text) VALUES (?, ?)",
             (name.strip() or "Imported world", raw),
@@ -186,14 +203,14 @@ async def import_world(
 
 @app.get("/worlds/{world_id}/import")
 def import_page(request: Request, world_id: int):
-    with db.connect() as conn:
+    with db.session() as conn:
         world = world_or_404(conn, world_id)
     return import_page_ctx(request, world, drafts=None, error=None)
 
 
 @app.post("/worlds/{world_id}/import/source")
 def save_source(world_id: int, text: str = Form("")):
-    with db.connect() as conn:
+    with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute("UPDATE world SET source_text = ? WHERE id = ?", (text, world_id))
     return RedirectResponse(f"/worlds/{world_id}/import", status_code=303)
@@ -201,7 +218,7 @@ def save_source(world_id: int, text: str = Form("")):
 
 @app.post("/worlds/{world_id}/import/extract")
 async def import_extract(request: Request, world_id: int):
-    with db.connect() as conn:
+    with db.session() as conn:
         world = world_or_404(conn, world_id)
         source = world["source_text"]
 
@@ -231,7 +248,7 @@ async def import_commit(request: Request, world_id: int):
     except ValueError:
         count = 0
 
-    with db.connect() as conn:
+    with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute(
             "UPDATE world SET description = ?, tone = ?, rules = ? WHERE id = ?",
@@ -259,7 +276,7 @@ async def import_commit(request: Request, world_id: int):
 
 @app.get("/worlds/{world_id}")
 def world_detail(request: Request, world_id: int):
-    with db.connect() as conn:
+    with db.session() as conn:
         world = world_or_404(conn, world_id)
         entities = db.rows(
             conn.execute("SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,))
@@ -278,7 +295,7 @@ def update_world(
     tone: str = Form(""),
     rules: str = Form(""),
 ):
-    with db.connect() as conn:
+    with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute(
             "UPDATE world SET name = ?, description = ?, tone = ?, rules = ? WHERE id = ?",
@@ -295,7 +312,7 @@ def add_entity(
     keywords: str = Form(""),
     content: str = Form(""),
 ):
-    with db.connect() as conn:
+    with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute(
             "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
@@ -306,14 +323,14 @@ def add_entity(
 
 @app.post("/worlds/{world_id}/entities/{entity_id}/delete")
 def delete_entity(world_id: int, entity_id: int):
-    with db.connect() as conn:
+    with db.session() as conn:
         conn.execute("DELETE FROM entity WHERE id = ? AND world_id = ?", (entity_id, world_id))
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
 @app.post("/worlds/{world_id}/scenes")
 def create_scene(world_id: int, title: str = Form("New scene")):
-    with db.connect() as conn:
+    with db.session() as conn:
         world_or_404(conn, world_id)
         cur = conn.execute("INSERT INTO scene (world_id, title) VALUES (?, ?)", (world_id, title))
         scene_id = cur.lastrowid
@@ -322,7 +339,7 @@ def create_scene(world_id: int, title: str = Form("New scene")):
 
 @app.get("/worlds/{world_id}/scenes/{scene_id}")
 def chat(request: Request, world_id: int, scene_id: int):
-    with db.connect() as conn:
+    with db.session() as conn:
         world = world_or_404(conn, world_id)
         scene = scene_or_404(conn, world_id, scene_id)
         entities = db.rows(
@@ -344,7 +361,7 @@ def update_state(
     time: str = Form(""),
     agenda: str = Form(""),
 ):
-    with db.connect() as conn:
+    with db.session() as conn:
         scene_or_404(conn, world_id, scene_id)
         conn.execute(
             "UPDATE scene SET location = ?, time = ?, agenda = ? WHERE id = ?",
@@ -376,7 +393,7 @@ async def send_message(request: Request, world_id: int, scene_id: int, content: 
     if not content:
         return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
 
-    with db.connect() as conn:
+    with db.session() as conn:
         world = world_or_404(conn, world_id)
         scene = scene_or_404(conn, world_id, scene_id)
         conn.execute(
@@ -420,7 +437,7 @@ async def send_message(request: Request, world_id: int, scene_id: int, content: 
 
 @app.get("/worlds/{world_id}/prompt")
 def prompt_editor(request: Request, world_id: int):
-    with db.connect() as conn:
+    with db.session() as conn:
         world = world_or_404(conn, world_id)
         sections = db.rows(
             conn.execute(
@@ -433,7 +450,7 @@ def prompt_editor(request: Request, world_id: int):
 @app.post("/worlds/{world_id}/prompt")
 async def save_prompt(request: Request, world_id: int):
     form = await request.form()
-    with db.connect() as conn:
+    with db.session() as conn:
         world = world_or_404(conn, world_id)
         sections = db.rows(
             conn.execute(

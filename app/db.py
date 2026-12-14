@@ -1,6 +1,10 @@
+import logging
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+
+log = logging.getLogger("uvicorn.error")
 
 DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
 
@@ -124,10 +128,22 @@ def normalize_kind(kind):
 
 def connect():
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
     return conn
+
+
+@contextmanager
+def session():
+    """Connection that commits on success, rolls back on error, and always closes."""
+    conn = connect()
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def _ensure_column(conn, table, column, decl):
@@ -137,9 +153,23 @@ def _ensure_column(conn, table, column, decl):
 
 
 def init_db():
-    with connect() as conn:
+    with session() as conn:
         conn.executescript(SCHEMA)
         _ensure_column(conn, "world", "source_text", "TEXT NOT NULL DEFAULT ''")
+
+
+def check_writable():
+    """Confirm the database accepts writes. Reads succeed on a read-only mount."""
+    try:
+        with session() as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS _writable (id INTEGER)")
+            conn.execute("INSERT INTO _writable (id) VALUES (1)")
+            conn.execute("DELETE FROM _writable")
+        with session() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+        return True
+    except (sqlite3.Error, OSError):
+        return False
 
 
 def rows(cur):
