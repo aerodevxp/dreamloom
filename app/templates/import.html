@@ -4,6 +4,13 @@
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
+{% if job %}
+<section class="card">
+  <h2>Extraction running</h2>
+  <p class="muted">Job #{{ job.id }} is still working through the source. It runs on the server, so it keeps going whether or not this page is open — <a href="/jobs/{{ job.id }}">watch it</a>.</p>
+</section>
+{% endif %}
+
 <section class="card">
   <h1>Source text</h1>
   <form method="post" action="/worlds/{{ world.id }}/import/source">
@@ -11,7 +18,7 @@
     <button>Save source</button>
   </form>
   <form method="post" action="/worlds/{{ world.id }}/import/extract" class="inline">
-    <button>Extract entries from source</button>
+    <button{% if job %} disabled{% endif %}>Extract entries from source</button>
   </form>
   {% if chunks_used %}
     <p class="muted">

@@ -2,49 +2,80 @@
 {% block title %}Extracting · {{ world.name }}{% endblock %}
 {% block body %}
 <p><a href="/worlds/{{ world.id }}/import">← {{ world.name }}</a></p>
+
+{% set failed = job.status == 'error' %}
+{% set ready = job.status == 'done' %}
+{% set pct = ((job.done * 100 / job.total)|round|int) if job.total else (100 if ready else 0) %}
+
 <section class="card pending">
-  <h1 id="headline">Extracting entries…</h1>
-  <p class="muted">The model is reading the source one passage at a time. Keep this tab open.</p>
-  <div class="bar"><div class="bar-fill" id="fill"></div></div>
-  <p class="muted"><span id="counter">0</span> / {{ job.total }} passage{{ '' if job.total == 1 else 's' }} · <span id="pct">0%</span></p>
-  <p class="error" id="error" hidden></p>
+  <h1 id="headline">
+    {% if failed %}Extraction failed
+    {% elif ready %}Done — opening the preview…
+    {% else %}Extracting entries…{% endif %}
+  </h1>
+  <p class="muted" id="note">
+    The job runs on the server, so this page is only a view of it. Refresh, close the tab or
+    come back later and it carries on — the import page links straight back here.
+  </p>
+  <div class="bar"><div class="bar-fill" id="fill" style="width: {{ pct }}%"></div></div>
+  <p class="muted">
+    <span id="counter">{{ job.done }}</span> / {{ job.total }}
+    passage{{ '' if job.total == 1 else 's' }} · <span id="pct">{{ pct }}%</span>
+  </p>
+  <p class="error" id="error"{% if not failed %} hidden{% endif %}>{{ job.message }}</p>
   <p><a href="/worlds/{{ world.id }}/import">Back to source</a></p>
 </section>
+
 <script>
+/* First paint already carries the server's real progress, so a refresh resumes instead of
+   restarting, and a job that finished or failed while you were away reports it immediately
+   rather than after a poll tick. */
+const jobId = {{ job.id }};
 const fill = document.getElementById("fill");
 const counter = document.getElementById("counter");
 const pct = document.getElementById("pct");
 const headline = document.getElementById("headline");
+const note = document.getElementById("note");
 const errEl = document.getElementById("error");
-const draftUrl = "/worlds/{{ world.id }}/import/draft/{{ job.id }}";
+const draftUrl = "/worlds/{{ world.id }}/import/draft/" + jobId;
+
+function render(d) {
+  const p = d.total ? Math.round((d.done / d.total) * 100) : 0;
+  fill.style.width = p + "%";
+  counter.textContent = d.done;
+  pct.textContent = p + "%";
+}
 
 async function poll() {
+  let d;
   try {
-    const r = await fetch("/jobs/{{ job.id }}/status", { cache: "no-store" });
-    const d = await r.json();
-    const p = d.total ? Math.round((d.done / d.total) * 100) : 0;
-    fill.style.width = p + "%";
-    counter.textContent = d.done;
-    pct.textContent = p + "%";
-
-    if (d.status === "done") {
-      fill.style.width = "100%";
-      pct.textContent = "100%";
-      headline.textContent = "Done — opening the preview…";
-      location.replace(draftUrl);
-      return;
-    }
-    if (d.status === "error") {
-      headline.textContent = "Extraction failed";
-      errEl.hidden = false;
-      errEl.textContent = d.message || "Unknown error.";
-      return;
-    }
-    setTimeout(poll, 800);
+    const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
+    d = await r.json();
   } catch (e) {
     setTimeout(poll, 1500);
+    return;
   }
+
+  render(d);
+
+  if (d.status === "done") {
+    fill.style.width = "100%";
+    pct.textContent = "100%";
+    headline.textContent = "Done — opening the preview…";
+    note.hidden = true;
+    location.replace(draftUrl);
+    return;
+  }
+  if (d.status === "error") {
+    headline.textContent = "Extraction failed";
+    note.hidden = true;
+    errEl.hidden = false;
+    errEl.textContent = d.message || "Unknown error.";
+    return;
+  }
+  setTimeout(poll, 800);
 }
+
 poll();
 </script>
 {% endblock %}

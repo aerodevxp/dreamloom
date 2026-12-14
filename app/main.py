@@ -220,6 +220,21 @@ def job_or_404(conn, job_id):
     return job
 
 
+def running_import(conn, world_id):
+    """The world's newest still-running extraction, if one is in flight.
+
+    Makes the import page a stable way back to a job you navigated away from, and lets
+    import_extract refuse a second run over the same source.
+    """
+    return db.one(
+        conn.execute(
+            "SELECT * FROM job WHERE world_id = ? AND kind IN ('text', 'card') "
+            "AND status = 'running' ORDER BY id DESC LIMIT 1",
+            (world_id,),
+        )
+    )
+
+
 def make_lookup(world_id):
     """Return a lookup callable that opens its own connection.
 
@@ -592,7 +607,8 @@ async def import_world(
 def import_page(request: Request, world_id: int):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-    return import_page_ctx(request, world, drafts=None, error=None)
+        job = running_import(conn, world_id)
+    return import_page_ctx(request, world, drafts=None, error=None, job=job)
 
 
 @app.post("/worlds/{world_id}/import/source")
@@ -608,6 +624,12 @@ async def import_extract(request: Request, world_id: int):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         source = world["source_text"]
+        running = running_import(conn, world_id)
+
+    # One extraction per world: re-clicking while one is in flight follows it rather than
+    # doubling the work and the spend.
+    if running:
+        return RedirectResponse(f"/jobs/{running['id']}", status_code=303)
 
     if not source.strip():
         return import_page_ctx(request, world, drafts=None, error="Source text is empty.")
