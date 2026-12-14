@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -11,6 +11,8 @@ from . import db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
+
+KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
 
 app = FastAPI(title="Worldkeeper")
 templates = Jinja2Templates(directory=str(BASE / "templates"))
@@ -110,6 +112,115 @@ def create_world(
         cur = conn.execute("INSERT INTO scene (world_id, title) VALUES (?, 'Opening')", (world_id,))
         scene_id = cur.lastrowid
     return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+
+
+@app.get("/worlds/import")
+def import_form(request: Request):
+    return page(request, "import_new.html", error=None)
+
+
+@app.post("/worlds/import")
+async def import_world(
+    request: Request,
+    name: str = Form(""),
+    text: str = Form(""),
+    file: UploadFile = File(None),
+):
+    raw = text
+    if file is not None and file.filename:
+        raw = (await file.read()).decode("utf-8", "replace")
+        if not name.strip():
+            name = Path(file.filename).stem
+    if not raw.strip():
+        return page(request, "import_new.html", error="Nothing to import.")
+
+    with db.connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO world (name, source_text) VALUES (?, ?)",
+            (name.strip() or "Imported world", raw),
+        )
+        world_id = cur.lastrowid
+        db.seed_sections(conn, world_id)
+        conn.execute("INSERT INTO scene (world_id, title) VALUES (?, 'Opening')", (world_id,))
+    return RedirectResponse(f"/worlds/{world_id}/import", status_code=303)
+
+
+@app.get("/worlds/{world_id}/import")
+def import_page(request: Request, world_id: int):
+    with db.connect() as conn:
+        world = world_or_404(conn, world_id)
+    return page(request, "import.html", world=world, drafts=None, kinds=KINDS, error=None)
+
+
+@app.post("/worlds/{world_id}/import/source")
+def save_source(world_id: int, text: str = Form("")):
+    with db.connect() as conn:
+        world_or_404(conn, world_id)
+        conn.execute("UPDATE world SET source_text = ? WHERE id = ?", (text, world_id))
+    return RedirectResponse(f"/worlds/{world_id}/import", status_code=303)
+
+
+@app.post("/worlds/{world_id}/import/extract")
+async def import_extract(request: Request, world_id: int):
+    with db.connect() as conn:
+        world = world_or_404(conn, world_id)
+        source = world["source_text"]
+
+    if not source.strip():
+        return page(
+            request, "import.html", world=world, drafts=None, kinds=KINDS,
+            error="Source text is empty.",
+        )
+
+    try:
+        drafts = await llm.extract(source)
+    except Exception as exc:
+        return page(
+            request, "import.html", world=world, drafts=None, kinds=KINDS,
+            error=f"Extraction failed: {exc}",
+        )
+
+    if not drafts["entries"]:
+        return page(
+            request, "import.html", world=world, drafts=None, kinds=KINDS,
+            error="The model returned no entries for this text.",
+        )
+
+    return page(request, "import.html", world=world, drafts=drafts, kinds=KINDS, error=None)
+
+
+@app.post("/worlds/{world_id}/import/commit")
+async def import_commit(request: Request, world_id: int):
+    form = await request.form()
+    try:
+        count = int(form.get("count", 0))
+    except ValueError:
+        count = 0
+
+    with db.connect() as conn:
+        world_or_404(conn, world_id)
+        conn.execute(
+            "UPDATE world SET description = ?, tone = ?, rules = ? WHERE id = ?",
+            (
+                form.get("description", ""),
+                form.get("tone", ""),
+                form.get("rules", ""),
+                world_id,
+            ),
+        )
+        for i in range(count):
+            if form.get(f"remove_{i}"):
+                continue
+            name = (form.get(f"name_{i}") or "").strip()
+            content = (form.get(f"content_{i}") or "").strip()
+            if not name or not content:
+                continue
+            kind = (form.get(f"kind_{i}") or "lore").strip().lower()
+            conn.execute(
+                "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
+                (world_id, kind, name, (form.get(f"keywords_{i}") or "").strip(), content),
+            )
+    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
 @app.get("/worlds/{world_id}")

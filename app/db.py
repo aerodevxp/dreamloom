@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS world (
     rules TEXT NOT NULL DEFAULT '',
     raw_prompt TEXT NOT NULL DEFAULT '',
     use_raw_prompt INTEGER NOT NULL DEFAULT 0,
+    source_text TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -87,9 +88,16 @@ def connect():
     return conn
 
 
+def _ensure_column(conn, table, column, decl):
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
 def init_db():
     with connect() as conn:
         conn.executescript(SCHEMA)
+        _ensure_column(conn, "world", "source_text", "TEXT NOT NULL DEFAULT ''")
 
 
 def rows(cur):

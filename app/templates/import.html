@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Import · {{ world.name }}{% endblock %}
+{% block body %}
+<p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<section class="card">
+  <h1>Source text</h1>
+  <form method="post" action="/worlds/{{ world.id }}/import/source">
+    <textarea name="text" rows="18">{{ world.source_text }}</textarea>
+    <button>Save source</button>
+  </form>
+  <form method="post" action="/worlds/{{ world.id }}/import/extract" class="inline">
+    <button>Extract entries from source</button>
+  </form>
+  <p class="muted">Edit the text, save, then extract. Extraction is chunked over paragraphs; nothing is written to the world until you commit the preview below.</p>
+</section>
+
+{% if drafts %}
+<form method="post" action="/worlds/{{ world.id }}/import/commit">
+  <section class="card">
+    <h2>World fields</h2>
+    <label>Description<textarea name="description" rows="3">{{ drafts.description }}</textarea></label>
+    <label>Tone<textarea name="tone" rows="2">{{ drafts.tone }}</textarea></label>
+    <label>Rules<textarea name="rules" rows="4">{{ drafts.rules }}</textarea></label>
+  </section>
+
+  <section class="card">
+    <h2>Entries ({{ drafts.entries|length }})</h2>
+    <input type="hidden" name="count" value="{{ drafts.entries|length }}">
+    <table>
+    {% for e in drafts.entries %}
+      <tr>
+        <td>
+          <select name="kind_{{ loop.index0 }}">
+          {% for k in kinds %}
+            <option {% if k == e.kind %}selected{% endif %}>{{ k }}</option>
+          {% endfor %}
+          </select>
+        </td>
+        <td>
+          <input name="name_{{ loop.index0 }}" value="{{ e.name }}">
+          <input name="keywords_{{ loop.index0 }}" value="{{ e.keywords }}" placeholder="keywords">
+        </td>
+        <td><textarea name="content_{{ loop.index0 }}" rows="4">{{ e.content }}</textarea></td>
+        <td><label class="inline"><input type="checkbox" name="remove_{{ loop.index0 }}"> drop</label></td>
+      </tr>
+    {% endfor %}
+    </table>
+    <button>Commit to world</button>
+  </section>
+</form>
+{% endif %}
+{% endblock %}
