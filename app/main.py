@@ -17,7 +17,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-job-visibility"
+BUILD = "2026-12-14-speaker-colours"
 
 KINDS = db.KINDS
 
@@ -710,10 +710,13 @@ async def import_commit(request: Request, world_id: int):
             content = (form.get(f"content_{i}") or "").strip()
             if not name or not content:
                 continue
-            kind = db.normalize_kind(form.get(f"kind_{i}"))
-            conn.execute(
-                "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
-                (world_id, kind, name, (form.get(f"keywords_{i}") or "").strip(), content),
+            db.add_entity(
+                conn,
+                world_id,
+                form.get(f"kind_{i}"),
+                name,
+                (form.get(f"keywords_{i}") or "").strip(),
+                content,
             )
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
@@ -767,6 +770,7 @@ def world_detail(request: Request, world_id: int):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         entities = db.entities(conn, world_id)
+        colors = db.cast_colors(conn, world_id)
         timelines = db.rows(
             conn.execute(
                 "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
@@ -778,7 +782,14 @@ def world_detail(request: Request, world_id: int):
                 (world_id,),
             )
         )
-    return page(request, "world.html", world=world, entities=entities, timelines=timelines)
+    return page(
+        request,
+        "world.html",
+        world=world,
+        entities=entities,
+        colors=colors,
+        timelines=timelines,
+    )
 
 
 @app.post("/worlds/{world_id}")
@@ -808,10 +819,7 @@ def add_entity(
 ):
     with db.session() as conn:
         world_or_404(conn, world_id)
-        conn.execute(
-            "INSERT INTO entity (world_id, kind, name, keywords, content) VALUES (?, ?, ?, ?, ?)",
-            (world_id, db.normalize_kind(kind), name, keywords, content),
-        )
+        db.add_entity(conn, world_id, kind, name, keywords, content)
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
@@ -923,6 +931,7 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
         world = world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
         entities = db.entities(conn, world_id)
+        colors = db.cast_colors(conn, world_id)
         scenes = db.rows(
             conn.execute(
                 "SELECT s.*, (SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
@@ -936,6 +945,7 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
         world=world,
         timeline=timeline,
         entities=entities,
+        colors=colors,
         scenes=scenes,
     )
 
@@ -973,6 +983,7 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, job: 
         timeline = timeline_or_404(conn, world_id, timeline_id)
         scene = scene_or_404(conn, timeline_id, scene_id)
         entities = db.entities(conn, world_id)
+        colors = db.cast_colors(conn, world_id, scene["player"])
         messages = db.rows(
             conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
         )
@@ -988,6 +999,7 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, job: 
         timeline=timeline,
         scene=scene,
         entities=entities,
+        colors=colors,
         messages=messages,
         pending=pending,
         cast=[e["name"] for e in entities if e["kind"] == "npc"],

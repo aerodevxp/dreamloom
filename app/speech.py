@@ -12,6 +12,9 @@ Two layers, in order:
 Layer 2 is why a reply that forgets to tag still reads as speakers, and why old transcripts
 gain structure. Parsing happens off the stored text at render time, never at write time, so
 nothing depends on the schema.
+
+Every segment also carries `parts`: the text cut into quoted and unquoted runs, so the
+renderer can colour the dialogue by speaker and leave the prose alone.
 """
 
 import re
@@ -28,6 +31,26 @@ def _cast_map(cast):
 
 def _bare(text):
     return EMPHASIS.sub("", text).strip(" \"“”«»—–…").strip()
+
+
+def _parts(chunk):
+    """Cut one beat into quoted and unquoted runs for the renderer."""
+    parts = []
+    pos = 0
+    for match in QUOTED.finditer(chunk):
+        before = chunk[pos:match.start()]
+        if before:
+            parts.append({"text": before, "quoted": False})
+        parts.append({"text": match.group(0), "quoted": True})
+        pos = match.end()
+    rest = chunk[pos:]
+    if rest:
+        parts.append({"text": rest, "quoted": False})
+    return parts or [{"text": chunk, "quoted": False}]
+
+
+def _segment(speaker, name, text):
+    return {"speaker": speaker, "name": name, "text": text, "parts": _parts(text)}
 
 
 def kind_of(inner: str, cast_map: dict):
@@ -96,7 +119,7 @@ def _tagged_segments(text, cast_map):
 
 
 def parse(text, cast=(), fallback=""):
-    """Split prose into ordered segments: {"speaker", "name", "text"}."""
+    """Split prose into ordered segments: {"speaker", "name", "text", "parts"}."""
     text = (text or "").replace("\r\n", "\n")
     if not text.strip():
         return []
@@ -109,10 +132,10 @@ def parse(text, cast=(), fallback=""):
             continue
         if segment["speaker"] == "char":
             # Already attributed; keep the beat whole rather than re-guessing inside it.
-            out.append({"speaker": "char", "name": segment["name"], "text": body.strip("\n")})
+            out.append(_segment("char", segment["name"], body.strip("\n")))
             continue
         for kind, who, chunk in _paragraph_beats(body, cast_map, fallback):
-            out.append({"speaker": kind, "name": who, "text": chunk.strip("\n")})
+            out.append(_segment(kind, who, chunk.strip("\n")))
 
     return [s for s in out if s["text"].strip()]
 
@@ -122,7 +145,7 @@ def parse_message(text, cast=(), default=""):
     default = (default or "").strip()
     if default:
         body = (text or "").replace("\r\n", "\n").strip("\n")
-        return [{"speaker": "char", "name": default, "text": body}] if body.strip() else []
+        return [_segment("char", default, body)] if body.strip() else []
     return parse(text, cast)
 
 

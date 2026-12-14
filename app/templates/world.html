@@ -45,12 +45,17 @@
 
 <section class="card">
   <h2>Entities</h2>
-  <p class="muted tiny">NPCs here are the cast: the model tags their lines <code>[char:Name]</code> and narrates the rest. Duplicated characters pile up on import — <a href="/worlds/{{ world.id }}/crunch">crunch duplicates</a> groups and merges them.</p>
+  <p class="muted tiny">NPCs here are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Duplicated characters pile up on import; <a href="/worlds/{{ world.id }}/crunch">crunch duplicates</a> groups and merges them.</p>
   <table>
   {% for e in entities %}
     <tr>
       <td class="muted">{{ e.kind }}</td>
-      <td><strong>{{ e.name }}</strong></td>
+      <td>
+        {% if e.kind == 'npc' %}
+          <span class="swatch" style="--who: {{ e.color or colors.get(e.name|lower) or 'var(--accent)' }}"></span>
+        {% endif %}
+        <strong>{{ e.name }}</strong>
+      </td>
       <td>{{ e.content }}</td>
       <td>
         <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete">

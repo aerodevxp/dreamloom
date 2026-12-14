@@ -150,6 +150,21 @@ td { border-bottom: 1px solid var(--line); padding: 0.4rem; vertical-align: top;
   50% { opacity: 0.7; }
 }
 
+/* Speaker colours. --who is set inline per beat by the renderer; anything unset falls back
+   to the accent, which is what narration and unattributed quotes use. */
+.swatch {
+  display: inline-block;
+  width: 0.65rem;
+  height: 0.65rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--who, var(--accent));
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  vertical-align: middle;
+  margin-right: 0.4rem;
+}
+.q { color: var(--who, var(--accent)); }
+
 /* ---------- roleplay surface ---------- */
 
 body.rp { padding-bottom: 11rem; overflow-x: hidden; }
@@ -305,22 +320,21 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 }
 .toast.bad .dot { background: var(--danger); animation: none; }
 
-/* Speaker-tagged beats: the label carries who, the body carries the prose. Every beat is
-   labelled, narration included, so a box is never unattributed. */
+/* Speaker-tagged beats: the label and its colour carry who, the body carries the prose. */
 .beat { display: grid; gap: 0.15rem; }
 .beat + .beat { margin-top: 0.7rem; }
 .beat .who {
   font-size: 0.68rem;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--who, var(--muted));
 }
-.beat.as-char .who { color: var(--accent); }
+.beat.as-char .who { font-weight: 600; }
 .beat.as-char .msg-body {
   border-left: 2px solid var(--line);
   padding-left: 0.7rem;
 }
-.msg.user .beat.as-char .msg-body { border-left-color: var(--accent); }
+.msg.user .beat.as-char .msg-body { border-left-color: var(--who, var(--accent)); }
 .msg.streaming .beat:last-child .msg-body::after {
   content: "▌";
   color: var(--accent);

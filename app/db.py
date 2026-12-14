@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import sqlite3
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -46,6 +47,24 @@ KIND_ALIASES = {
 
 MODES = ("narrator", "character")
 
+# Speaker colours. Legible on the dark surface, distinct from each other, and fixed per
+# world: an entity keeps its colour for the life of the row so a character never changes
+# hue between turns. Assigned on creation, backfilled for anything older.
+PALETTE = [
+    "#a78bfa",
+    "#7fd1ae",
+    "#f2a65a",
+    "#6fb6f2",
+    "#e88fb4",
+    "#c3d95c",
+    "#9f8ce0",
+    "#5fc9c0",
+    "#f08f7a",
+    "#8fc7e8",
+    "#d3a4f0",
+    "#b9c47a",
+]
+
 SCENE_TABLE = """
 CREATE TABLE IF NOT EXISTS scene (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,7 +97,8 @@ CREATE TABLE IF NOT EXISTS entity (
     kind TEXT NOT NULL DEFAULT 'lore',
     name TEXT NOT NULL,
     keywords TEXT NOT NULL DEFAULT '',
-    content TEXT NOT NULL DEFAULT ''
+    content TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS timeline (
@@ -303,6 +323,7 @@ def init_db():
         _ensure_column(conn, "job", "timeline_id", "INTEGER")
         _ensure_column(conn, "job", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "message_id", "INTEGER")
+        _ensure_column(conn, "entity", "color", "TEXT NOT NULL DEFAULT ''")
 
         # Point of view moved from the timeline onto the scene. Backfill once, from the
         # timeline each scene belongs to, so existing chats keep the POV they ran under.
@@ -359,6 +380,65 @@ def seed_sections(conn, world_id):
         )
 
 
+def _pick_color(used, offset=0):
+    """First palette entry not already spoken for, scanning on from `offset`."""
+    for step in range(len(PALETTE)):
+        color = PALETTE[(offset + step) % len(PALETTE)]
+        if color not in used:
+            return color
+    return PALETTE[offset % len(PALETTE)]
+
+
+def _used_colors(conn, world_id):
+    return {
+        r["color"]
+        for r in conn.execute(
+            "SELECT DISTINCT color FROM entity WHERE world_id = ? AND color != ''", (world_id,)
+        )
+    }
+
+
+def next_color(conn, world_id):
+    """A free speaker colour for a new entity."""
+    return _pick_color(_used_colors(conn, world_id))
+
+
+def color_for(conn, world_id, name):
+    """Stable colour for one speaker name, allocating and storing it on first ask.
+
+    A name with no entity row (the player, typed by hand into the POV box) has nowhere to
+    store a colour, so it is derived from the name itself — still stable, still distinct.
+    """
+    name = (name or "").strip()
+    if not name:
+        return ""
+    row = one(
+        conn.execute(
+            "SELECT id, color FROM entity WHERE world_id = ? AND lower(name) = lower(?) "
+            "ORDER BY id LIMIT 1",
+            (world_id, name),
+        )
+    )
+    used = _used_colors(conn, world_id)
+    if row is None:
+        offset = zlib.crc32(name.lower().encode("utf-8")) % len(PALETTE)
+        return _pick_color(used, offset)
+    if row["color"]:
+        return row["color"]
+    color = _pick_color(used)
+    conn.execute("UPDATE entity SET color = ? WHERE id = ?", (color, row["id"]))
+    return color
+
+
+def cast_colors(conn, world_id, player=""):
+    """Lowercased speaker name → colour for a whole world, including the player."""
+    names = cast(conn, world_id)
+    who = (player or "").strip()
+    if who and who.lower() not in {n.lower() for n in names}:
+        names.append(who)
+    return {name.lower(): color_for(conn, world_id, name) for name in names}
+
+
 def entities(conn, world_id):
     return rows(
         conn.execute(
@@ -380,6 +460,22 @@ def cast(conn, world_id):
 
 def entity(conn, entity_id):
     return one(conn.execute("SELECT * FROM entity WHERE id = ?", (entity_id,)))
+
+
+def add_entity(conn, world_id, kind, name, keywords="", content="", color=None):
+    cur = conn.execute(
+        "INSERT INTO entity (world_id, kind, name, keywords, content, color) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            world_id,
+            normalize_kind(kind),
+            name,
+            keywords or "",
+            content or "",
+            color if color is not None else next_color(conn, world_id),
+        ),
+    )
+    return cur.lastrowid
 
 
 def update_entity(conn, entity_id, content, keywords):
