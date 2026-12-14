@@ -231,6 +231,62 @@ def _ensure_column(conn, table, column, decl):
     return True
 
 
+MESSAGE_TABLE = """
+CREATE TABLE message_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scene_id INTEGER NOT NULL REFERENCES scene(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+
+def _rebuild_message():
+    """Rewrite `message` into the canonical shape, dropping the dead `timeline_id`.
+
+    The scene→timeline rename left `timeline_id` behind as NOT NULL while every insert since
+    has supplied only `scene_id`, so any migrated database rejects new turns. Row ids are kept
+    and foreign keys are off for the swap, so `job.message_id` pointers survive untouched.
+    Returns True only on the run that actually rebuilt.
+    """
+    probe = connect()
+    try:
+        cols = {r["name"] for r in probe.execute("PRAGMA table_info(message)")}
+    finally:
+        probe.close()
+
+    if "timeline_id" not in cols:
+        return False
+    if "scene_id" not in cols:
+        log.warning("message has timeline_id but no scene_id — leaving it alone")
+        return False
+
+    conn = connect()
+    conn.isolation_level = None
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.executescript(
+            "UPDATE message SET scene_id = "
+            "(SELECT s.id FROM scene s WHERE s.timeline_id = message.timeline_id) "
+            "WHERE scene_id IS NULL;"
+            "DELETE FROM message WHERE scene_id IS NULL;"
+            + MESSAGE_TABLE
+            + """
+INSERT INTO message_new (id, scene_id, role, content, created)
+    SELECT id, scene_id, role, content, created FROM message;
+DROP TABLE message;
+ALTER TABLE message_new RENAME TO message;
+CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id);
+"""
+        )
+        conn.execute("PRAGMA foreign_keys = ON")
+    finally:
+        conn.close()
+    log.info("rebuilt message without the dead timeline_id column")
+    return True
+
+
 def init_db():
     with session() as conn:
         _migrate_legacy(conn)
@@ -266,6 +322,8 @@ def init_db():
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
                      "WHERE status = 'running'")
         conn.execute("DELETE FROM job WHERE created < datetime('now', '-2 days')")
+
+    _rebuild_message()
 
 
 def check_writable():
@@ -349,6 +407,14 @@ def fail_job(job_id, message):
         )
 
 
+def cancel_job(job_id):
+    with session() as conn:
+        conn.execute(
+            "UPDATE job SET status = 'cancelled', message = 'Stopped.' WHERE id = ?",
+            (job_id,),
+        )
+
+
 def add_message(conn, scene_id, role, content=""):
     cur = conn.execute(
         "INSERT INTO message (scene_id, role, content) VALUES (?, ?, ?)",
@@ -360,6 +426,12 @@ def add_message(conn, scene_id, role, content=""):
 def set_message_content(message_id, content):
     with session() as conn:
         conn.execute("UPDATE message SET content = ? WHERE id = ?", (content, message_id))
+
+
+def drop_message(message_id):
+    """Delete the assistant stub if it never received any prose."""
+    with session() as conn:
+        conn.execute("DELETE FROM message WHERE id = ? AND content = ''", (message_id,))
 
 
 def scenes(conn, timeline_id):
