@@ -19,7 +19,7 @@
       {% endif %}
       <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}{% if t.parent_id %} · branch{% endif %}</span>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
-            onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
+            onsubmit="return delete confirm('Delete this timeline, its scenes and their transcripts?')">
         <button class="link">delete</button>
       </form>
     </li>
@@ -45,7 +45,7 @@
 
 <section class="card">
   <h2>Entities</h2>
-  <p class="muted tiny">NPCs here are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Imports duplicate characters, and old worlds carry debris: <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> groups duplicates (including the same thing saved under two kinds) and offers dead rows for deletion, with a review before anything goes.</p>
+  <p class="muted tiny">NPCs here are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Imports duplicate characters under variant names: <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> groups <code>Raph</code>, <code>Raphael</code> and <code>Raph (Raphael)</code> together, catches the same thing saved under two kinds, and offers dead rows for deletion, with a review before anything goes.</p>
   <table>
   {% for e in entities %}
     <tr>

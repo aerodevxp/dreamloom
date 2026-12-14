@@ -12,11 +12,15 @@
 {% endif %}
 
 <p class="muted">
-  Scanned {{ scanned }} entr{{ 'y' if scanned == 1 else 'ies' }}. Duplicates are grouped on
-  matching names plus overlapping bodies; a group spanning two kinds needs near-identical
-  bodies, so one character saved as both <code>npc</code> and <code>lore</code> still merges
-  while an NPC and a place with the same name do not. Nothing is deleted until you commit,
-  and every group keeps the survivor you pick — its kind, name and colour stay.
+  Scanned {{ scanned }} entr{{ 'y' if scanned == 1 else 'ies' }}. Entries are grouped when the
+  names identify the same subject — <code>Raph</code>, <code>Raphael</code> and
+  <code>Raph (Raphael)</code> are one character, because a name that is a truncation of
+  another, or declared in brackets, quotes or after a slash, is treated as the same name —
+  and their bodies are compatible. A group spanning two kinds needs near-identical bodies, so
+  one character saved as both <code>npc</code> and <code>lore</code> still merges while an NPC
+  and a place with the same name do not. Nothing is deleted until you commit, and every group
+  keeps the survivor you pick — its kind and colour stay, and the other names are kept as
+  lookup keywords.
 </p>
 
 {% if not proposals and not debris %}
@@ -34,19 +38,28 @@
       <input type="radio" name="mode" value="union">
       Keep the survivor's text and append the sentences only the others have
     </label>
-    <p class="muted tiny">Keywords always fold in from every member, whichever mode you pick.</p>
+    <p class="muted tiny">Keywords and the other names always fold in from every member, whichever mode you pick.</p>
   </fieldset>
 
   {% for group in proposals %}
     {% set g = loop.index0 %}
-    {% if group.cross %}
+    {% if group.cross and group.alias %}
+      <fieldset class="card crossed aliased">
+    {% elif group.cross %}
       <fieldset class="card crossed">
+    {% elif group.alias %}
+      <fieldset class="card aliased">
     {% else %}
       <fieldset class="card">
     {% endif %}
       <legend>
-        {% if group.cross %}mixed kinds · {% endif %}match {{ (group.score * 100)|round|int }}%
+        {% if group.alias %}same name · {% endif %}
+        {% if group.cross %}mixed kinds · {% endif %}
+        match {{ (group.score * 100)|round|int }}%
       </legend>
+      {% if group.alias %}
+        <p class="muted tiny">These names identify the same subject — one is a form of the other. Merging keeps the survivor you pick and stores the other names as lookup keywords.</p>
+      {% endif %}
       {% if group.cross %}
         <p class="muted tiny">These share a name and an almost identical body but sit under different kinds. The survivor's kind wins.</p>
       {% endif %}
