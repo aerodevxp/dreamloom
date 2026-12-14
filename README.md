@@ -10,13 +10,13 @@ Single-user, world-first roleplay frontend. World is the root entity; scenes are
 
 Then open http://localhost:8000 and log in.
 
-**Rebuild after every code change.** `docker compose restart` reuses the old image; new routes 404 until you pass `--build`.
+**Rebuild after every code change.** `docker compose restart` reuses the old image; new routes and template edits don't appear until you pass `--build`.
+
+Every page carries a build stamp in the footer and is served with `Cache-Control: no-store`. If the stamp doesn't match the current `BUILD` constant in `app/main.py`, you are looking at a stale image or a cached page, not the code.
 
 ## Importing a world
 
-Two ways in: the **Import** link in the top nav, or the **Import a world from text** button on the worlds page.
-
-`/worlds/import` accepts a `.txt` upload or a paste. The text is stored on the world as editable source. From the world's import page, the current source is chunked on blank lines, then single newlines, then sentence ends, then hard-sliced at `IMPORT_CHUNK_CHARS` as a last resort — the page tells you how many requests that will be before you send anything. Each chunk goes to the model, which must answer with a forced `save_entries` tool call. Results merge, de-duplicate by kind + name, and land in an editable preview. Nothing reaches the entity table until you commit.
+The import form is on the front page, posting to `/worlds/import` (also reachable as `/import` and from the **Import** nav link). It accepts a `.txt` upload or a paste. The text is stored on the world as editable source. From the world's import page, the current source is chunked on blank lines, then single newlines, then sentence ends, then hard-sliced at `IMPORT_CHUNK_CHARS` as a last resort — the page tells you how many requests that will be before you send anything. Each chunk goes to the model, which must answer with a forced `save_entries` tool call. Results merge, de-duplicate by kind + name, and land in an editable preview. Nothing reaches the entity table until you commit.
 
 `IMPORT_MAX_CHUNKS` is a hard ceiling; when the source is longer, the page warns you that only the first N chunks were sent.
 

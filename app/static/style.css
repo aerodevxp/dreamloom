@@ -23,6 +23,13 @@ nav {
 .navlinks { display: flex; gap: 1rem; align-items: center; }
 .brand { font-weight: 700; color: var(--accent); text-decoration: none; }
 main { max-width: 900px; margin: 0 auto; padding: 1.2rem; }
+footer {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0 1.2rem 2rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
 a { color: var(--accent); }
 .card {
   background: var(--panel);

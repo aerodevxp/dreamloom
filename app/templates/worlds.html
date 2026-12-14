@@ -2,10 +2,18 @@
 {% block title %}Worlds{% endblock %}
 {% block body %}
 <section class="card">
+  <h1>Import a world from text</h1>
+  <form method="post" action="/worlds/import" enctype="multipart/form-data" class="grid">
+    <label>World name<input name="name" placeholder="Leave blank to use the filename"></label>
+    <label>.txt file<input type="file" name="file" accept=".txt,text/plain"></label>
+    <label>…or paste the text<textarea name="text" rows="8"></textarea></label>
+    <button>Continue to source</button>
+  </form>
+  <p class="muted">The text is stored on the world as editable source. Nothing is extracted until you hit the extract button on the next page.</p>
+</section>
+
+<section class="card">
   <h1>Worlds</h1>
-  <p class="actions">
-    <a class="button" href="/worlds/import">Import a world from text</a>
-  </p>
   <form method="post" action="/worlds" class="grid">
     <label>Name<input name="name" required></label>
     <label>Description<textarea name="description" rows="3"></textarea></label>

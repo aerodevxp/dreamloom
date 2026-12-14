@@ -5,12 +5,14 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
+BUILD = "2026-12-14-inline-import"
 
 KINDS = db.KINDS
 
@@ -18,6 +20,7 @@ app = FastAPI(title="Worldkeeper")
 templates = Jinja2Templates(directory=str(BASE / "templates"))
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 templates.env.filters["kind"] = db.normalize_kind
+templates.env.globals["build"] = BUILD
 
 
 class AuthGate:
@@ -36,7 +39,24 @@ class AuthGate:
         await self.app(scope, receive, send)
 
 
+class NoCache:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
 app.add_middleware(AuthGate)
+app.add_middleware(NoCache)
 app.add_middleware(
     SessionMiddleware,
     secret_key=os.environ.get("SECRET_KEY", "dev-secret-change-me"),
@@ -102,11 +122,16 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
+@app.get("/import")
+def import_alias():
+    return RedirectResponse("/worlds/import", status_code=303)
+
+
 @app.get("/")
 def index(request: Request):
     with db.connect() as conn:
         worlds = db.rows(conn.execute("SELECT * FROM world ORDER BY created DESC"))
-    return page(request, "worlds.html", worlds=worlds)
+    return page(request, "worlds.html", worlds=worlds, error=None)
 
 
 @app.post("/worlds")
