@@ -11,6 +11,10 @@
     <button>Save world</button>
   </form>
   <p><a href="/worlds/{{ world.id }}/import">Import source</a> · <a href="/worlds/{{ world.id }}/prompt">Prompt assembly</a></p>
+  <form method="post" action="/worlds/{{ world.id }}/delete" class="actions"
+        onsubmit="return confirm('Delete this world and all its entities and scenes?')">
+    <button class="danger">Delete world</button>
+  </form>
 </section>
 
 <section class="card">

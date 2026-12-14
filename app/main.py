@@ -13,7 +13,7 @@ from . import cards, db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-live-reload"
+BUILD = "2026-12-14-delete-world"
 
 KINDS = db.KINDS
 
@@ -165,7 +165,12 @@ def import_alias():
 @app.get("/")
 def index(request: Request):
     with db.session() as conn:
-        worlds = db.rows(conn.execute("SELECT * FROM world ORDER BY created DESC"))
+        worlds = db.rows(
+            conn.execute(
+                "SELECT w.*, (SELECT COUNT(*) FROM entity WHERE world_id = w.id) AS entity_count "
+                "FROM world w ORDER BY w.created DESC"
+            )
+        )
     return page(request, "worlds.html", worlds=worlds, error=None)
 
 
@@ -186,6 +191,14 @@ def create_world(
         cur = conn.execute("INSERT INTO scene (world_id, title) VALUES (?, 'Opening')", (world_id,))
         scene_id = cur.lastrowid
     return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/delete")
+def delete_world(world_id: int):
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        conn.execute("DELETE FROM world WHERE id = ?", (world_id,))
+    return RedirectResponse("/", status_code=303)
 
 
 @app.get("/worlds/import")

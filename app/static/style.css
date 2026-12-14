@@ -5,6 +5,7 @@
   --text: #e6e6ea;
   --muted: #8b8fa3;
   --accent: #7aa2f7;
+  --danger: #f7768e;
 }
 * { box-sizing: border-box; }
 body {
@@ -41,7 +42,7 @@ a { color: var(--accent); }
 .narrow { max-width: 340px; margin: 3rem auto; }
 .grid { display: grid; gap: 0.6rem; }
 .inline { display: flex; gap: 0.5rem; align-items: center; }
-.actions { display: flex; gap: 0.6rem; margin: 0 0 0.9rem; }
+.actions { display: flex; gap: 0.6rem; margin: 0.9rem 0 0; }
 a.button {
   display: inline-block;
   background: var(--accent);
@@ -64,8 +65,10 @@ input, textarea, select, button {
 }
 button { background: var(--accent); color: #0b0c10; font-weight: 600; cursor: pointer; width: auto; padding: 0.45rem 1rem; }
 button.link { background: none; color: var(--accent); border: none; padding: 0; }
+button.danger { background: var(--danger); color: #0b0c10; }
 .list { list-style: none; padding: 0; margin: 0; }
-.list li { display: flex; gap: 0.6rem; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
+.list li { display: flex; gap: 0.6rem; align-items: center; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
+.list li form { margin-left: auto; }
 .transcript { display: grid; gap: 0.7rem; margin-bottom: 1rem; }
 .msg { padding: 0.7rem 0.9rem; border-radius: 8px; border: 1px solid var(--line); white-space: pre-wrap; }
 .msg.user { background: #1b2333; }

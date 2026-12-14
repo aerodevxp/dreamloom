@@ -24,7 +24,14 @@
 </section>
 <ul class="list">
 {% for w in worlds %}
-  <li><a href="/worlds/{{ w.id }}">{{ w.name }}</a><span class="muted">{{ w.created }}</span></li>
+  <li>
+    <a href="/worlds/{{ w.id }}">{{ w.name }}</a>
+    <span class="muted">{{ w.entity_count }} entities · {{ w.created }}</span>
+    <form method="post" action="/worlds/{{ w.id }}/delete"
+          onsubmit="return confirm('Delete this world and all its entities and scenes?')">
+      <button class="link">delete</button>
+    </form>
+  </li>
 {% endfor %}
 </ul>
 {% endblock %}
