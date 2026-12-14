@@ -17,7 +17,8 @@ data/
 *.backup
 *.dump
 
-# Compose overrides often carry real passwords and a real SECRET_KEY.
+# Compose overrides often carry real passwords and a real SECRET_KEY. Auto-loaded by
+# `docker compose up`, so they stay local; keep the published compose file production-shaped.
 docker-compose.override.yml
 
 # Python
