@@ -295,6 +295,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   font-size: 0.85rem;
 }
 .toast.bad { border-color: var(--danger); color: var(--danger); }
+.job-tag { font-size: 0.7rem; color: var(--muted); }
 .dot {
   width: 0.5rem;
   height: 0.5rem;

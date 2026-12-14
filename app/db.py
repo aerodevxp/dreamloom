@@ -319,6 +319,7 @@ def init_db():
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scene_timeline ON scene(timeline_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_entity_world ON entity(world_id)")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
                      "WHERE status = 'running'")
         conn.execute("DELETE FROM job WHERE created < datetime('now', '-2 days')")
@@ -356,6 +357,40 @@ def seed_sections(conn, world_id):
             "VALUES (?, ?, ?, ?, 1)",
             (world_id, pos, title, content),
         )
+
+
+def entities(conn, world_id):
+    return rows(
+        conn.execute(
+            "SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,)
+        )
+    )
+
+
+def cast(conn, world_id):
+    """The speaker list for a world: its NPC names."""
+    return [
+        r["name"]
+        for r in conn.execute(
+            "SELECT name FROM entity WHERE world_id = ? AND kind = 'npc' ORDER BY name",
+            (world_id,),
+        )
+    ]
+
+
+def entity(conn, entity_id):
+    return one(conn.execute("SELECT * FROM entity WHERE id = ?", (entity_id,)))
+
+
+def update_entity(conn, entity_id, content, keywords):
+    conn.execute(
+        "UPDATE entity SET content = ?, keywords = ? WHERE id = ?",
+        (content, keywords, entity_id),
+    )
+
+
+def delete_entities(conn, ids):
+    conn.executemany("DELETE FROM entity WHERE id = ?", [(i,) for i in ids])
 
 
 def create_job(conn, world_id, kind, total, payload=None, timeline_id=None, scene_id=None):

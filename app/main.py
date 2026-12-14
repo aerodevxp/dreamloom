@@ -13,11 +13,11 @@ from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cards, db, llm, speech
+from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-streaming-composer"
+BUILD = "2026-12-14-job-visibility"
 
 KINDS = db.KINDS
 
@@ -292,6 +292,7 @@ async def run_job(job_id, text, hint="", entries=None):
     try:
         drafts = await llm.extract(text, hint, entries, progress=progress)
     except Exception as exc:
+        log.exception("extract job %s failed", job_id)
         db.fail_job(job_id, reason(exc))
         return
 
@@ -306,7 +307,9 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     """Stream a reply into a fresh assistant message so the client can watch it land.
 
     The user turn is written by the request handler, not here — that keeps the transcript
-    honest even if the job dies before this function runs.
+    honest even if the job dies before this function runs. Everything up to and including the
+    model call is inside the try, so a failure in prompt assembly (a missing helper, an empty
+    cast lookup) lands in the job row instead of vanishing into the loop's exception handler.
     """
     message_id = None
     buf = []
@@ -348,7 +351,11 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
         state = make_state(timeline_id)
         reply = await llm.generate_stream(messages, lookup, state, on_delta)
         db.set_message_content(message_id, speech.normalize_reply(reply or "".join(buf), cast))
+        log.info("chat job %s wrote %d chars into message %s", job_id, len(reply or ""), message_id)
     except Exception as exc:
+        log.exception(
+            "chat job %s failed (world=%s timeline=%s scene=%s)", job_id, world_id, timeline_id, scene_id
+        )
         # An assistant turn that never got a single character would sit in the transcript as
         # an empty bubble with nothing pointing past it, and the retry controls stay hidden
         # while the job is pending. Drop it so the user turn is last and a plain resend works.
@@ -378,10 +385,13 @@ def start_chat(world_id, timeline_id, scene_id):
     """Open a chat job and schedule it. Returns None when one is already running."""
     with db.session() as conn:
         if db.pending_chat(conn, scene_id):
+            log.info("scene %s already has a running chat job; not starting another", scene_id)
             return None
         job_id = db.create_job(
             conn, world_id, "chat", 1, timeline_id=timeline_id, scene_id=scene_id
         )
+    log.info("chat job %s started (world=%s timeline=%s scene=%s)", job_id, world_id,
+             timeline_id, scene_id)
     spawn(run_chat(job_id, world_id, timeline_id, scene_id))
     return job_id
 
@@ -586,15 +596,20 @@ def job_page(request: Request, job_id: int):
 
 @app.get("/jobs/{job_id}/status")
 def job_status(job_id: int):
+    """Machine-readable job state. Also the first thing the chat page probes on load, so a
+    job that failed during the redirect shows its error instead of an idle-looking page."""
     with db.session() as conn:
         job = job_or_404(conn, job_id)
     return JSONResponse(
         {
+            "id": job["id"],
+            "kind": job["kind"],
             "status": job["status"],
             "done": job["done"],
             "total": job["total"],
             "message": job["message"],
             "message_id": job["message_id"],
+            "created": job["created"],
         }
     )
 
@@ -703,13 +718,55 @@ async def import_commit(request: Request, world_id: int):
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
+@app.get("/worlds/{world_id}/crunch")
+def crunch_page(request: Request, world_id: int, done: int = 0):
+    """Propose near-duplicate entries for merging. Read-only until committed."""
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        found = db.entities(conn, world_id)
+    return page(
+        request,
+        "crunch.html",
+        world=world,
+        proposals=crunch.groups(found),
+        scanned=len(found),
+        merged=done,
+    )
+
+
+@app.post("/worlds/{world_id}/crunch")
+async def crunch_commit(request: Request, world_id: int):
+    form = await request.form()
+    mode = "union" if form.get("mode") == "union" else "longest"
+    merged = 0
+
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        i = 0
+        while i < 500 and f"group_{i}" in form:
+            i += 1
+            if form.get(f"skip_{i - 1}"):
+                continue
+            ids = [int(x) for x in form.getlist(f"group_{i - 1}") if str(x).strip().isdigit()]
+            if len(ids) < 2:
+                continue
+            try:
+                keep = int(form.get(f"keep_{i - 1}") or 0)
+            except (TypeError, ValueError):
+                keep = 0
+            if keep not in ids:
+                keep = ids[0]
+            if crunch.apply(conn, keep, ids, mode):
+                merged += 1
+
+    return RedirectResponse(f"/worlds/{world_id}/crunch?done={merged}", status_code=303)
+
+
 @app.get("/worlds/{world_id}")
 def world_detail(request: Request, world_id: int):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-        entities = db.rows(
-            conn.execute("SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,))
-        )
+        entities = db.entities(conn, world_id)
         timelines = db.rows(
             conn.execute(
                 "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
@@ -865,9 +922,7 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
-        entities = db.rows(
-            conn.execute("SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,))
-        )
+        entities = db.entities(conn, world_id)
         scenes = db.rows(
             conn.execute(
                 "SELECT s.*, (SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
@@ -909,28 +964,22 @@ def delete_scene(world_id: int, timeline_id: int, scene_id: int):
 def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, job: int = 0):
     """The scene surface. `job` is the generation the caller was redirected from, if any.
 
-    It is adopted only when it is still running and belongs to this scene, so a job that won
-    the race and finished before the redirect reads back simply yields a normal page with the
-    finished reply instead of an indicator that can never settle.
+    It is adopted when it belongs to this scene and has not closed cleanly, so a job that
+    failed during the redirect still renders its error instead of leaving you on a page that
+    looks idle. A job that already finished yields a plain page with the finished reply.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
         scene = scene_or_404(conn, timeline_id, scene_id)
-        entities = db.rows(
-            conn.execute("SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,))
-        )
+        entities = db.entities(conn, world_id)
         messages = db.rows(
             conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
         )
         pending = db.pending_chat(conn, scene_id)
         if pending is None and job:
             started = db.get_job(conn, job)
-            if (
-                started
-                and started["scene_id"] == scene_id
-                and started["status"] == "running"
-            ):
+            if started and started["scene_id"] == scene_id and started["status"] in ("running", "error"):
                 pending = started
     return page(
         request,

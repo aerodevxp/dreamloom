@@ -4,7 +4,7 @@ import re
 
 import httpx
 
-from . import db
+from . import crunch, db
 
 BASE_URL = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
 API_KEY = os.environ.get("LLM_API_KEY", "none")
@@ -335,7 +335,7 @@ def plan_chunks(text):
     return total, min(total, MAX_CHUNKS)
 
 
-def _merge(result, data, seen):
+def _merge(result, data, index):
     for field in ("description", "tone", "rules"):
         value = (data.get(field) or "").strip()
         if value and not result[field]:
@@ -344,27 +344,37 @@ def _merge(result, data, seen):
         name = (entry.get("name") or "").strip()
         kind = db.normalize_kind(entry.get("kind"))
         content = (entry.get("content") or "").strip()
-        key = (kind, name.lower())
-        if not name or not content or key in seen:
+        if not name or not content:
             continue
-        seen.add(key)
-        result["entries"].append({
+        fresh = {
             "kind": kind,
             "name": name,
             "keywords": (entry.get("keywords") or "").strip(),
             "content": content,
-        })
+        }
+        held = index.get((kind, name.lower()))
+        if held is not None:
+            # Same kind and name is the same thing: fold the new facts in rather than
+            # dropping them, which is how a card ends up as two half characters.
+            crunch.absorb(held, fresh)
+            continue
+        index[(kind, name.lower())] = fresh
+        result["entries"].append(fresh)
 
 
 def seed(result, entries):
-    """Put already-trusted entries at the front and mark them seen."""
-    seen = {(e["kind"], e["name"].lower()) for e in result["entries"]}
+    """Put already-trusted entries at the front, folding duplicates onto the first."""
+    index = {
+        (e["kind"], e["name"].lower()): e for e in result["entries"]
+    }
     fresh = []
     for entry in entries:
         key = (entry["kind"], entry["name"].lower())
-        if key in seen:
+        held = index.get(key)
+        if held is not None:
+            crunch.absorb(held, entry)
             continue
-        seen.add(key)
+        index[key] = entry
         fresh.append(entry)
     result["entries"] = fresh + result["entries"]
     result["seeded"] = len(fresh)
@@ -413,7 +423,7 @@ async def extract(text, hint="", entries=None, progress=None):
     }
     if entries:
         seed(result, entries)
-    seen = {(e["kind"], e["name"].lower()) for e in result["entries"]}
+    index = {(e["kind"], e["name"].lower()): e for e in result["entries"]}
 
     if progress:
         progress(0, len(chunks))
@@ -421,7 +431,7 @@ async def extract(text, hint="", entries=None, progress=None):
     async with httpx.AsyncClient(timeout=300) as client:
         for i, chunk in enumerate(chunks):
             data = await _extract_chunk(client, chunk, i, len(chunks), hint)
-            _merge(result, data, seen)
+            _merge(result, data, index)
             if progress:
                 progress(i + 1, len(chunks))
 

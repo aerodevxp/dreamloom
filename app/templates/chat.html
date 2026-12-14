@@ -21,12 +21,14 @@
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
+{% set failed = pending and pending.status == 'error' %}
+
 <section class="stage">
   {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
   {% for m in messages %}
     {% set fb = scene.player if m.role == 'user' and scene.mode == 'character' else '' %}
     <div class="msg {{ m.role }}" data-mid="{{ m.id }}">
-      {% if pending and pending.message_id == m.id %}
+      {% if pending and not failed and pending.message_id == m.id %}
         <p class="gen-placeholder">Generating…</p>
       {% endif %}
       {% for seg in m.content|speech(cast, fb) %}
@@ -57,14 +59,15 @@
   {% else %}
     <p class="muted empty">Nothing written here yet. Set who you play, then start the scene.</p>
   {% endfor %}
-  <div class="msg assistant streaming" id="live"{% if not pending or pending.message_id %} hidden{% endif %}>
+  <div class="msg assistant streaming" id="live"{% if not pending or pending.message_id or failed %} hidden{% endif %}>
     <p class="gen-placeholder">Generating…</p>
   </div>
 </section>
 
-<div class="toast" id="gen"{% if not pending %} hidden{% endif %}>
+<div class="toast{% if failed %} bad{% endif %}" id="gen"{% if not pending %} hidden{% endif %}>
   <span class="dot"></span>
-  <span id="gen-label">Generating…</span>
+  <span id="gen-label">{% if failed %}Generation failed: {{ pending.message or 'unknown error' }}{% else %}Generating…{% endif %}</span>
+  {% if pending %}<span class="job-tag">job #{{ pending.id }} · {{ pending.status }}</span>{% endif %}
 </div>
 
 <div class="dock">
@@ -106,7 +109,7 @@
         <p class="muted tiny">Saves your turn and stops. Good for voicing a second character before the model answers.</p>
       </div>
       <button type="button" class="arrow" id="send-arrow" aria-controls="send-menu" aria-expanded="false" title="More send options">▴</button>
-      <button type="submit" form="composer" name="action" value="send" id="send-btn"{% if pending %} disabled{% endif %}>Send</button>
+      <button type="submit" form="composer" name="action" value="send" id="send-btn"{% if pending and not failed %} disabled{% endif %}>Send</button>
     </div>
   </div>
 </div>
@@ -205,7 +208,11 @@ document.getElementById("composer").addEventListener("submit", (e) => {
 
 {% if pending %}
 <script>
+/* The job may already be dead by the time this renders: the redirect is slower than an
+   AttributeError. So the server-rendered state is authoritative, a status probe runs
+   immediately, and only a job that is still running gets a stream attached. */
 const jobId = {{ pending.id }};
+const jobState = "{{ pending.status }}";
 const pendingMid = {{ pending.message_id or "null" }};
 const genToast = document.getElementById("gen");
 const genLabel = document.getElementById("gen-label");
@@ -219,6 +226,27 @@ if (target) {
   live.hidden = false;
 }
 window.scrollTo(0, document.body.scrollHeight);
+
+function fail(message) {
+  target.replaceChildren();
+  genToast.classList.add("bad");
+  genLabel.textContent = "Generation failed: " + (message || "unknown error");
+  document.getElementById("send-btn").disabled = false;
+  console.error("[dreamloom] job " + jobId + " failed:", message);
+}
+
+async function probe() {
+  try {
+    const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
+    const d = await r.json();
+    console.info("[dreamloom] job " + jobId, d);
+    if (d.status === "error") { fail(d.message); return true; }
+    if (d.status === "done") { location.reload(); return true; }
+  } catch (err) {
+    console.warn("[dreamloom] status probe failed for job " + jobId, err);
+  }
+  return false;
+}
 
 function beat(seg) {
   const el = document.createElement("div");
@@ -242,25 +270,33 @@ function paint(segments) {
   window.scrollTo(0, document.body.scrollHeight);
 }
 
-const source = new EventSource("/jobs/" + jobId + "/stream");
+if (jobState === "error") {
+  fail({{ pending.message|tojson }});
+} else {
+  const source = new EventSource("/jobs/" + jobId + "/stream");
 
-source.addEventListener("segments", (e) => {
-  paint(JSON.parse(e.data).segments);
-});
+  source.addEventListener("segments", (e) => {
+    paint(JSON.parse(e.data).segments);
+  });
 
-source.addEventListener("done", () => {
-  source.close();
-  location.reload();
-});
+  source.addEventListener("done", () => {
+    source.close();
+    location.reload();
+  });
 
-source.addEventListener("error", (e) => {
-  if (!e.data) return;
-  source.close();
-  target.replaceChildren();
-  genToast.classList.add("bad");
-  genLabel.textContent = "Generation failed: " + (JSON.parse(e.data).message || "unknown error");
-  document.getElementById("send-btn").disabled = false;
-});
+  source.addEventListener("error", (e) => {
+    if (!e.data) {
+      console.warn("[dreamloom] stream dropped for job " + jobId);
+      return;
+    }
+    source.close();
+    fail(JSON.parse(e.data).message);
+  });
+
+  /* Also probe once on load: if the stream endpoint 404s or the job died before the
+     EventSource opened, this is what turns it into a visible error. */
+  probe();
+}
 </script>
 {% endif %}
 {% endblock %}
