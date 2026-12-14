@@ -12,10 +12,10 @@ from starlette.datastructures import MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import cards, db, llm
-from .prompt import assemble
+from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-detached-chat"
+BUILD = "2026-12-14-scene-controls"
 
 KINDS = db.KINDS
 
@@ -25,6 +25,7 @@ app = FastAPI(title="Worldkeeper")
 templates = Jinja2Templates(directory=str(BASE / "templates"), auto_reload=True)
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 templates.env.filters["kind"] = db.normalize_kind
+templates.env.filters["mode"] = lambda m: MODE_LABELS[normalize_mode(m)]
 templates.env.globals["build"] = BUILD
 
 
@@ -147,16 +148,23 @@ def job_or_404(conn, job_id):
     return job
 
 
-def make_lookup(conn, world_id):
+def make_lookup(world_id):
+    """Return a lookup callable that opens its own connection.
+
+    The result is handed to llm.generate() and called while no session of ours is open,
+    so it must not capture a connection.
+    """
+
     def lookup(query: str):
         like = f"%{query.strip()}%"
-        found = db.rows(
-            conn.execute(
-                "SELECT kind, name, content FROM entity WHERE world_id = ? AND "
-                "(name LIKE ? OR keywords LIKE ? OR content LIKE ?) LIMIT 8",
-                (world_id, like, like, like),
+        with db.session() as conn:
+            found = db.rows(
+                conn.execute(
+                    "SELECT kind, name, content FROM entity WHERE world_id = ? AND "
+                    "(name LIKE ? OR keywords LIKE ? OR content LIKE ?) LIMIT 8",
+                    (world_id, like, like, like),
+                )
             )
-        )
         if not found:
             return "No matching world entries."
         return "\n\n".join(f"[{e['kind']}] {e['name']}\n{e['content']}" for e in found)
@@ -182,16 +190,21 @@ async def run_job(job_id, text, hint="", entries=None):
     db.finish_job(job_id, drafts)
 
 
-async def run_chat(job_id, world_id, scene_id, content):
-    """Generate a reply in the background so the client can drop out."""
+async def run_chat(job_id, world_id, scene_id, content=None):
+    """Generate a reply in the background so the client can drop out.
+
+    With content the turn is appended first. Without it the existing transcript is used —
+    that is the regeneration path after a rewind, so the user turn is not duplicated.
+    """
     try:
         with db.session() as conn:
             world = world_or_404(conn, world_id)
             scene = scene_or_404(conn, world_id, scene_id)
-            conn.execute(
-                "INSERT INTO message (scene_id, role, content) VALUES (?, 'user', ?)",
-                (scene_id, content),
-            )
+            if content is not None:
+                conn.execute(
+                    "INSERT INTO message (scene_id, role, content) VALUES (?, 'user', ?)",
+                    (scene_id, content),
+                )
             sections = db.rows(
                 conn.execute(
                     "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position",
@@ -205,8 +218,8 @@ async def run_chat(job_id, world_id, scene_id, content):
                 )
             )
             messages = assemble(world, scene, sections, history)
-            lookup = make_lookup(conn, world_id)
 
+        lookup = make_lookup(world_id)
         reply = await llm.generate(messages, lookup)
     except Exception as exc:
         db.fail_job(job_id, exc)
@@ -218,6 +231,16 @@ async def run_chat(job_id, world_id, scene_id, content):
             (scene_id, reply),
         )
     db.finish_job(job_id, {"scene_id": scene_id})
+
+
+def start_chat(world_id, scene_id, content=None):
+    """Open a chat job and schedule it. Returns None when one is already running."""
+    with db.session() as conn:
+        if db.pending_job(conn, scene_id):
+            return None
+        job_id = db.create_job(conn, world_id, "chat", 1, scene_id=scene_id)
+    asyncio.create_task(run_chat(job_id, world_id, scene_id, content))
+    return job_id
 
 
 @app.get("/login")
@@ -515,6 +538,30 @@ def create_scene(world_id: int, title: str = Form("New scene")):
     return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
 
 
+@app.post("/worlds/{world_id}/scenes/{scene_id}/delete")
+def delete_scene(world_id: int, scene_id: int):
+    with db.session() as conn:
+        scene_or_404(conn, world_id, scene_id)
+        conn.execute("DELETE FROM scene WHERE id = ? AND world_id = ?", (scene_id, world_id))
+    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/scenes/{scene_id}/mode")
+def update_mode(
+    world_id: int,
+    scene_id: int,
+    mode: str = Form("narrator"),
+    player: str = Form(""),
+):
+    with db.session() as conn:
+        scene_or_404(conn, world_id, scene_id)
+        conn.execute(
+            "UPDATE scene SET mode = ?, player = ? WHERE id = ?",
+            (normalize_mode(mode), player.strip(), scene_id),
+        )
+    return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+
+
 @app.get("/worlds/{world_id}/scenes/{scene_id}")
 def chat(request: Request, world_id: int, scene_id: int):
     with db.session() as conn:
@@ -566,12 +613,56 @@ async def send_message(request: Request, world_id: int, scene_id: int, content: 
     with db.session() as conn:
         world_or_404(conn, world_id)
         scene_or_404(conn, world_id, scene_id)
+
+    start_chat(world_id, scene_id, content)
+    return RedirectResponse(url, status_code=303)
+
+
+@app.post("/worlds/{world_id}/scenes/{scene_id}/rewind")
+def rewind_scene(
+    world_id: int,
+    scene_id: int,
+    message_id: int = Form(...),
+    resume: str = Form("0"),
+):
+    """Drop the transcript from message_id on. Optionally regenerate the open turn."""
+    url = f"/worlds/{world_id}/scenes/{scene_id}"
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        scene_or_404(conn, world_id, scene_id)
         if db.pending_job(conn, scene_id):
             return RedirectResponse(url, status_code=303)
-        job_id = db.create_job(conn, world_id, "chat", 1, scene_id=scene_id)
+        db.rewind(conn, scene_id, message_id)
+        last = db.last_message(conn, scene_id)
 
-    asyncio.create_task(run_chat(job_id, world_id, scene_id, content))
+    if resume == "1" and last and last["role"] == "user":
+        start_chat(world_id, scene_id)
     return RedirectResponse(url, status_code=303)
+
+
+@app.post("/worlds/{world_id}/scenes/{scene_id}/branch")
+def branch_scene(world_id: int, scene_id: int, message_id: int = Form(0)):
+    """Fork a scene at a message, keeping everything before it."""
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        scene = scene_or_404(conn, world_id, scene_id)
+        cur = conn.execute(
+            "INSERT INTO scene (world_id, parent_id, title, location, time, agenda, mode, player) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                world_id,
+                scene_id,
+                f"{scene['title']} (branch)",
+                scene["location"],
+                scene["time"],
+                scene["agenda"],
+                scene["mode"],
+                scene["player"],
+            ),
+        )
+        new_id = cur.lastrowid
+        db.copy_messages(conn, new_id, scene_id, message_id or (1 << 62))
+    return RedirectResponse(f"/worlds/{world_id}/scenes/{new_id}", status_code=303)
 
 
 @app.get("/worlds/{world_id}/prompt")

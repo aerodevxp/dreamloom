@@ -69,10 +69,13 @@ CREATE TABLE IF NOT EXISTS entity (
 CREATE TABLE IF NOT EXISTS scene (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
+    parent_id INTEGER REFERENCES scene(id) ON DELETE SET NULL,
     title TEXT NOT NULL DEFAULT 'New scene',
     location TEXT NOT NULL DEFAULT '',
     time TEXT NOT NULL DEFAULT '',
     agenda TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT 'narrator',
+    player TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -171,6 +174,9 @@ def init_db():
         conn.executescript(SCHEMA)
         _ensure_column(conn, "world", "source_text", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "job", "scene_id", "INTEGER")
+        _ensure_column(conn, "scene", "mode", "TEXT NOT NULL DEFAULT 'narrator'")
+        _ensure_column(conn, "scene", "player", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "scene", "parent_id", "INTEGER")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
                      "WHERE status = 'running'")
         conn.execute("DELETE FROM job WHERE created < datetime('now', '-2 days')")
@@ -250,3 +256,28 @@ def fail_job(job_id, message):
             "UPDATE job SET status = 'error', message = ? WHERE id = ?",
             (str(message)[:500], job_id),
         )
+
+
+def last_message(conn, scene_id):
+    return one(
+        conn.execute(
+            "SELECT * FROM message WHERE scene_id = ? ORDER BY id DESC LIMIT 1", (scene_id,)
+        )
+    )
+
+
+def rewind(conn, scene_id, message_id):
+    """Drop message_id and everything after it. Returns how many rows went."""
+    cur = conn.execute(
+        "DELETE FROM message WHERE scene_id = ? AND id >= ?", (scene_id, message_id)
+    )
+    return cur.rowcount
+
+
+def copy_messages(conn, dest_scene_id, source_scene_id, before_id):
+    """Copy the transcript prefix of one scene into another."""
+    conn.execute(
+        "INSERT INTO message (scene_id, role, content, created) "
+        "SELECT ?, role, content, created FROM message WHERE scene_id = ? AND id < ? ORDER BY id",
+        (dest_scene_id, source_scene_id, before_id),
+    )

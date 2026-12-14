@@ -31,6 +31,22 @@ Every page carries a build stamp in the footer and is served with `Cache-Control
 
 The app probes write access at startup and prints the same hints to the log when it fails.
 
+`Cannot operate on a closed database` after a reply was requested means the retrieval lookup ran against a connection that had already closed. `make_lookup` now opens its own connection per query, so nothing the model does mid-generation depends on the request handler's session staying open.
+
+## Scenes
+
+A world has many scenes, each with its own transcript, location/time/agenda and point of view. Delete a scene from the world page; its messages go with it.
+
+**Point of view.** Set per scene and switchable mid-conversation. As the *narrator* you speak for the world and any character, and the model plays everyone else. As a *character* the model writes only the world around your named character and never decides what they do. The mode is appended to the assembled prompt as a directive rather than stored as a seeded section, so existing worlds pick it up without a migration step.
+
+**Jump back.** Every message carries three controls:
+
+- **retry from here** drops that message and everything after it, then regenerates — as long as the transcript now ends on your own turn.
+- **cut to here** drops the same range without regenerating.
+- **branch from here** copies the transcript *before* that message into a brand-new scene, carrying the point of view and scene state over, so an abandoned take stays intact.
+
+Branching the whole scene is offered below the composer. Rewind and branch refuse to fire while a chat job is running, since both rewrite the transcript the job is reading.
+
 ## Jobs
 
 Nothing long-running is tied to the browser. Extraction and chat replies are both `job` rows driven by `asyncio` tasks inside the worker; the request returns immediately and the page polls the job.

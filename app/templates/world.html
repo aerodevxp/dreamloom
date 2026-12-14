@@ -59,7 +59,14 @@
   </form>
   <ul class="list">
   {% for s in scenes %}
-    <li><a href="/worlds/{{ world.id }}/scenes/{{ s.id }}">{{ s.title }}</a></li>
+    <li>
+      <a href="/worlds/{{ world.id }}/scenes/{{ s.id }}">{{ s.title }}</a>
+      <span class="muted">{{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}{% if s.parent_id %} · branch{% endif %}</span>
+      <form method="post" action="/worlds/{{ world.id }}/scenes/{{ s.id }}/delete"
+            onsubmit="return confirm('Delete this scene and its transcript?')">
+        <button class="link">delete</button>
+      </form>
+    </li>
   {% endfor %}
   </ul>
 </section>

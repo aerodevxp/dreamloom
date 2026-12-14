@@ -39,6 +39,11 @@ a { color: var(--accent); }
   padding: 1rem;
   margin-bottom: 1rem;
 }
+.mode {
+  border-top: 1px solid var(--line);
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+}
 .narrow { max-width: 340px; margin: 3rem auto; }
 .grid { display: grid; gap: 0.6rem; }
 .inline { display: flex; gap: 0.5rem; align-items: center; }
@@ -71,9 +76,20 @@ button.danger { background: var(--danger); color: #0b0c10; }
 .list li { display: flex; gap: 0.6rem; align-items: center; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
 .list li form { margin-left: auto; }
 .transcript { display: grid; gap: 0.7rem; margin-bottom: 1rem; }
-.msg { padding: 0.7rem 0.9rem; border-radius: 8px; border: 1px solid var(--line); white-space: pre-wrap; }
+.msg { padding: 0.7rem 0.9rem; border-radius: 8px; border: 1px solid var(--line); }
+.msg-body { white-space: pre-wrap; }
 .msg.user { background: #1b2333; }
 .msg.assistant { background: var(--panel); }
+.msg-tools {
+  display: flex;
+  gap: 0.9rem;
+  margin-top: 0.5rem;
+  font-size: 0.78rem;
+}
+.msg-tools form { margin: 0; }
+.msg-tools button.link { color: var(--muted); }
+.msg-tools button.link:hover { color: var(--accent); }
+.branch-all { margin-bottom: 1rem; }
 .muted { color: var(--muted); }
 .error { color: #f7768e; }
 .ok { color: #9ece6a; }
