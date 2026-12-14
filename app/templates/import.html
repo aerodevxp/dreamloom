@@ -18,12 +18,21 @@
     <button>Save source</button>
   </form>
   <form method="post" action="/worlds/{{ world.id }}/import/extract" class="inline">
-    <button{% if job %} disabled{% endif %}>Extract entries from source</button>
+    {% if job %}
+      <button disabled>Extract entries from source</button>
+    {% else %}
+      <button>Extract entries from source</button>
+    {% endif %}
   </form>
   {% if chunks_used %}
     <p class="muted">
-      This source will be sent as {{ chunks_used }} request{{ '' if chunks_used == 1 else 's' }}{% if chunks_total > chunks_used %} — the source is longer than the {{ chunks_used }}-chunk cap, so only the first {{ chunks_used }} of {{ chunks_total }} chunks get extracted{% endif %}. A progress page opens while it runs.
+      This source will be sent as {{ chunks_used }} request{{ '' if chunks_used == 1 else 's' }}. A progress page opens while it runs.
     </p>
+    {% if chunks_total > chunks_used %}
+      <p class="muted">
+        The source is longer than the {{ chunks_used }}-chunk cap, so only the first {{ chunks_used }} of {{ chunks_total }} chunks get extracted.
+      </p>
+    {% endif %}
   {% else %}
     <p class="muted">Nothing in the source yet.</p>
   {% endif %}
@@ -52,7 +61,11 @@
         <td>
           <select name="kind_{{ loop.index0 }}">
           {% for k in kinds %}
-            <option value="{{ k }}"{% if k == row_kind %} selected{% endif %}>{{ k }}</option>
+            {% if k == row_kind %}
+              <option value="{{ k }}" selected>{{ k }}</option>
+            {% else %}
+              <option value="{{ k }}">{{ k }}</option>
+            {% endif %}
           {% endfor %}
           {% if e.kind and e.kind != row_kind %}
             <option value="{{ e.kind }}">{{ e.kind }} (as written)</option>
