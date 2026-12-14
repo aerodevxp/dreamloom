@@ -3,7 +3,7 @@
 {% block body %}
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 <h1>{{ timeline.title }}</h1>
-<p class="muted">A timeline is the arc. Each scene inside it is a chat that can run as long as you like; scenes see the summaries of the ones around them.</p>
+<p class="muted">A timeline is the arc. Each scene inside it is a chat that can run as long as you like; scenes see the summaries of the ones around them. Branching a scene forks a new timeline from that point.</p>
 
 <section class="card">
   <h2>Scenes</h2>
@@ -16,6 +16,10 @@
     <li>
       <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}">{{ s.title }}</a>
       <span class="muted">{{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }}</span>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}/branch">
+        <input type="hidden" name="message_id" value="0">
+        <button class="link" title="Fork this whole scene into a new timeline">⑃ branch</button>
+      </form>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}/delete"
             onsubmit="return confirm('Delete this scene and its transcript?')">
         <button class="link">delete</button>

@@ -8,10 +8,15 @@
     <input name="title" placeholder="Timeline title" required>
     <button>New timeline</button>
   </form>
+  <p><a href="/worlds/{{ world.id }}/timelines">All timelines, side by side</a></p>
   <ul class="list">
   {% for t in timelines %}
     <li>
-      <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
+      {% if t.latest_scene %}
+        <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ t.latest_scene }}">{{ t.title }}</a>
+      {% else %}
+        <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
+      {% endif %}
       <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }} · {{ t.mode|mode }}{% if t.player %} · {{ t.player }}{% endif %}{% if t.parent_id %} · branch{% endif %}</span>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
             onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">

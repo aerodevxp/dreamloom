@@ -1,27 +1,34 @@
 {% extends "base.html" %}
 {% block title %}{{ scene.title }} · {{ timeline.title }} · {{ world.name }}{% endblock %}
+{% block bodyclass %}rp{% endblock %}
 {% block body %}
-<p class="crumbs">
-  <a href="/worlds/{{ world.id }}">← {{ world.name }}</a> ·
-  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>
-</p>
-<h1>{{ scene.title }}</h1>
-<p class="muted state-line">
-  {{ timeline.location or 'Nowhere yet' }} · {{ timeline.time or 'no time set' }} ·
-  {{ timeline.agenda or 'no agenda' }} · you play {{ timeline.mode|mode }}{% if timeline.player %} ({{ timeline.player }}){% endif %}
-</p>
+<div class="scene-bar">
+  <div class="scene-meta">
+    <p class="crumbs">
+      <a href="/worlds/{{ world.id }}">← {{ world.name }}</a> ·
+      <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>
+    </p>
+    <h1>{{ scene.title }}</h1>
+    <p class="muted state-line">
+      {{ timeline.location or 'Nowhere yet' }} · {{ timeline.time or 'no time set' }} ·
+      {{ timeline.agenda or 'no agenda' }}
+    </p>
+  </div>
+  <div class="scene-actions">
+    <button type="button" class="ghost" id="drawer-btn" aria-controls="drawer" aria-expanded="false">⚙ Settings</button>
+  </div>
+</div>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if pending %}
-<section class="card pending" id="gen">
-  <p><strong>Generating…</strong> <span class="muted">This runs on the server — you can refresh or close the tab.</span></p>
-  <div class="bar"><div class="bar-fill pulse" id="gen-fill"></div></div>
-  <p class="error" id="gen-error" hidden></p>
-</section>
+<div class="toast" id="gen">
+  <span class="dot"></span>
+  <span id="gen-label">Generating…</span>
+</div>
 <script>
-const genFill = document.getElementById("gen-fill");
-const genError = document.getElementById("gen-error");
+const genLabel = document.getElementById("gen-label");
+const toast = document.getElementById("gen");
 async function pollGen() {
   try {
     const r = await fetch("/jobs/{{ pending.id }}/status", { cache: "no-store" });
@@ -31,11 +38,8 @@ async function pollGen() {
       return;
     }
     if (d.status === "error") {
-      genFill.classList.remove("pulse");
-      genFill.style.width = "100%";
-      genFill.style.background = "var(--danger)";
-      genError.hidden = false;
-      genError.textContent = "Generation failed: " + (d.message || "unknown error");
+      toast.classList.add("bad");
+      genLabel.textContent = "Generation failed: " + (d.message || "unknown error");
       return;
     }
     setTimeout(pollGen, 1200);
@@ -47,59 +51,116 @@ pollGen();
 </script>
 {% endif %}
 
-{% if scene.summary %}
-<p class="summary">{{ scene.summary }}</p>
-{% endif %}
-
-<article class="transcript">
-{% for m in messages %}
-  <div class="msg {{ m.role }}">
-    <div class="msg-body">{{ m.content }}</div>
-    {% if not pending %}
-    <div class="msg-tools">
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
-        <input type="hidden" name="message_id" value="{{ m.id }}">
-        <input type="hidden" name="resume" value="1">
-        <button class="link" title="Delete this message and everything after it, then regenerate">⟲ retry from here</button>
-      </form>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
-        <input type="hidden" name="message_id" value="{{ m.id }}">
-        <input type="hidden" name="resume" value="0">
-        <button class="link" title="Delete this message and everything after it">✂ cut to here</button>
-      </form>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
-        <input type="hidden" name="message_id" value="{{ m.id }}">
-        <button class="link" title="New scene holding only the transcript before this message">⑃ branch from here</button>
-      </form>
+<section class="stage">
+  {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
+  {% for m in messages %}
+    <div class="msg {{ m.role }}">
+      <div class="msg-body">{{ m.content }}</div>
+      {% if not pending %}
+      <div class="msg-tools">
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+          <input type="hidden" name="message_id" value="{{ m.id }}">
+          <input type="hidden" name="resume" value="1">
+          <button class="link" title="Delete this message and everything after it, then regenerate">⟲ retry from here</button>
+        </form>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+          <input type="hidden" name="message_id" value="{{ m.id }}">
+          <input type="hidden" name="resume" value="0">
+          <button class="link" title="Delete this message and everything after it">✂ cut to here</button>
+        </form>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
+          <input type="hidden" name="message_id" value="{{ m.id }}">
+          <button class="link" title="Fork a new timeline here, keeping everything before this message">⑃ branch timeline here</button>
+        </form>
+      </div>
+      {% endif %}
     </div>
-    {% endif %}
-  </div>
-{% endfor %}
-</article>
-
-<form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/message" class="card">
-  <textarea name="content" rows="5" {% if not pending %}autofocus{% endif %}></textarea>
-  <button{% if pending %} disabled{% endif %}>Send</button>
-</form>
-
-{% if not pending %}
-<div class="inline row-tools">
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
-    <input type="hidden" name="message_id" value="0">
-    <button class="link">⑃ branch this whole scene</button>
-  </form>
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes">
-    <button class="link">＋ start the next scene</button>
-  </form>
-</div>
-{% endif %}
-
-<details class="card">
-  <summary>World entities ({{ entities|length }})</summary>
-  <ul class="list">
-  {% for e in entities %}
-    <li><span class="muted">{{ e.kind }}</span> <strong>{{ e.name }}</strong> — {{ e.content }}</li>
+  {% else %}
+    <p class="muted empty">Nothing written here yet. Set who you play, then start the scene.</p>
   {% endfor %}
-  </ul>
-</details>
+</section>
+
+<div class="dock">
+  <div class="dock-inner">
+    <form class="composer" method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/message">
+      <textarea name="content" rows="2" placeholder="Write…" {% if not pending %}autofocus{% endif %}></textarea>
+      <button{% if pending %} disabled{% endif %}>Send</button>
+    </form>
+
+    <details class="pov">
+      <summary title="Who you play">
+        🎭 {% if timeline.mode == 'character' and timeline.player %}{{ timeline.player }}{% else %}{{ timeline.mode|mode }}{% endif %}
+      </summary>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/mode" class="pov-panel">
+        <label>You play
+          <select name="mode">
+            <option value="narrator"{% if timeline.mode != 'character' %} selected{% endif %}>the narrator — you speak for the world</option>
+            <option value="character"{% if timeline.mode == 'character' %} selected{% endif %}>one character — the model runs the world</option>
+          </select>
+        </label>
+        <label>Character
+          <input name="player" value="{{ timeline.player }}" list="cast" placeholder="Pick from the cast or type a name">
+        </label>
+        <datalist id="cast">
+        {% for name in cast %}<option value="{{ name }}"></option>{% endfor %}
+        </datalist>
+        <button>Switch</button>
+        <p class="muted tiny">Applies to the whole timeline. As a character the model never puts words in your mouth.</p>
+      </form>
+    </details>
+  </div>
+</div>
+
+<aside class="drawer" id="drawer">
+  <button type="button" class="ghost close" id="drawer-close">✕ Close</button>
+
+  <section>
+    <h2>World state</h2>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/state" class="grid">
+      <label>Location<input name="location" value="{{ timeline.location }}"></label>
+      <label>Time<input name="time" value="{{ timeline.time }}"></label>
+      <label>Agenda<textarea name="agenda" rows="2">{{ timeline.agenda }}</textarea></label>
+      <button>Update state</button>
+    </form>
+    <p class="muted tiny">The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model.</p>
+  </section>
+
+  <section>
+    <h2>Scene</h2>
+    <div class="grid">
+      {% if not pending %}
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
+        <input type="hidden" name="message_id" value="0">
+        <button class="link">⑃ branch this whole scene into a new timeline</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes">
+        <button class="link">＋ start the next scene</button>
+      </form>
+      {% endif %}
+      <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">All scenes in this timeline</a>
+      <a href="/worlds/{{ world.id }}/timelines">All timelines in this world</a>
+    </div>
+  </section>
+
+  <section>
+    <h2>World entities ({{ entities|length }})</h2>
+    <ul class="list">
+    {% for e in entities %}
+      <li><span class="muted">{{ e.kind }}</span> <strong>{{ e.name }}</strong> — {{ e.content }}</li>
+    {% endfor %}
+    </ul>
+  </section>
+</aside>
+
+<script>
+const drawer = document.getElementById("drawer");
+const drawerBtn = document.getElementById("drawer-btn");
+function setDrawer(open) {
+  drawer.classList.toggle("open", open);
+  drawerBtn.setAttribute("aria-expanded", String(open));
+}
+drawerBtn.addEventListener("click", () => setDrawer(!drawer.classList.contains("open")));
+document.getElementById("drawer-close").addEventListener("click", () => setDrawer(false));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") setDrawer(false); });
+</script>
 {% endblock %}

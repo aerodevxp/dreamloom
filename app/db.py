@@ -378,15 +378,46 @@ def rewind(conn, scene_id, message_id):
     return cur.rowcount
 
 
-def branch_scene(conn, timeline, scene, message_id):
-    """Fork a scene at a message, keeping everything before it. Sibling in the same timeline."""
-    sibling = add_scene(conn, timeline["id"], f"{scene['title']} (branch)")
+def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
+    """Fork a whole new timeline at a message inside one of its scenes.
+
+    Everything before this scene comes along in full; the scene itself is copied only up to
+    the branch point. Later scenes stay behind with the original. State and point of view
+    carry over, so the fork reads as the same arc that took a different turn.
+    """
+    cur = conn.execute(
+        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            world_id,
+            timeline["id"],
+            f"{timeline['title']} → {scene['title']} (branch)",
+            timeline["location"],
+            timeline["time"],
+            timeline["agenda"],
+            timeline["mode"],
+            timeline["player"],
+        ),
+    )
+    new_timeline = cur.lastrowid
+
+    for earlier in scenes(conn, timeline["id"]):
+        if earlier["id"] == scene["id"] or earlier["position"] > scene["position"]:
+            continue
+        copy = add_scene(conn, new_timeline, earlier["title"], earlier["summary"])
+        conn.execute(
+            "INSERT INTO message (scene_id, role, content, created) "
+            "SELECT ?, role, content, created FROM message WHERE scene_id = ? ORDER BY id",
+            (copy["id"], earlier["id"]),
+        )
+
+    fork = add_scene(conn, new_timeline, scene["title"], scene["summary"])
     conn.execute(
         "INSERT INTO message (scene_id, role, content, created) "
         "SELECT ?, role, content, created FROM message WHERE scene_id = ? AND id < ? ORDER BY id",
-        (sibling["id"], scene["id"], message_id or (1 << 62)),
+        (fork["id"], scene["id"], message_id or (1 << 62)),
     )
-    return sibling["id"]
+    return new_timeline, fork["id"]
 
 
 def branch_timeline(conn, world_id, timeline):

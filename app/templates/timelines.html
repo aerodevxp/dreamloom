@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Timelines · {{ world.name }}{% endblock %}
+{% block body %}
+<p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+<h1>All timelines</h1>
+<p class="muted">Every arc in this world, side by side. Branching a scene opens a new timeline from that point, so a divergence sits next to the arc it came from instead of hiding inside it.</p>
+
+{% for t in timelines %}
+<section class="card">
+  <h2><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h2>
+  <p class="muted">{{ t.mode|mode }}{% if t.player %} · {{ t.player }}{% endif %}{% if t.parent_id %} · branch{% endif %} · {{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}</p>
+  <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} · {{ t.agenda or 'no agenda' }}</p>
+  {% if t.recent %}
+    <ul class="list">
+    {% for s in t.recent %}
+      <li class="summary-row"><strong>{{ s.title }}</strong> {{ s.summary }}</li>
+    {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No written scenes yet.</p>
+  {% endif %}
+  {% if t.latest %}
+    <p><a class="button" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ t.latest.id }}">Open latest scene</a></p>
+  {% endif %}
+</section>
+{% else %}
+<p class="muted">This world has no timelines yet.</p>
+{% endfor %}
+{% endblock %}

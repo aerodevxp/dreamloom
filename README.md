@@ -22,36 +22,33 @@ Then open http://localhost:8000 and log in.
 
 Every page carries a build stamp in the footer and is served with `Cache-Control: no-store`, so a cached page never masks a change.
 
-## Troubleshooting
+## The chat page
 
-`sqlite3.OperationalError: attempt to write a readonly database` means the container can read its data path but not write it. The default compose file uses a named volume, which avoids this. If you switch to a bind mount:
+The scene *is* the page: the transcript fills the viewport, the title bar sticks to the top, the composer is pinned to the bottom. Everything else is an overlay — a settings drawer on the right (world state, scene actions, entity list) and a character switcher that drops up beside Send. Nothing occupies the prose area.
 
-- **SELinux hosts (Fedora, RHEL, CentOS):** the mount needs the `:Z` flag — `./data:/data:Z`.
-- **Wrong ownership:** `sudo chown -R $(id -u):$(id -g) ./data`.
-
-The app probes write access at startup and prints the same hints to the log when it fails.
-
-`Cannot operate on a closed database` after a reply was requested means the retrieval lookup ran against a connection that had already closed. `make_lookup` and `make_state` both open their own connection per call, so nothing the model does mid-generation depends on the request handler's session staying open.
+**The switcher.** `🎭` next to Send shows who you currently play. It posts the timeline's point of view and character name, so a switch applies to the whole arc. The name field offers the world's `npc` entries; anything you type wins.
 
 ## Timelines and scenes
 
-**A timeline is the arc.** It owns the shared world state — location, time, active agenda — and the point of view, and it groups the scenes that belong together. Delete a timeline from the world page; its scenes and transcripts go with it. Branching a timeline copies all of it, so an abandoned arc stays intact.
+**A timeline is the arc.** It owns the shared world state — location, time, active agenda — and the point of view, and it groups the scenes that belong together. Delete a timeline from the world page; its scenes and transcripts go with it.
 
 **A scene is a chat.** No length limit: send as long as you want, and start a new scene when the beat changes. Each scene keeps a running summary — who is present, where, when, what changed — rewritten by the model after every reply and seeded with the previous summary so it accumulates rather than resets. Delete a scene from the timeline page; a timeline always keeps at least one.
 
-Summaries are how a timeline stays coherent across chats. The assembler hands the model the summaries of earlier sibling scenes and of the scenes that already exist *later* in the timeline, so starting a new scene still knows where the story came from, and rereading an early one still knows what it sets up. `SCENE_SUMMARY_CONTEXT` caps how many on each side (default 5).
+Summaries are how a timeline stays coherent across chats. The assembler hands the model the summaries of earlier sibling scenes and of the scenes that already exist *later* in the timeline. `SCENE_SUMMARY_CONTEXT` caps how many on each side (default 5).
 
-**World state.** The model decides location, time and active agenda through `set_state`, called ahead of the prose, and the state is shared by every scene in the timeline. The form on the timeline page is the override, not the source: edit it and the model picks the change up.
+**Multi-timeline view.** `/worlds/{id}/timelines` puts every arc in a world next to the others with its state, cast, counts and last two summaries, and a jump straight into each. Linked from the world page.
 
-**Point of view.** Set per timeline and switchable mid-conversation. As the *narrator* you speak for the world and any character, and the model plays everyone else. As a *character* the model writes only the world around your named character and never decides what they do. The name field offers the world's `npc` entries as a pick-list; anything you type wins. The mode is appended to the assembled prompt as a directive rather than stored as a seeded section, so existing worlds pick it up.
+**World state.** The model decides location, time and active agenda through `set_state`, called ahead of the prose, and the state is shared by every scene in the timeline. The drawer is the override, not the source: edit it and the model picks the change up.
+
+**Point of view.** Set per timeline and switchable mid-conversation. As the *narrator* you speak for the world and any character, and the model plays everyone else. As a *character* the model writes only the world around your named character and never decides what they do. The mode is appended to the assembled prompt as a directive rather than stored as a seeded section, so existing worlds pick it up.
 
 **Jump back.** Every message carries three controls:
 
 - **retry from here** drops that message and everything after it, then regenerates — as long as the transcript now ends on your own turn.
 - **cut to here** drops the same range without regenerating.
-- **branch from here** copies the transcript *before* that message into a brand-new sibling scene, so an abandoned take stays intact.
+- **branch timeline here** forks a brand-new timeline at that message: every earlier scene is copied whole, the current scene is copied only up to that message, and later scenes stay behind with the original. The fork inherits state and point of view, so it reads as the same arc taking a different turn rather than a fresh start.
 
-Branching the whole scene is offered below the composer. Rewind and branch refuse to fire while a chat job is running, since both rewrite the transcript the job is reading.
+Branching the whole scene is in the drawer. Rewind and branch refuse to fire while a chat job is running, since both rewrite the transcript the job is reading.
 
 ## Jobs
 
@@ -76,7 +73,7 @@ If extraction fails on a card the import still completes: the world holds the fu
 
 ## Schema
 
-`init_db` migrates the old layout in place. The first run after the pre-timeline build renames `message.scene_id` to `timeline_id`, renames `scene` to `timeline`, creates a fresh `scene` table, gives every existing timeline one `Opening` scene, and re-points its messages at it. `job` gains a `scene_id` column. Nothing is dropped, and the scene/timeline split was already the shape the tables had — only the meaning of the two levels flipped.
+`infrastructure` is unchanged by this build; branching only inserts rows it copies. The pre-timeline migration still runs once on old databases: `message.scene_id` is renamed to `timeline_id`, `scene` is renamed to `timeline`, a fresh `scene` table is created, every existing timeline gets one `Opening` scene, and its messages are re-pointed at it.
 
 ## Notes
 

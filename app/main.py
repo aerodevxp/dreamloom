@@ -15,7 +15,7 @@ from . import cards, db, llm
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-scenes-are-sessions"
+BUILD = "2026-12-14-branch-to-timeline"
 
 KINDS = db.KINDS
 
@@ -565,7 +565,9 @@ def world_detail(request: Request, world_id: int):
             conn.execute(
                 "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
                 "(SELECT COUNT(*) FROM message m JOIN scene s ON s.id = m.scene_id "
-                " WHERE s.timeline_id = t.id) AS turn_count "
+                " WHERE s.timeline_id = t.id) AS turn_count, "
+                "(SELECT s.id FROM scene s WHERE s.timeline_id = t.id "
+                " ORDER BY s.position DESC, s.id DESC LIMIT 1) AS latest_scene "
                 "FROM timeline t WHERE t.world_id = ? ORDER BY t.created DESC",
                 (world_id,),
             )
@@ -679,6 +681,38 @@ def update_state(
     return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
 
 
+@app.get("/worlds/{world_id}/timelines")
+def timeline_overview(request: Request, world_id: int):
+    """Every arc in the world next to the others, most recently touched first."""
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        timelines = db.rows(
+            conn.execute(
+                "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
+                "(SELECT COUNT(*) FROM message m JOIN scene s ON s.id = m.scene_id "
+                " WHERE s.timeline_id = t.id) AS turn_count "
+                "FROM timeline t WHERE t.world_id = ? ORDER BY t.created DESC",
+                (world_id,),
+            )
+        )
+        for t in timelines:
+            t["latest"] = db.one(
+                conn.execute(
+                    "SELECT id FROM scene WHERE timeline_id = ? "
+                    "ORDER BY position DESC, id DESC LIMIT 1",
+                    (t["id"],),
+                )
+            )
+            t["recent"] = db.rows(
+                conn.execute(
+                    "SELECT title, summary FROM scene WHERE timeline_id = ? AND summary != '' "
+                    "ORDER BY position DESC, id DESC LIMIT 2",
+                    (t["id"],),
+                )
+            )[::-1]
+    return page(request, "timelines.html", world=world, timelines=timelines)
+
+
 @app.get("/worlds/{world_id}/timelines/{timeline_id}")
 def timeline_view(request: Request, world_id: int, timeline_id: int):
     with db.session() as conn:
@@ -739,6 +773,7 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int):
             conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
         )
         pending = db.pending_chat(conn, scene_id)
+    cast = [e["name"] for e in entities if e["kind"] == "npc"]
     return page(
         request,
         "chat.html",
@@ -748,6 +783,7 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int):
         entities=entities,
         messages=messages,
         pending=pending,
+        cast=cast,
         error=None,
     )
 
@@ -805,18 +841,19 @@ def branch_scene(
     scene_id: int,
     message_id: int = Form(0),
 ):
-    """Fork a scene at a message, keeping everything before it, as a sibling scene."""
+    """Fork a brand-new timeline at a message: earlier scenes and the prefix come along."""
+    url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
         scene = scene_or_404(conn, timeline_id, scene_id)
         if db.pending_chat(conn, scene_id):
-            return RedirectResponse(
-                f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-            )
-        new_id = db.branch_scene(conn, timeline, scene, message_id)
+            return RedirectResponse(url, status_code=303)
+        new_timeline, new_scene = db.branch_timeline_from_scene(
+            conn, world_id, timeline, scene, message_id
+        )
     return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{new_id}", status_code=303
+        f"/worlds/{world_id}/timelines/{new_timeline}/scenes/{new_scene}", status_code=303
     )
 
 
