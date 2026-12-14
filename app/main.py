@@ -386,6 +386,16 @@ def start_chat(world_id, timeline_id, scene_id):
     return job_id
 
 
+def scene_url(world_id, timeline_id, scene_id, job_id=None):
+    """Chat URL, optionally carrying the job that was just started.
+
+    The job id survives the redirect, so the page can show a generation indicator even if the
+    job row is already in flight by the time the scene is read back.
+    """
+    url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
+    return f"{url}?job={job_id}" if job_id else url
+
+
 @app.get("/login")
 def login_form(request: Request):
     return page(request, "login.html", error=None)
@@ -896,7 +906,13 @@ def delete_scene(world_id: int, timeline_id: int, scene_id: int):
 
 
 @app.get("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}")
-def chat(request: Request, world_id: int, timeline_id: int, scene_id: int):
+def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, job: int = 0):
+    """The scene surface. `job` is the generation the caller was redirected from, if any.
+
+    It is adopted only when it is still running and belongs to this scene, so a job that won
+    the race and finished before the redirect reads back simply yields a normal page with the
+    finished reply instead of an indicator that can never settle.
+    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
@@ -908,6 +924,14 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int):
             conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
         )
         pending = db.pending_chat(conn, scene_id)
+        if pending is None and job:
+            started = db.get_job(conn, job)
+            if (
+                started
+                and started["scene_id"] == scene_id
+                and started["status"] == "running"
+            ):
+                pending = started
     return page(
         request,
         "chat.html",
@@ -936,12 +960,11 @@ def send_message(
     `action=add` writes the turn and stops, so you can voice several characters in a row.
     An empty box with `action=send` writes nothing and just asks for the next reply.
     """
-    url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     content = content.strip()
     add_only = action == "add"
 
     if not content and add_only:
-        return RedirectResponse(url, status_code=303)
+        return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 
     with db.session() as conn:
         world_or_404(conn, world_id)
@@ -951,9 +974,12 @@ def send_message(
             db.add_message(conn, scene_id, "user", content)
         busy = bool(db.pending_chat(conn, scene_id))
 
+    job_id = None
     if not add_only and not busy:
-        start_chat(world_id, timeline_id, scene_id)
-    return RedirectResponse(url, status_code=303)
+        job_id = start_chat(world_id, timeline_id, scene_id)
+    return RedirectResponse(
+        scene_url(world_id, timeline_id, scene_id, job_id), status_code=303
+    )
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/rewind")
@@ -965,19 +991,23 @@ def rewind_scene(
     resume: str = Form("0"),
 ):
     """Drop the transcript from message_id on. Optionally regenerate the open turn."""
-    url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline_or_404(conn, world_id, timeline_id)
         scene_or_404(conn, timeline_id, scene_id)
         if db.pending_chat(conn, scene_id):
-            return RedirectResponse(url, status_code=303)
+            return RedirectResponse(
+                scene_url(world_id, timeline_id, scene_id), status_code=303
+            )
         db.rewind(conn, scene_id, message_id)
         last = db.last_message(conn, scene_id)
 
+    job_id = None
     if resume == "1" and last and last["role"] == "user":
-        start_chat(world_id, timeline_id, scene_id)
-    return RedirectResponse(url, status_code=303)
+        job_id = start_chat(world_id, timeline_id, scene_id)
+    return RedirectResponse(
+        scene_url(world_id, timeline_id, scene_id, job_id), status_code=303
+    )
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/branch")

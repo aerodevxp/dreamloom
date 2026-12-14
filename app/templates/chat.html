@@ -26,6 +26,9 @@
   {% for m in messages %}
     {% set fb = scene.player if m.role == 'user' and scene.mode == 'character' else '' %}
     <div class="msg {{ m.role }}" data-mid="{{ m.id }}">
+      {% if pending and pending.message_id == m.id %}
+        <p class="gen-placeholder">Generating…</p>
+      {% endif %}
       {% for seg in m.content|speech(cast, fb) %}
         <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}">
           <span class="who">{% if seg.speaker == 'char' %}{{ seg.name }}{% else %}Narrator{% endif %}</span>
@@ -54,10 +57,12 @@
   {% else %}
     <p class="muted empty">Nothing written here yet. Set who you play, then start the scene.</p>
   {% endfor %}
-  <div class="msg assistant streaming" id="live" hidden></div>
+  <div class="msg assistant streaming" id="live"{% if not pending or pending.message_id %} hidden{% endif %}>
+    <p class="gen-placeholder">Generating…</p>
+  </div>
 </section>
 
-<div class="toast" id="gen" hidden>
+<div class="toast" id="gen"{% if not pending %} hidden{% endif %}>
   <span class="dot"></span>
   <span id="gen-label">Generating…</span>
 </div>
@@ -182,6 +187,20 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { setDrawer(false); setMenu(false); }
 });
+
+/* Fire the indicator on the way out, not after the redirect comes back. The page that loads
+   next renders the same state itself, so this only covers the round-trip. */
+const genBox = document.getElementById("gen");
+const genText = document.getElementById("gen-label");
+const sendBtn = document.getElementById("send-btn");
+document.getElementById("composer").addEventListener("submit", (e) => {
+  const action = e.submitter ? e.submitter.value : "send";
+  if (action === "add") return;
+  genBox.classList.remove("bad");
+  genText.textContent = "Generating…";
+  genBox.hidden = false;
+  sendBtn.disabled = true;
+});
 </script>
 
 {% if pending %}
@@ -199,7 +218,6 @@ if (target) {
   target = live;
   live.hidden = false;
 }
-genToast.hidden = false;
 window.scrollTo(0, document.body.scrollHeight);
 
 function beat(seg) {
@@ -218,6 +236,8 @@ function beat(seg) {
 function paint(segments) {
   const frag = document.createDocumentFragment();
   for (const seg of segments) frag.append(beat(seg));
+  /* Keep the placeholder beat until there is real prose to show in its place. */
+  if (!frag.childNodes.length) return;
   target.replaceChildren(frag);
   window.scrollTo(0, document.body.scrollHeight);
 }
@@ -236,8 +256,10 @@ source.addEventListener("done", () => {
 source.addEventListener("error", (e) => {
   if (!e.data) return;
   source.close();
+  target.replaceChildren();
   genToast.classList.add("bad");
   genLabel.textContent = "Generation failed: " + (JSON.parse(e.data).message || "unknown error");
+  document.getElementById("send-btn").disabled = false;
 });
 </script>
 {% endif %}

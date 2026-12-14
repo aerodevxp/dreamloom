@@ -327,6 +327,15 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 }
 .msg.streaming:empty { display: none; }
 
+/* Placeholder beat held while the model has not produced any prose yet, so the pending turn
+   is visible in the transcript instead of being an invisible empty bubble. */
+.gen-placeholder { margin: 0; font-size: 0.85rem; color: var(--muted); }
+.gen-placeholder::after {
+  content: "▌";
+  color: var(--accent);
+  animation: pulse 1s steps(2) infinite;
+}
+
 @media (max-width: 560px) {
   .pov > summary { padding: 0.5rem; font-size: 0.8rem; }
   .scene-bar { top: 3.05rem; }
