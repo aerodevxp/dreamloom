@@ -3,6 +3,11 @@ import os
 LIMIT = int(os.environ.get("CONTEXT_MESSAGES", "40"))
 STORY_LIMIT = int(os.environ.get("SCENE_SUMMARY_CONTEXT", "5"))
 
+# How long the world state may go unwritten before the directive stops asking and starts
+# telling. DUE is a suggestion, EVERY is the hard nudge.
+STATE_DUE = 2
+STATE_EVERY = 3
+
 MODE_LABELS = {"narrator": "narrator", "character": "character"}
 
 MODE_DIRECTIVES = {
@@ -53,6 +58,51 @@ def point_of_view(scene):
     return directive
 
 
+def has_state(timeline):
+    return any(
+        (timeline.get(key) or "").strip() for key in ("location", "time", "agenda")
+    )
+
+
+def state_directive(turns_since, timeline_filled=False):
+    """Keep `set_state` on a two-to-three turn cadence.
+
+    Appended rather than left to a prompt section, so it survives a raw prompt override and
+    any section the author deleted. `turns_since` is measured from the stored stamp, not
+    guessed from the transcript length, so it stays honest across long scenes.
+    """
+    try:
+        since = int(turns_since)
+    except (TypeError, ValueError):
+        since = 0
+
+    if not timeline_filled:
+        return (
+            "World state: none is recorded for this timeline. Call set_state this turn with the "
+            "location, time of day and active agenda as they stand, then keep them current."
+        )
+    if since >= STATE_EVERY:
+        return (
+            f"World state: {since} of your turns have gone by without writing it. Call "
+            "set_state before the prose this turn and restate all three fields as they now "
+            "stand — even if only the clock has moved."
+        )
+    if since >= STATE_DUE:
+        return (
+            "World state: two turns have passed. Call set_state this turn and correct whatever "
+            "is now stale, rather than waiting for something bigger to happen."
+        )
+    if since <= 0:
+        return (
+            "World state is freshly written. Leave it alone unless the scene actually moves "
+            "this turn."
+        )
+    return (
+        "World state: keep it honest — if the scene moves or the clock advances, call "
+        "set_state as part of this turn."
+    )
+
+
 def speaker_directive(cast, scene):
     """How to tag speakers. Empty when the world has no cast to draw from."""
     names = [c.strip() for c in cast or () if c and c.strip()]
@@ -93,7 +143,8 @@ def story_blocks(scenes, current_id):
     return "\n".join(before[-STORY_LIMIT:]), "\n".join(after[:STORY_LIMIT])
 
 
-def assemble(world, timeline, scenes, current, sections, history, cast=()):
+def assemble(world, timeline, scenes, current, sections, history, cast=(),
+             turns_since_state=0):
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
     ctx["story_before"] = before
@@ -106,6 +157,7 @@ def assemble(world, timeline, scenes, current, sections, history, cast=()):
         system = "\n\n".join(p for p in parts if p.strip())
 
     extras = [point_of_view(current or {})]
+    extras.append(state_directive(turns_since_state, has_state(timeline)))
     speaker = speaker_directive(cast, current or {})
     if speaker:
         extras.append(speaker)

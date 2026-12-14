@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS timeline (
     agenda TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL DEFAULT 'narrator',
     player TEXT NOT NULL DEFAULT '',
+    state_at TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
@@ -166,10 +167,12 @@ DEFAULT_SECTIONS = [
     )),
     ("Continuity", "{{story_before}}\n\n{{story_after}}"),
     ("World state", (
-        "You own the world state. The moment a turn moves the party somewhere, shifts the "
-        "time of day, or changes what is being pursued, call set_state with the new values. "
-        "Keep them short and factual. The state is shared by every scene in this timeline. "
-        "The player may override it by hand; if they do, honour the override."
+        "You own the world state: location, time of day and active agenda. Keep it accurate "
+        "without being asked, and do not wait for something dramatic to happen — restate all "
+        "three every two or three of your turns even if only the clock has moved, and at once "
+        "whenever the party relocates or the agenda changes. Short, factual, present tense. "
+        "The state is shared by every scene in this timeline. The player may override it by "
+        "hand; if they do, honour the override."
     )),
     ("Retrieval discipline", (
         "Before inventing names, places, factions or history, call lookup_world to check "
@@ -318,6 +321,7 @@ def init_db():
         _ensure_column(conn, "timeline", "agenda", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "timeline", "mode", "TEXT NOT NULL DEFAULT 'narrator'")
         _ensure_column(conn, "timeline", "player", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "timeline", "state_at", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "scene", "summary", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "message", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "timeline_id", "INTEGER")
@@ -496,6 +500,45 @@ def delete_entities(conn, ids):
     conn.executemany("DELETE FROM entity WHERE id = ?", [(i,) for i in ids])
 
 
+def set_state(conn, timeline_id, location, time, agenda):
+    """Write the world state and stamp when it happened.
+
+    The stamp is the whole point: it is what turns "keep the state current" into a cadence
+    the model can be held to, because turns_since_state() measures against it. Both the
+    model (mid-generation) and the player (by hand) go through here, so a manual override
+    resets the clock instead of being immediately overwritten.
+    """
+    conn.execute(
+        "UPDATE timeline SET location = ?, time = ?, agenda = ?, state_at = datetime('now') "
+        "WHERE id = ?",
+        (
+            str(location or "").strip(),
+            str(time or "").strip(),
+            str(agenda or "").strip(),
+            timeline_id,
+        ),
+    )
+
+
+def turns_since_state(conn, scene_id, state_at):
+    """Assistant turns written in this scene since the state was last stored.
+
+    An empty stamp means the timeline has never recorded state, so every assistant turn in
+    the scene counts and the directive asks for one straight away.
+    """
+    if not state_at:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM message WHERE scene_id = ? AND role = 'assistant'",
+            (scene_id,),
+        ).fetchone()
+        return row[0]
+    row = conn.execute(
+        "SELECT COUNT(*) FROM message WHERE scene_id = ? AND role = 'assistant' AND created > ?",
+        (scene_id, state_at),
+    ).fetchone()
+    return row[0]
+
+
 def create_job(conn, world_id, kind, total, payload=None, timeline_id=None, scene_id=None):
     cur = conn.execute(
         "INSERT INTO job (world_id, timeline_id, scene_id, kind, status, total, done, payload) "
@@ -667,8 +710,8 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
     different turn.
     """
     cur = conn.execute(
-        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player, "
+        "state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             world_id,
             timeline["id"],
@@ -678,6 +721,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
             timeline["agenda"],
             timeline["mode"],
             timeline["player"],
+            timeline.get("state_at") or "",
         ),
     )
     new_timeline = cur.lastrowid
@@ -709,8 +753,8 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
 def branch_timeline(conn, world_id, timeline):
     """Fork a whole timeline: same state, every transcript and every point of view copied."""
     cur = conn.execute(
-        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player, "
+        "state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             world_id,
             timeline["id"],
@@ -720,6 +764,7 @@ def branch_timeline(conn, world_id, timeline):
             timeline["agenda"],
             timeline["mode"],
             timeline["player"],
+            timeline.get("state_at") or "",
         ),
     )
     new_id = cur.lastrowid

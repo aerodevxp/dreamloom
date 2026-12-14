@@ -17,7 +17,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-model-crunch"
+BUILD = "2026-12-14-state-cadence"
 
 KINDS = db.KINDS
 
@@ -247,19 +247,18 @@ def make_lookup(world_id):
 def make_state(timeline_id):
     """Apply the model's world-state updates.
 
-    Like make_lookup this runs mid-generation, so it opens its own connection.
+    Like make_lookup this runs mid-generation, so it opens its own connection. The write is
+    stamped by db.set_state, which is what the update cadence is measured against.
     """
 
     def apply(args):
         with db.session() as conn:
-            conn.execute(
-                "UPDATE timeline SET location = ?, time = ?, agenda = ? WHERE id = ?",
-                (
-                    str(args.get("location") or "").strip(),
-                    str(args.get("time") or "").strip(),
-                    str(args.get("agenda") or "").strip(),
-                    timeline_id,
-                ),
+            db.set_state(
+                conn,
+                timeline_id,
+                args.get("location"),
+                args.get("time"),
+                args.get("agenda"),
             )
         return "World state recorded."
 
@@ -361,7 +360,15 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
                     (scene_id,),
                 )
             )
-            messages = assemble(world, timeline, scenes, scene, sections, history, cast)
+            # Counted before the assistant stub is written, so the empty row does not count
+            # as a turn that has already had its chance to update the state.
+            since_state = db.turns_since_state(
+                conn, scene_id, timeline.get("state_at") or ""
+            )
+            messages = assemble(
+                world, timeline, scenes, scene, sections, history, cast,
+                turns_since_state=since_state,
+            )
             message_id = db.add_message(conn, scene_id, "assistant")
 
         db.set_job_message(job_id, message_id)
@@ -986,12 +993,11 @@ def update_state(
     time: str = Form(""),
     agenda: str = Form(""),
 ):
+    """Hand-edit the state. Goes through db.set_state, so the stamp resets and the model is
+    not immediately told the state is overdue after you have just written it yourself."""
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
-        conn.execute(
-            "UPDATE timeline SET location = ?, time = ?, agenda = ? WHERE id = ?",
-            (location, time, agenda, timeline_id),
-        )
+        db.set_state(conn, timeline_id, location, time, agenda)
     return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
 
 
