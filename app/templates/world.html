@@ -49,8 +49,12 @@
   <form method="post" action="/worlds/{{ world.id }}/entities" class="grid">
     <label>Kind
       <select name="kind">
-        <option>location</option><option>faction</option><option>npc</option>
-        <option>item</option><option>lore</option><option>rule</option>
+        <option value="npc" selected>npc</option>
+        <option value="location">location</option>
+        <option value="faction">faction</option>
+        <option value="item">item</option>
+        <option value="lore">lore</option>
+        <option value="rule">rule</option>
       </select>
     </label>
     <label>Name<input name="name" required></label>
@@ -58,12 +62,12 @@
     <label>Content<textarea name="content" rows="4"></textarea></label>
     <button>Add</button>
   </form>
-  <p class="muted tiny">Name is required, content is not. The post-import sweep is limited to rows the import itself wrote, so an entity added here stays whether or not it has a body yet.</p>
+  <p class="muted tiny">Name is required, content is not. <strong>npc</strong> is the default because NPCs are the cast: they are the only kind offered in the scene picker, so anything you mean to play has to be one. The post-import sweep is limited to rows the import itself wrote, so an entity added here stays whether or not it has a body yet.</p>
 </section>
 
 <section class="card">
   <h2>Entities</h2>
-  <p class="muted tiny">NPCs here are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Only two things remove an entity: the delete button on its row, and a commit on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> where you ticked a box. A refresh never does.</p>
+  <p class="muted tiny">Entities of kind <strong>npc</strong> are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Any other kind is reference material the model can look up. A world with no NPCs still lets you play: the picker falls back to listing every entry. Only two things remove an entity: the delete button on its row, and a commit on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> where you ticked a box. A refresh never does.</p>
   <table>
   {% for e in entities %}
     <tr>
@@ -77,7 +81,7 @@
       <td>{{ e.content }}</td>
       <td>
         <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete"
-              onsubmit="return confirm('Delete {{ e.name }}?')">
+              onsubmit='return confirm({{ ("Delete " ~ e.name ~ "?")|tojson }})'>
           <button class="link">delete</button>
         </form>
       </td>

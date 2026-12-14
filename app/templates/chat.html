@@ -11,7 +11,8 @@
     <h1>{{ scene.title }}</h1>
     <p class="muted state-line">
       {{ timeline.location or 'Nowhere yet' }} · {{ timeline.time or 'no time set' }} ·
-      {{ timeline.agenda or 'no agenda' }}
+      {{ timeline.agenda or 'no agenda' }} ·
+      {% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}
     </p>
   </div>
   <div class="scene-actions">
@@ -78,9 +79,27 @@
     </form>
 
     <details class="pov">
-      <summary title="Who you play in this scene">
-        🎭 {% if scene.mode == 'character' and scene.player %}{{ scene.player }}{% else %}{{ scene.mode|mode }}{% endif %}
+      <summary title="Who you play in this scene" aria-label="Who you play in this scene">
+        <span aria-hidden="true">🎭</span>
+        <span class="pov-label">{% if scene.mode == 'character' and scene.player %}{{ scene.player }}{% else %}{{ scene.mode|mode }}{% endif %}</span>
       </summary>
+
+      {% if cast %}
+        <div class="pov-cast">
+          <p class="muted tiny">Tap a character to play them straight away.</p>
+          <div class="cast-chips">
+            {% for name in cast %}
+              {% set on = scene.mode == 'character' and (scene.player or '')|lower == name|lower %}
+              <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
+                <input type="hidden" name="mode" value="character">
+                <input type="hidden" name="player" value="{{ name }}">
+                <button type="submit" class="chip{% if on %} on{% endif %}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>{{ name }}</button>
+              </form>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
         <label>You play
           <select name="mode">
@@ -93,13 +112,14 @@
             {% endif %}
           </select>
         </label>
-        <label>Character
-          <input name="player" value="{{ scene.player }}" list="cast" placeholder="Pick from the cast or type a name">
-        </label>
-        <datalist id="cast">
-        {% for name in cast %}<option value="{{ name }}"></option>{% endfor %}
-        </datalist>
-        <button>Switch</button>
+        {% if cast %}
+          <label>Or type any name
+            <input name="player" value="{{ scene.player }}" placeholder="Name">
+          </label>
+        {% else %}
+          <p class="muted tiny">No entries in this world yet, so there is nobody to play. Add an NPC under <a href="/worlds/{{ world.id }}">entities</a> and it shows up here, ready to tap.</p>
+        {% endif %}
+        <button>Save</button>
         <p class="muted tiny">Applies to this scene only. The next scene starts with the same point of view; change it whenever you like. As a character the model never puts words in your mouth.</p>
       </form>
     </details>
@@ -159,7 +179,7 @@
       {% endfor %}
       </ul>
     {% else %}
-      <p class="muted tiny">No NPCs in this world yet, so the model has no one to tag and every beat is narration. Add one under <a href="/worlds/{{ world.id }}">entities</a> and it becomes a speaker.</p>
+      <p class="muted tiny">Nothing in this world yet, so the model has no one to tag and every beat is narration. Add an NPC under <a href="/worlds/{{ world.id }}">entities</a> and it becomes a speaker.</p>
     {% endif %}
   </section>
 

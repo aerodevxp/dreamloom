@@ -161,5 +161,24 @@ def normalize_reply(text: str, cast=()) -> str:
 
 
 def cast_of(entities) -> list:
-    """The speaker list for a world: its NPCs, in load order."""
-    return [e["name"] for e in entities if e.get("kind") == "npc" and e.get("name")]
+    """The speaker list for a world: its NPCs, in load order.
+
+    Falls back to every named entity when the world has no NPC at all. An entity's kind is a
+    label the importer or the Add form guessed at, not something enforced: a character saved
+    before the alias map existed, or added while the kind select sat on its first option, is
+    filed under something else and would otherwise be invisible to the picker, the tag parser
+    and the colour map alike. Preferring NPCs keeps the fallback from widening a world that
+    has a proper cast. Names dedupe case-insensitively, first spelling wins.
+    """
+    named = [(e.get("kind") or "", (e.get("name") or "").strip()) for e in entities]
+    npcs = [name for kind, name in named if kind == "npc"]
+    chosen = npcs or [name for _, name in named]
+    seen = set()
+    out = []
+    for name in chosen:
+        low = name.lower()
+        if not low or low in seen:
+            continue
+        seen.add(low)
+        out.append(name)
+    return out

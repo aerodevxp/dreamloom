@@ -1085,7 +1085,7 @@ def update_world(
 @app.post("/worlds/{world_id}/entities")
 def add_entity(
     world_id: int,
-    kind: str = Form("lore"),
+    kind: str = Form("npc"),
     name: str = Form(...),
     keywords: str = Form(""),
     content: str = Form(""),
@@ -1095,6 +1095,9 @@ def add_entity(
     The body used to be the trap: a body-less row was deleted by the next import commit,
     world-wide and without a word. The sweep is now scoped to the ids an import itself
     writes, so whatever goes in here stays.
+
+    Kind defaults to npc because NPCs are the cast: they are the only kind the scene picker
+    and the tag parser will offer, so anything typed in to be played has to land as one.
     """
     name = name.strip()
     content = content.strip()
@@ -1152,11 +1155,22 @@ def update_mode(
     mode: str = Form("narrator"),
     player: str = Form(""),
 ):
+    """Set the point of view for this scene.
+
+    A cast chip posts a hidden mode and a hidden name, so the pair always arrives together.
+    The name is also folded onto the cast's own spelling where one matches: the tag parser and
+    the stored player are case-sensitive even though the colour lookup is not, and a chip
+    carries the canonical spelling while a typed name does not.
+    """
+    player = player.strip()
     with db.session() as conn:
         scene = scene_or_404(conn, timeline_id, scene_id)
+        if player:
+            known = {n.lower(): n for n in db.cast(conn, world_id)}
+            player = known.get(player.lower(), player)
         conn.execute(
             "UPDATE scene SET mode = ?, player = ? WHERE id = ?",
-            (normalize_mode(mode), player.strip(), scene["id"]),
+            (normalize_mode(mode), player, scene["id"]),
         )
     return RedirectResponse(
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
@@ -1273,6 +1287,13 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, job: 
             started = db.get_job(conn, job)
             if started and started["scene_id"] == scene_id and started["status"] in ("running", "error"):
                 pending = started
+        # db.cast() is the single definition of "who can speak", shared with the tag parser
+        # and the colour map. The current player is prepended when it is no longer in that
+        # list (renamed entity, or a name typed by hand) so the chip for whoever you already
+        # are is always there to confirm or switch away from.
+        cast = db.cast(conn, world_id)
+        if scene["player"] and scene["player"] not in cast:
+            cast.insert(0, scene["player"])
     return page(
         request,
         "chat.html",
@@ -1283,7 +1304,7 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, job: 
         colors=colors,
         messages=messages,
         pending=pending,
-        cast=[e["name"] for e in entities if e["kind"] == "npc"],
+        cast=cast,
         error=None,
     )
 

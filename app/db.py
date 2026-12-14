@@ -6,6 +6,8 @@ import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
+from .speech import cast_of
+
 log = logging.getLogger("uvicorn.error")
 
 DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
@@ -456,14 +458,25 @@ def entities(conn, world_id):
 
 
 def cast(conn, world_id):
-    """The speaker list for a world: its NPC names."""
-    return [
-        r["name"]
-        for r in conn.execute(
-            "SELECT name FROM entity WHERE world_id = ? AND kind = 'npc' ORDER BY name",
-            (world_id,),
+    """The speaker list for a world: its NPCs, or every named entity when it has none.
+
+    The picker, the tag parser and the colour map all read from here, so "who can speak" has
+    exactly one definition and cannot drift between them.
+
+    It is deliberately forgiving about kinds. An entity's kind is a label the importer or the
+    Add form guessed at, not something enforced: anything filed as "character" before the
+    alias map existed, or saved while the kind select sat on its first option, is not `npc`
+    and would otherwise be invisible. Falling back to every name keeps such a world playable
+    instead of silently offering nobody; preferring NPCs keeps one with a real cast narrow.
+    """
+    return cast_of(
+        rows(
+            conn.execute(
+                "SELECT kind, name FROM entity WHERE world_id = ? ORDER BY kind, name",
+                (world_id,),
+            )
         )
-    ]
+    )
 
 
 def entity(conn, entity_id):
