@@ -52,6 +52,10 @@ h2 { font-size: 1.05rem; }
 .grid { display: grid; gap: 0.6rem; }
 .inline { display: flex; gap: 0.5rem; align-items: center; }
 .actions { display: flex; gap: 0.6rem; margin: 0.9rem 0 0; }
+.row-tools { margin-bottom: 1rem; }
+.row-tools form { margin: 0; }
+.crumbs { font-size: 0.85rem; color: var(--muted); }
+.state-line { font-size: 0.85rem; }
 a.button {
   display: inline-block;
   background: var(--accent);
@@ -79,17 +83,14 @@ button.danger { background: var(--danger); color: #0b0710; }
 .list { list-style: none; padding: 0; margin: 0; }
 .list li { display: flex; gap: 0.6rem; align-items: center; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
 .list li form { margin-left: auto; }
-.transcript { display: grid; gap: 1.2rem; margin-bottom: 1rem; }
-.scene-block { display: grid; gap: 0.7rem; }
-.scene-head {
+.list li.summary-row { display: block; font-size: 0.82rem; color: var(--muted); padding-top: 0; }
+.transcript { display: grid; gap: 0.7rem; margin-bottom: 1rem; }
+.summary {
   border-left: 3px solid var(--accent);
-  padding: 0.2rem 0 0.2rem 0.7rem;
-  display: grid;
-  gap: 0.3rem;
+  padding-left: 0.7rem;
+  font-size: 0.85rem;
+  margin: 0 0 1rem;
 }
-.scene-head h2 { margin: 0; }
-.scene-head form { margin: 0; }
-.summary { margin: 0; font-size: 0.85rem; }
 .msg { padding: 0.7rem 0.9rem; border-radius: 8px; border: 1px solid var(--line); }
 .msg-body { white-space: pre-wrap; }
 .msg.user { background: #241a35; }
@@ -103,7 +104,6 @@ button.danger { background: var(--danger); color: #0b0710; }
 .msg-tools form { margin: 0; }
 .msg-tools button.link { color: var(--muted); }
 .msg-tools button.link:hover { color: var(--accent); }
-.branch-all { margin-bottom: 1rem; }
 .muted { color: var(--muted); }
 .error { color: #f7768e; }
 .ok { color: #9ece6a; }

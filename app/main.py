@@ -15,7 +15,7 @@ from . import cards, db, llm
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-dreamloom-timelines"
+BUILD = "2026-12-14-scenes-are-sessions"
 
 KINDS = db.KINDS
 
@@ -141,6 +141,17 @@ def timeline_or_404(conn, world_id, timeline_id):
     return timeline
 
 
+def scene_or_404(conn, timeline_id, scene_id):
+    scene = db.one(
+        conn.execute(
+            "SELECT * FROM scene WHERE id = ? AND timeline_id = ?", (scene_id, timeline_id)
+        )
+    )
+    if not scene:
+        raise HTTPException(404)
+    return scene
+
+
 def job_or_404(conn, job_id):
     job = db.get_job(conn, job_id)
     if not job:
@@ -194,7 +205,7 @@ def make_state(timeline_id):
     return apply
 
 
-async def refresh_summary(timeline_id, scene_id):
+async def refresh_summary(scene_id):
     """Rewrite one scene's summary in the background. Best effort."""
     try:
         with db.session() as conn:
@@ -230,7 +241,7 @@ async def run_job(job_id, text, hint="", entries=None):
     db.finish_job(job_id, drafts)
 
 
-async def run_chat(job_id, world_id, timeline_id, content=None):
+async def run_chat(job_id, world_id, timeline_id, scene_id, content=None):
     """Generate a reply in the background so the client can drop out.
 
     With content the turn is appended first. Without it the existing transcript is used —
@@ -240,14 +251,13 @@ async def run_chat(job_id, world_id, timeline_id, content=None):
         with db.session() as conn:
             world = world_or_404(conn, world_id)
             timeline = timeline_or_404(conn, world_id, timeline_id)
+            scene = scene_or_404(conn, timeline_id, scene_id)
             if content is not None:
-                scene = db.ensure_scene(conn, timeline_id)
                 conn.execute(
                     "INSERT INTO message (scene_id, role, content) VALUES (?, 'user', ?)",
-                    (scene["id"], content),
+                    (scene_id, content),
                 )
             scenes = db.scenes(conn, timeline_id)
-            current = db.current_scene(conn, timeline_id)
             sections = db.rows(
                 conn.execute(
                     "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position",
@@ -256,42 +266,39 @@ async def run_chat(job_id, world_id, timeline_id, content=None):
             )
             history = db.rows(
                 conn.execute(
-                    "SELECT m.role, m.content FROM message m JOIN scene s ON s.id = m.scene_id "
-                    "WHERE s.timeline_id = ? ORDER BY m.id",
-                    (timeline_id,),
+                    "SELECT role, content FROM message WHERE scene_id = ? ORDER BY id",
+                    (scene_id,),
                 )
             )
-            messages = assemble(
-                world, timeline, scenes, current["id"] if current else 0, sections, history
-            )
+            messages = assemble(world, timeline, scenes, scene, sections, history)
 
         lookup = make_lookup(world_id)
         state = make_state(timeline_id)
         reply = await llm.generate(messages, lookup, state)
 
         with db.session() as conn:
-            scene = db.current_scene(conn, timeline_id) or db.ensure_scene(conn, timeline_id)
             conn.execute(
                 "INSERT INTO message (scene_id, role, content) VALUES (?, 'assistant', ?)",
-                (scene["id"], reply),
+                (scene_id, reply),
             )
-            scene_id = scene["id"]
 
-        await refresh_summary(timeline_id, scene_id)
+        await refresh_summary(scene_id)
     except Exception as exc:
         db.fail_job(job_id, exc)
         return
 
-    db.finish_job(job_id, {"timeline_id": timeline_id})
+    db.finish_job(job_id, {"scene_id": scene_id})
 
 
-def start_chat(world_id, timeline_id, content=None):
+def start_chat(world_id, timeline_id, scene_id, content=None):
     """Open a chat job and schedule it. Returns None when one is already running."""
     with db.session() as conn:
-        if db.pending_job(conn, timeline_id):
+        if db.pending_chat(conn, scene_id):
             return None
-        job_id = db.create_job(conn, world_id, "chat", 1, timeline_id=timeline_id)
-    asyncio.create_task(run_chat(job_id, world_id, timeline_id, content))
+        job_id = db.create_job(
+            conn, world_id, "chat", 1, timeline_id=timeline_id, scene_id=scene_id
+        )
+    asyncio.create_task(run_chat(job_id, world_id, timeline_id, scene_id, content))
     return job_id
 
 
@@ -330,8 +337,11 @@ def index(request: Request):
         )
         recent = db.rows(
             conn.execute(
-                "SELECT t.*, w.name AS world_name FROM timeline t JOIN world w ON w.id = t.world_id "
-                "ORDER BY t.created DESC LIMIT 5"
+                "SELECT s.*, t.title AS timeline_title, t.world_id AS world_id, "
+                "w.name AS world_name FROM scene s "
+                "JOIN timeline t ON t.id = s.timeline_id JOIN world w ON w.id = t.world_id "
+                "WHERE EXISTS (SELECT 1 FROM message m WHERE m.scene_id = s.id) "
+                "ORDER BY s.created DESC LIMIT 5"
             )
         )
     return page(request, "worlds.html", worlds=worlds, recent=recent, error=None)
@@ -355,8 +365,10 @@ def create_world(
             "INSERT INTO timeline (world_id, title) VALUES (?, 'Opening')", (world_id,)
         )
         timeline_id = cur.lastrowid
-        db.add_scene(conn, timeline_id, "Scene 1")
-    return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
+        scene = db.add_scene(conn, timeline_id, "Scene 1")
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}", status_code=303
+    )
 
 
 @app.post("/worlds/{world_id}/delete")
@@ -551,20 +563,14 @@ def world_detail(request: Request, world_id: int):
         )
         timelines = db.rows(
             conn.execute(
-                "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count "
+                "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
+                "(SELECT COUNT(*) FROM message m JOIN scene s ON s.id = m.scene_id "
+                " WHERE s.timeline_id = t.id) AS turn_count "
                 "FROM timeline t WHERE t.world_id = ? ORDER BY t.created DESC",
                 (world_id,),
             )
         )
-    cast = [e["name"] for e in entities if e["kind"] == "npc"]
-    return page(
-        request,
-        "world.html",
-        world=world,
-        entities=entities,
-        timelines=timelines,
-        cast=cast,
-    )
+    return page(request, "world.html", world=world, entities=entities, timelines=timelines)
 
 
 @app.post("/worlds/{world_id}")
@@ -616,8 +622,10 @@ def create_timeline(world_id: int, title: str = Form("New timeline")):
             "INSERT INTO timeline (world_id, title) VALUES (?, ?)", (world_id, title)
         )
         timeline_id = cur.lastrowid
-        db.add_scene(conn, timeline_id, "Scene 1")
-    return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
+        scene = db.add_scene(conn, timeline_id, "Scene 1")
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}", status_code=303
+    )
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/delete")
@@ -626,6 +634,16 @@ def delete_timeline(world_id: int, timeline_id: int):
         timeline_or_404(conn, world_id, timeline_id)
         conn.execute("DELETE FROM timeline WHERE id = ? AND world_id = ?", (timeline_id, world_id))
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/branch")
+def branch_timeline(world_id: int, timeline_id: int):
+    """Fork a whole timeline, transcripts included."""
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        timeline = timeline_or_404(conn, world_id, timeline_id)
+        new_id = db.branch_timeline(conn, world_id, timeline)
+    return RedirectResponse(f"/worlds/{world_id}/timelines/{new_id}", status_code=303)
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/mode")
@@ -661,16 +679,6 @@ def update_state(
     return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
 
 
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scene")
-def break_scene(world_id: int, timeline_id: int):
-    """Cut a new scene on demand instead of waiting for the turn limit."""
-    with db.session() as conn:
-        timeline_or_404(conn, world_id, timeline_id)
-        if not db.pending_job(conn, timeline_id):
-            db.add_scene(conn, timeline_id)
-    return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
-
-
 @app.get("/worlds/{world_id}/timelines/{timeline_id}")
 def timeline_view(request: Request, world_id: int, timeline_id: int):
     with db.session() as conn:
@@ -679,46 +687,80 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
         entities = db.rows(
             conn.execute("SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,))
         )
-        scenes = db.scenes(conn, timeline_id)
-        messages = db.rows(
+        scenes = db.rows(
             conn.execute(
-                "SELECT m.*, s.id AS sid FROM message m JOIN scene s ON s.id = m.scene_id "
-                "WHERE s.timeline_id = ? ORDER BY m.id",
+                "SELECT s.*, (SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
+                "FROM scene s WHERE s.timeline_id = ? ORDER BY s.position, s.id",
                 (timeline_id,),
             )
         )
-        pending = db.pending_job(conn, timeline_id)
-
-    blocks = []
-    by_scene = {}
-    for s in scenes:
-        block = {"scene": s, "messages": []}
-        by_scene[s["id"]] = block
-        blocks.append(block)
-    for m in messages:
-        block = by_scene.get(m["sid"])
-        if block is not None:
-            block["messages"].append(m)
-
     cast = [e["name"] for e in entities if e["kind"] == "npc"]
+    return page(
+        request,
+        "timeline.html",
+        world=world,
+        timeline=timeline,
+        entities=entities,
+        scenes=scenes,
+        cast=cast,
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes")
+def create_scene(world_id: int, timeline_id: int, title: str = Form("")):
+    with db.session() as conn:
+        timeline_or_404(conn, world_id, timeline_id)
+        scene = db.add_scene(conn, timeline_id, title.strip() or None)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/delete")
+def delete_scene(world_id: int, timeline_id: int, scene_id: int):
+    with db.session() as conn:
+        timeline_or_404(conn, world_id, timeline_id)
+        scene_or_404(conn, timeline_id, scene_id)
+        conn.execute("DELETE FROM scene WHERE id = ? AND timeline_id = ?", (scene_id, timeline_id))
+        db.ensure_scene(conn, timeline_id)
+    return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
+
+
+@app.get("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}")
+def chat(request: Request, world_id: int, timeline_id: int, scene_id: int):
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        timeline = timeline_or_404(conn, world_id, timeline_id)
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        entities = db.rows(
+            conn.execute("SELECT * FROM entity WHERE world_id = ? ORDER BY kind, name", (world_id,))
+        )
+        messages = db.rows(
+            conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
+        )
+        pending = db.pending_chat(conn, scene_id)
     return page(
         request,
         "chat.html",
         world=world,
         timeline=timeline,
+        scene=scene,
         entities=entities,
-        blocks=blocks,
+        messages=messages,
         pending=pending,
-        cast=cast,
         error=None,
     )
 
 
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/message")
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/message")
 async def send_message(
-    request: Request, world_id: int, timeline_id: int, content: str = Form("")
+    request: Request,
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    content: str = Form(""),
 ):
-    url = f"/worlds/{world_id}/timelines/{timeline_id}"
+    url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     content = content.strip()
     if not content:
         return RedirectResponse(url, status_code=303)
@@ -726,42 +768,56 @@ async def send_message(
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline_or_404(conn, world_id, timeline_id)
+        scene_or_404(conn, timeline_id, scene_id)
 
-    start_chat(world_id, timeline_id, content)
+    start_chat(world_id, timeline_id, scene_id, content)
     return RedirectResponse(url, status_code=303)
 
 
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/rewind")
-def rewind_timeline(
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/rewind")
+def rewind_scene(
     world_id: int,
     timeline_id: int,
+    scene_id: int,
     message_id: int = Form(...),
     resume: str = Form("0"),
 ):
     """Drop the transcript from message_id on. Optionally regenerate the open turn."""
-    url = f"/worlds/{world_id}/timelines/{timeline_id}"
+    url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline_or_404(conn, world_id, timeline_id)
-        if db.pending_job(conn, timeline_id):
+        scene_or_404(conn, timeline_id, scene_id)
+        if db.pending_chat(conn, scene_id):
             return RedirectResponse(url, status_code=303)
-        db.rewind(conn, timeline_id, message_id)
-        db.prune_empty_scenes(conn, timeline_id)
-        last = db.last_message(conn, timeline_id)
+        db.rewind(conn, scene_id, message_id)
+        last = db.last_message(conn, scene_id)
 
     if resume == "1" and last and last["role"] == "user":
-        start_chat(world_id, timeline_id)
+        start_chat(world_id, timeline_id, scene_id)
     return RedirectResponse(url, status_code=303)
 
 
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/branch")
-def branch_timeline(world_id: int, timeline_id: int, message_id: int = Form(0)):
-    """Fork a timeline at a message, keeping everything before it."""
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/branch")
+def branch_scene(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    message_id: int = Form(0),
+):
+    """Fork a scene at a message, keeping everything before it, as a sibling scene."""
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
-        new_id = db.branch_timeline(conn, world_id, timeline, message_id)
-    return RedirectResponse(f"/worlds/{world_id}/timelines/{new_id}", status_code=303)
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        if db.pending_chat(conn, scene_id):
+            return RedirectResponse(
+                f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+            )
+        new_id = db.branch_scene(conn, timeline, scene, message_id)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{new_id}", status_code=303
+    )
 
 
 @app.get("/worlds/{world_id}/prompt")

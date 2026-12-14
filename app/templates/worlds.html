@@ -5,10 +5,10 @@
 <section class="card">
   <h1>Pick up where you left off</h1>
   <ul class="list">
-  {% for t in recent %}
+  {% for s in recent %}
     <li>
-      <a href="/worlds/{{ t.world_id }}/timelines/{{ t.id }}">{{ t.title }}</a>
-      <span class="muted">{{ t.world_name }} · {{ t.mode|mode }}{% if t.player %} · {{ t.player }}{% endif %} · {{ t.created }}</span>
+      <a href="/worlds/{{ s.world_id }}/timelines/{{ s.timeline_id }}/scenes/{{ s.id }}">{{ s.title }}</a>
+      <span class="muted">{{ s.world_name }} · {{ s.timeline_title }} · {{ s.created }}</span>
     </li>
   {% endfor %}
   </ul>

@@ -23,12 +23,13 @@ def normalize_mode(mode):
     return mode if mode in MODE_DIRECTIVES else "narrator"
 
 
-def context(world, timeline):
+def context(world, timeline, scene):
     return {
         "world_name": world["name"],
         "world_description": world["description"],
         "world_tone": world["tone"],
         "world_rules": world["rules"],
+        "scene_title": scene["title"],
         "scene_location": timeline["location"],
         "scene_time": timeline["time"],
         "scene_agenda": timeline["agenda"],
@@ -53,7 +54,7 @@ def point_of_view(timeline):
 
 
 def story_blocks(scenes, current_id):
-    """Summaries of the scenes around the current one, older and later."""
+    """Summaries of the sibling scenes around the current one, earlier and later."""
     before, after = [], []
     passed = False
     for s in scenes:
@@ -63,15 +64,16 @@ def story_blocks(scenes, current_id):
         summary = (s.get("summary") or "").strip()
         if not summary:
             continue
-        before.append(f"- {s['title']}: {summary}") if not passed else (
+        if passed:
             after.append(f"- {s['title']}: {summary}")
-        )
+        else:
+            before.append(f"- {s['title']}: {summary}")
     return "\n".join(before[-STORY_LIMIT:]), "\n".join(after[:STORY_LIMIT])
 
 
-def assemble(world, timeline, scenes, current_id, sections, history):
-    before, after = story_blocks(scenes, current_id)
-    ctx = context(world, timeline)
+def assemble(world, timeline, scenes, current, sections, history):
+    before, after = story_blocks(scenes, current["id"] if current else 0)
+    ctx = context(world, timeline, current or {"title": ""})
     ctx["story_before"] = before
     ctx["story_after"] = after
 
@@ -83,9 +85,9 @@ def assemble(world, timeline, scenes, current_id, sections, history):
 
     extras = [point_of_view(timeline)]
     if before and before not in system:
-        extras.append("Previously in this timeline:\n" + before)
+        extras.append("Earlier scenes in this timeline:\n" + before)
     if after and after not in system:
-        extras.append("Later, already written in this timeline:\n" + after)
+        extras.append("Later scenes in this timeline, already written:\n" + after)
 
     system = "\n\n".join([system] + extras) if system.strip() else "\n\n".join(extras)
 

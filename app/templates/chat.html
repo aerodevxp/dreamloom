@@ -1,35 +1,15 @@
 {% extends "base.html" %}
-{% block title %}{{ timeline.title }} · {{ world.name }}{% endblock %}
+{% block title %}{{ scene.title }} · {{ timeline.title }} · {{ world.name }}{% endblock %}
 {% block body %}
-<p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
-<h1>{{ timeline.title }}</h1>
-
-<section class="card">
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/state" class="grid">
-    <label>Location<input name="location" value="{{ timeline.location }}"></label>
-    <label>Time<input name="time" value="{{ timeline.time }}"></label>
-    <label>Agenda<textarea name="agenda" rows="2">{{ timeline.agenda }}</textarea></label>
-    <button>Update state</button>
-  </form>
-  <p class="muted">The model keeps this current by itself and calls it ahead of the prose. Edit it whenever you want to overrule the model.</p>
-
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/mode" class="grid mode">
-    <label>You play
-      <select name="mode">
-        <option value="narrator"{% if timeline.mode != 'character' %} selected{% endif %}>the narrator — you speak for the world</option>
-        <option value="character"{% if timeline.mode == 'character' %} selected{% endif %}>one character — the model runs the world</option>
-      </select>
-    </label>
-    <label>Character name
-      <input name="player" value="{{ timeline.player }}" list="cast" placeholder="Pick from the cast or type a name">
-    </label>
-    <datalist id="cast">
-    {% for name in cast %}<option value="{{ name }}"></option>{% endfor %}
-    </datalist>
-    <button>Set point of view</button>
-  </form>
-  <p class="muted">Switch this any time, even mid-timeline. As narrator you can voice any character and the model fills in the rest; as a character the model never puts words in your mouth.</p>
-</section>
+<p class="crumbs">
+  <a href="/worlds/{{ world.id }}">← {{ world.name }}</a> ·
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>
+</p>
+<h1>{{ scene.title }}</h1>
+<p class="muted state-line">
+  {{ timeline.location or 'Nowhere yet' }} · {{ timeline.time or 'no time set' }} ·
+  {{ timeline.agenda or 'no agenda' }} · you play {{ timeline.mode|mode }}{% if timeline.player %} ({{ timeline.player }}){% endif %}
+</p>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
@@ -67,59 +47,51 @@ pollGen();
 </script>
 {% endif %}
 
+{% if scene.summary %}
+<p class="summary">{{ scene.summary }}</p>
+{% endif %}
+
 <article class="transcript">
-{% for block in blocks %}
-  <section class="scene-block">
-    <header class="scene-head">
-      <h2>{{ block.scene.title }}</h2>
-      {% if block.scene.summary %}
-        <p class="summary">{{ block.scene.summary }}</p>
-      {% else %}
-        <p class="muted summary">No summary yet — it fills in as the scene is written.</p>
-      {% endif %}
-      {% if not pending %}
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scene">
-        <button class="link">＋ break scene here</button>
+{% for m in messages %}
+  <div class="msg {{ m.role }}">
+    <div class="msg-body">{{ m.content }}</div>
+    {% if not pending %}
+    <div class="msg-tools">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+        <input type="hidden" name="message_id" value="{{ m.id }}">
+        <input type="hidden" name="resume" value="1">
+        <button class="link" title="Delete this message and everything after it, then regenerate">⟲ retry from here</button>
       </form>
-      {% endif %}
-    </header>
-    {% for m in block.messages %}
-      <div class="msg {{ m.role }}">
-        <div class="msg-body">{{ m.content }}</div>
-        {% if not pending %}
-        <div class="msg-tools">
-          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/rewind">
-            <input type="hidden" name="message_id" value="{{ m.id }}">
-            <input type="hidden" name="resume" value="1">
-            <button class="link" title="Delete this message and everything after it, then regenerate">⟲ retry from here</button>
-          </form>
-          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/rewind">
-            <input type="hidden" name="message_id" value="{{ m.id }}">
-            <input type="hidden" name="resume" value="0">
-            <button class="link" title="Delete this message and everything after it">✂ cut to here</button>
-          </form>
-          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/branch">
-            <input type="hidden" name="message_id" value="{{ m.id }}">
-            <button class="link" title="New timeline holding only the transcript before this message">⑃ branch from here</button>
-          </form>
-        </div>
-        {% endif %}
-      </div>
-    {% endfor %}
-  </section>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+        <input type="hidden" name="message_id" value="{{ m.id }}">
+        <input type="hidden" name="resume" value="0">
+        <button class="link" title="Delete this message and everything after it">✂ cut to here</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
+        <input type="hidden" name="message_id" value="{{ m.id }}">
+        <button class="link" title="New scene holding only the transcript before this message">⑃ branch from here</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
 {% endfor %}
 </article>
 
-<form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/message" class="card">
+<form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/message" class="card">
   <textarea name="content" rows="5" {% if not pending %}autofocus{% endif %}></textarea>
   <button{% if pending %} disabled{% endif %}>Send</button>
 </form>
 
 {% if not pending %}
-<form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/branch" class="inline branch-all">
-  <input type="hidden" name="message_id" value="0">
-  <button class="link">⑃ branch the whole timeline</button>
-</form>
+<div class="inline row-tools">
+  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
+    <input type="hidden" name="message_id" value="0">
+    <button class="link">⑃ branch this whole scene</button>
+  </form>
+  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes">
+    <button class="link">＋ start the next scene</button>
+  </form>
+</div>
 {% endif %}
 
 <details class="card">

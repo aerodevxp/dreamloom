@@ -8,7 +8,6 @@ from pathlib import Path
 log = logging.getLogger("uvicorn.error")
 
 DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
-SCENE_TURNS = int(os.environ.get("SCENE_TURNS", "12"))
 
 KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
 
@@ -114,6 +113,7 @@ CREATE TABLE IF NOT EXISTS job (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
     timeline_id INTEGER REFERENCES timeline(id) ON DELETE CASCADE,
+    scene_id INTEGER REFERENCES scene(id) ON DELETE CASCADE,
     kind TEXT NOT NULL DEFAULT 'text',
     status TEXT NOT NULL DEFAULT 'running',
     total INTEGER NOT NULL DEFAULT 0,
@@ -134,6 +134,7 @@ DEFAULT_SECTIONS = [
     ("Tone", "{{world_tone}}"),
     ("Rules", "{{world_rules}}"),
     ("Current scene", (
+        "Scene: {{scene_title}}\n"
         "Location: {{scene_location}}\n"
         "Time: {{scene_time}}\n"
         "Active agenda: {{scene_agenda}}"
@@ -142,8 +143,8 @@ DEFAULT_SECTIONS = [
     ("World state", (
         "You own the world state. The moment a turn moves the party somewhere, shifts the "
         "time of day, or changes what is being pursued, call set_state with the new values. "
-        "Keep them short and factual. The player may override them by hand; if they do, "
-        "honour the override."
+        "Keep them short and factual. The state is shared by every scene in this timeline. "
+        "The player may override it by hand; if they do, honour the override."
     )),
     ("Retrieval discipline", (
         "Before inventing names, places, factions or history, call lookup_world to check "
@@ -231,6 +232,7 @@ def init_db():
         _ensure_column(conn, "scene", "summary", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "message", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "timeline_id", "INTEGER")
+        _ensure_column(conn, "job", "scene_id", "INTEGER")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scene_timeline ON scene(timeline_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id)")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
@@ -270,11 +272,11 @@ def seed_sections(conn, world_id):
         )
 
 
-def create_job(conn, world_id, kind, total, payload=None, timeline_id=None):
+def create_job(conn, world_id, kind, total, payload=None, timeline_id=None, scene_id=None):
     cur = conn.execute(
-        "INSERT INTO job (world_id, timeline_id, kind, status, total, done, payload) "
-        "VALUES (?, ?, ?, 'running', ?, 0, ?)",
-        (world_id, timeline_id, kind, total, json.dumps(payload or {})),
+        "INSERT INTO job (world_id, timeline_id, scene_id, kind, status, total, done, payload) "
+        "VALUES (?, ?, ?, ?, 'running', ?, 0, ?)",
+        (world_id, timeline_id, scene_id, kind, total, json.dumps(payload or {})),
     )
     return cur.lastrowid
 
@@ -283,12 +285,12 @@ def get_job(conn, job_id):
     return one(conn.execute("SELECT * FROM job WHERE id = ?", (job_id,)))
 
 
-def pending_job(conn, timeline_id):
+def pending_chat(conn, scene_id):
     return one(
         conn.execute(
-            "SELECT * FROM job WHERE timeline_id = ? AND kind = 'chat' AND status = 'running' "
+            "SELECT * FROM job WHERE scene_id = ? AND kind = 'chat' AND status = 'running' "
             "ORDER BY id DESC LIMIT 1",
-            (timeline_id,),
+            (scene_id,),
         )
     )
 
@@ -343,16 +345,8 @@ def add_scene(conn, timeline_id, title=None, summary=""):
 
 
 def ensure_scene(conn, timeline_id):
-    """Return the open scene, cutting a fresh one once the current is full."""
-    scene = current_scene(conn, timeline_id)
-    if scene is None:
-        return add_scene(conn, timeline_id)
-    used = conn.execute(
-        "SELECT COUNT(*) FROM message WHERE scene_id = ?", (scene["id"],)
-    ).fetchone()[0]
-    if used >= SCENE_TURNS:
-        return add_scene(conn, timeline_id)
-    return scene
+    """Every timeline keeps at least one scene; a scene is the chat surface."""
+    return current_scene(conn, timeline_id) or add_scene(conn, timeline_id)
 
 
 def set_summary(conn, scene_id, summary):
@@ -368,38 +362,35 @@ def scene_messages(conn, scene_id, limit=40):
     return found[-limit:]
 
 
-def last_message(conn, timeline_id):
+def last_message(conn, scene_id):
     return one(
         conn.execute(
-            "SELECT m.* FROM message m JOIN scene s ON s.id = m.scene_id "
-            "WHERE s.timeline_id = ? ORDER BY m.id DESC LIMIT 1",
-            (timeline_id,),
+            "SELECT * FROM message WHERE scene_id = ? ORDER BY id DESC LIMIT 1", (scene_id,)
         )
     )
 
 
-def rewind(conn, timeline_id, message_id):
-    """Drop message_id and everything after it in this timeline. Returns how many rows went."""
+def rewind(conn, scene_id, message_id):
+    """Drop message_id and everything after it in this scene. Returns how many rows went."""
     cur = conn.execute(
-        "DELETE FROM message WHERE scene_id IN (SELECT id FROM scene WHERE timeline_id = ?) "
-        "AND id >= ?",
-        (timeline_id, message_id),
+        "DELETE FROM message WHERE scene_id = ? AND id >= ?", (scene_id, message_id)
     )
     return cur.rowcount
 
 
-def prune_empty_scenes(conn, timeline_id):
+def branch_scene(conn, timeline, scene, message_id):
+    """Fork a scene at a message, keeping everything before it. Sibling in the same timeline."""
+    sibling = add_scene(conn, timeline["id"], f"{scene['title']} (branch)")
     conn.execute(
-        "DELETE FROM scene WHERE timeline_id = ? AND id NOT IN "
-        "(SELECT scene_id FROM message WHERE scene_id IS NOT NULL)",
-        (timeline_id,),
+        "INSERT INTO message (scene_id, role, content, created) "
+        "SELECT ?, role, content, created FROM message WHERE scene_id = ? AND id < ? ORDER BY id",
+        (sibling["id"], scene["id"], message_id or (1 << 62)),
     )
-    if current_scene(conn, timeline_id) is None:
-        add_scene(conn, timeline_id)
+    return sibling["id"]
 
 
-def branch_timeline(conn, world_id, timeline, message_id):
-    """Fork a timeline at a message, keeping everything before it."""
+def branch_timeline(conn, world_id, timeline):
+    """Fork a whole timeline: same state and point of view, every transcript copied."""
     cur = conn.execute(
         "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -415,11 +406,13 @@ def branch_timeline(conn, world_id, timeline, message_id):
         ),
     )
     new_id = cur.lastrowid
-    scene = add_scene(conn, new_id, "Scene 1")
-    conn.execute(
-        "INSERT INTO message (scene_id, role, content, created) "
-        "SELECT ?, m.role, m.content, m.created FROM message m JOIN scene s ON s.id = m.scene_id "
-        "WHERE s.timeline_id = ? AND m.id < ? ORDER BY m.id",
-        (scene["id"], timeline["id"], message_id or (1 << 62)),
-    )
+    for scene in scenes(conn, timeline["id"]):
+        copy = add_scene(conn, new_id, scene["title"], scene["summary"])
+        conn.execute(
+            "INSERT INTO message (scene_id, role, content, created) "
+            "SELECT ?, role, content, created FROM message WHERE scene_id = ? ORDER BY id",
+            (copy["id"], scene["id"]),
+        )
+    if not scenes(conn, new_id):
+        add_scene(conn, new_id, "Scene 1")
     return new_id
