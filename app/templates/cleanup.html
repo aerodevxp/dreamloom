@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Cleanup · {{ world.name }}{% endblock %}
+{% block body %}
+<p><a href="/worlds/{{ world.id }}?cleanup={{ job.id }}">← {{ world.name }}</a></p>
+
+{% set failed = job.status == 'error' %}
+{% set ready = job.status == 'done' %}
+
+<section class="card pending">
+  <h1 id="headline">
+    {% if failed %}Cleanup failed
+    {% elif ready %}Done — opening the world…
+    {% else %}Merging duplicates…{% endif %}
+  </h1>
+  <p class="muted" id="note">
+    Your entries are already committed, so this page is only a view of the sweep: close it,
+    refresh it or come back later and the job carries on. Leaving now costs you nothing but the
+    summary.
+  </p>
+  <div class="bar"><div class="bar-fill pulse"></div></div>
+  <p class="muted tiny">
+    Job #{{ job.id }} · <span id="status">{{ job.status }}</span> · only the entries this
+    import just wrote are in its reach
+  </p>
+  <p class="error" id="error"{% if not failed %} hidden{% endif %}>{{ job.message }}</p>
+  <p><a href="/worlds/{{ world.id }}?cleanup={{ job.id }}">Back to the world</a></p>
+</section>
+
+<section class="card">
+  <h2>What is running</h2>
+  <p class="muted tiny">The commit that brought you here was already written and committed
+  before this job started, so the world holds exactly what you reviewed. Within those rows the
+  sweep merges names that are forms of each other — keeping the survivor's text and folding the
+  other names in as keywords — and drops rows that came back with no body. Whatever it declines
+  to decide, and anything you added by hand, is left alone and waits for you on
+  <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
+</section>
+
+<script>
+/* The sweep is short, so there is no meter to fill. Poll until the job closes: on `done` the
+   world page reads the counts out of the job payload, on `error` it reads the message. A
+   refresh here lands on this same URL, and a job that already closed is bounced server-side
+   before this script ever exists. */
+const jobId = {{ job.id }};
+const worldUrl = "/worlds/{{ world.id }}?cleanup=" + jobId;
+const headline = document.getElementById("headline");
+const note = document.getElementById("note");
+const statusEl = document.getElementById("status");
+const errEl = document.getElementById("error");
+let closed = false;
+
+function finish(done) {
+  closed = true;
+  headline.textContent = done ? "Done — opening the world…" : "Cleanup failed";
+  note.hidden = true;
+  if (done) location.replace(worldUrl);
+}
+
+async function poll() {
+  if (closed) return;
+  let d;
+  try {
+    const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
+    d = await r.json();
+  } catch (e) {
+    setTimeout(poll, 1200);
+    return;
+  }
+  statusEl.textContent = d.status;
+  if (d.status === "done") return finish(true);
+  if (d.status === "error") {
+    errEl.hidden = false;
+    errEl.textContent = d.message || "Unknown error.";
+    return finish(false);
+  }
+  setTimeout(poll, 700);
+}
+
+/* bfcache hands this page back with a stale DOM and no timers; resume instead of sitting on
+   whatever status it was frozen at. */
+addEventListener("pageshow", (e) => {
+  if (e.persisted) {
+    closed = false;
+    errEl.hidden = true;
+    poll();
+  }
+});
+
+poll();
+</script>
+{% endblock %}
