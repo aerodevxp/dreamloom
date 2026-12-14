@@ -1,5 +1,6 @@
 import json
 import os
+import re
 
 import httpx
 
@@ -11,6 +12,8 @@ MODEL = os.environ.get("LLM_MODEL", "local-model")
 MAX_ROUNDS = int(os.environ.get("MAX_TOOL_ROUNDS", "4"))
 CHUNK_SIZE = int(os.environ.get("IMPORT_CHUNK_CHARS", "4000"))
 MAX_CHUNKS = int(os.environ.get("IMPORT_MAX_CHUNKS", "60"))
+
+SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
 TOOLS = [
     {
@@ -125,24 +128,59 @@ async def generate(messages, lookup):
         return resp.json()["choices"][0]["message"].get("content") or ""
 
 
-def chunk_text(text):
-    paras = [p.strip() for p in text.replace("\r\n", "\n").split("\n\n") if p.strip()]
+def _units(text):
+    """Break text into the smallest pieces that still respect a boundary.
+
+    Order of preference: blank line, single newline, sentence end, hard slice.
+    """
+    units = []
+    for block in text.replace("\r\n", "\n").split("\n\n"):
+        for line in block.split("\n"):
+            line = line.strip()
+            if not line:
+                continue
+            if len(line) <= CHUNK_SIZE:
+                units.append(line)
+                continue
+            buf = ""
+            for sentence in SENTENCE_BREAK.split(line):
+                if len(sentence) > CHUNK_SIZE:
+                    if buf:
+                        units.append(buf)
+                        buf = ""
+                    for i in range(0, len(sentence), CHUNK_SIZE):
+                        units.append(sentence[i:i + CHUNK_SIZE])
+                    continue
+                if buf and len(buf) + len(sentence) + 1 > CHUNK_SIZE:
+                    units.append(buf)
+                    buf = ""
+                buf = f"{buf} {sentence}" if buf else sentence
+            if buf:
+                units.append(buf)
+    return units
+
+
+def _pack(units):
     chunks = []
     cur = ""
-    for p in paras:
-        while len(p) > CHUNK_SIZE:
-            if cur:
-                chunks.append(cur)
-                cur = ""
-            chunks.append(p[:CHUNK_SIZE])
-            p = p[CHUNK_SIZE:]
-        if cur and len(cur) + len(p) + 2 > CHUNK_SIZE:
+    for unit in units:
+        if cur and len(cur) + len(unit) + 1 > CHUNK_SIZE:
             chunks.append(cur)
             cur = ""
-        cur = (cur + "\n\n" + p).strip() if cur else p
+        cur = f"{cur}\n{unit}" if cur else unit
     if cur:
         chunks.append(cur)
-    return chunks[:MAX_CHUNKS] or [text[:CHUNK_SIZE]]
+    return chunks
+
+
+def chunk_text(text):
+    return _pack(_units(text)) or [text[:CHUNK_SIZE]]
+
+
+def plan_chunks(text):
+    """Return (total chunks, chunks that will actually be sent)."""
+    total = len(chunk_text(text)) if text.strip() else 0
+    return total, min(total, MAX_CHUNKS)
 
 
 async def _extract_chunk(client, chunk, index, total):
@@ -174,8 +212,16 @@ async def _extract_chunk(client, chunk, index, total):
 
 
 async def extract(text):
-    chunks = chunk_text(text)
-    result = {"description": "", "tone": "", "rules": "", "entries": []}
+    total, used = plan_chunks(text)
+    chunks = chunk_text(text)[:used]
+    result = {
+        "description": "",
+        "tone": "",
+        "rules": "",
+        "entries": [],
+        "truncated": total > used,
+        "chunks_used": used,
+    }
     seen = set()
 
     async with httpx.AsyncClient(timeout=300) as client:

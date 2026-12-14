@@ -9,7 +9,10 @@
 <body>
 <nav>
   <a href="/" class="brand">Worldkeeper</a>
-  <form method="post" action="/logout"><button class="link">Log out</button></form>
+  <div class="navlinks">
+    <a href="/worlds/import">Import</a>
+    <form method="post" action="/logout"><button class="link">Log out</button></form>
+  </div>
 </nav>
 <main>
 {% block body %}{% endblock %}

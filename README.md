@@ -10,9 +10,15 @@ Single-user, world-first roleplay frontend. World is the root entity; scenes are
 
 Then open http://localhost:8000 and log in.
 
+**Rebuild after every code change.** `docker compose restart` reuses the old image; new routes 404 until you pass `--build`.
+
 ## Importing a world
 
-`/worlds/import` accepts a `.txt` upload or a paste. The text is stored on the world as editable source. From the world's import page you can revise the source, then run extraction: the text is split on paragraph boundaries into `IMPORT_CHUNK_CHARS` chunks (capped by `IMPORT_MAX_CHUNKS`) and each chunk is sent to the model, which must answer with a forced `save_entries` tool call. Results merge, de-duplicate by kind + name, and land in an editable preview. Nothing reaches the entity table until you commit.
+Two ways in: the **Import** link in the top nav, or the **Import a world from text** button on the worlds page.
+
+`/worlds/import` accepts a `.txt` upload or a paste. The text is stored on the world as editable source. From the world's import page, the current source is chunked on blank lines, then single newlines, then sentence ends, then hard-sliced at `IMPORT_CHUNK_CHARS` as a last resort — the page tells you how many requests that will be before you send anything. Each chunk goes to the model, which must answer with a forced `save_entries` tool call. Results merge, de-duplicate by kind + name, and land in an editable preview. Nothing reaches the entity table until you commit.
+
+`IMPORT_MAX_CHUNKS` is a hard ceiling; when the source is longer, the page warns you that only the first N chunks were sent.
 
 ## Notes
 

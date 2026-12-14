@@ -52,6 +52,19 @@ def page(request, name, **ctx):
     return templates.TemplateResponse(request, name, ctx)
 
 
+def import_page_ctx(request, world, **ctx):
+    total, used = llm.plan_chunks(world["source_text"])
+    return page(
+        request,
+        "import.html",
+        world=world,
+        kinds=KINDS,
+        chunks_total=total,
+        chunks_used=used,
+        **ctx,
+    )
+
+
 def world_or_404(conn, world_id):
     world = db.one(conn.execute("SELECT * FROM world WHERE id = ?", (world_id,)))
     if not world:
@@ -150,7 +163,7 @@ async def import_world(
 def import_page(request: Request, world_id: int):
     with db.connect() as conn:
         world = world_or_404(conn, world_id)
-    return page(request, "import.html", world=world, drafts=None, kinds=KINDS, error=None)
+    return import_page_ctx(request, world, drafts=None, error=None)
 
 
 @app.post("/worlds/{world_id}/import/source")
@@ -168,26 +181,21 @@ async def import_extract(request: Request, world_id: int):
         source = world["source_text"]
 
     if not source.strip():
-        return page(
-            request, "import.html", world=world, drafts=None, kinds=KINDS,
-            error="Source text is empty.",
-        )
+        return import_page_ctx(request, world, drafts=None, error="Source text is empty.")
 
     try:
         drafts = await llm.extract(source)
     except Exception as exc:
-        return page(
-            request, "import.html", world=world, drafts=None, kinds=KINDS,
-            error=f"Extraction failed: {exc}",
+        return import_page_ctx(
+            request, world, drafts=None, error=f"Extraction failed: {exc}"
         )
 
     if not drafts["entries"]:
-        return page(
-            request, "import.html", world=world, drafts=None, kinds=KINDS,
-            error="The model returned no entries for this text.",
+        return import_page_ctx(
+            request, world, drafts=None, error="The model returned no entries for this text."
         )
 
-    return page(request, "import.html", world=world, drafts=drafts, kinds=KINDS, error=None)
+    return import_page_ctx(request, world, drafts=drafts, error=None)
 
 
 @app.post("/worlds/{world_id}/import/commit")
