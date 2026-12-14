@@ -1,6 +1,7 @@
 """Find duplicate and dead world entries, then merge or drop them.
 
-Lexical and reviewable: nothing is deleted until the review page is committed.
+Reviewable by default: nothing is deleted until the review page is committed. `sweep()` is the
+exception — it is the same work minus the asking, for the post-import path.
 
 Duplicates come from two passes over the same catalogue:
 
@@ -53,6 +54,12 @@ BODY_CAP = 600
 # What the model is shown per entry, and how many entries it is shown at all.
 SNIPPET = 110
 CATALOGUE_LIMIT = 400
+
+# Debris codes. `sweep()` drops the first two automatically; `short` is left alone because a
+# one-character name can be deliberate ("X"), so it is worth a human glance.
+DEAD_EMPTY = "empty"
+DEAD_RESTATES = "restates"
+DEAD_SHORT = "short"
 
 
 def normalize(text) -> str:
@@ -348,13 +355,55 @@ def dead(entities) -> list:
         strong, weak = identities(e["name"])
         names = strong | weak
         if not body:
-            out.append({"entry": e, "why": "empty body"})
+            out.append({"entry": e, "code": DEAD_EMPTY, "why": "empty body"})
         elif body in names:
-            out.append({"entry": e, "why": "body only restates the name"})
+            out.append({
+                "entry": e, "code": DEAD_RESTATES, "why": "body only restates the name",
+            })
         elif len(core(e["name"])) < MIN_NAME:
-            out.append({"entry": e, "why": "name is a single character"})
+            out.append({"entry": e, "code": DEAD_SHORT, "why": "name is a single character"})
     out.sort(key=lambda d: d["entry"]["name"].lower())
     return out
+
+
+def sweep(conn, world_id) -> tuple:
+    """Merge the certain duplicates and drop the certain debris. No review step.
+
+    Called straight after an import commits, so a freshly imported world arrives already
+    tidied instead of needing a detour through the review page.
+
+    Conservative on purpose. A group is only auto-merged when each member's name is a strong
+    alias of the survivor's — one name is a form of the other — because that is the case a
+    careful editor would not hesitate over. Fuzzy-name groups and cross-kind pairs are left
+    for review. Merges union the bodies, so no sentence is lost either way.
+
+    Debris is recomputed after the merges, since a survivor's body changes as things fold in;
+    empty and name-only bodies are dropped, single-character names are left for review.
+    Returns (merged, dropped).
+    """
+    merged = 0
+    for group in groups(db.entities(conn, world_id)):
+        survivor = group["survivor"]
+        keep = [survivor]
+        for member in group["members"]:
+            if member["id"] == survivor["id"]:
+                continue
+            if _name_match(member["name"], survivor["name"])[1]:
+                keep.append(member)
+        if len(keep) < 2:
+            continue
+        if apply(conn, survivor["id"], [m["id"] for m in keep], "union"):
+            merged += 1
+
+    doomed = [
+        d["entry"]["id"]
+        for d in dead(db.entities(conn, world_id))
+        if d["code"] != DEAD_SHORT
+    ]
+    if doomed:
+        db.delete_entities(conn, doomed)
+
+    return merged, len(doomed)
 
 
 def apply(conn, survivor_id, ids, mode="longest") -> bool:

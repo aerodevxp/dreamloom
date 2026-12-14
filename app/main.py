@@ -17,7 +17,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-state-cadence"
+BUILD = "2026-12-14-auto-crunch-on-import"
 
 KINDS = db.KINDS
 
@@ -742,6 +742,14 @@ def draft_page(request: Request, world_id: int, job_id: int):
 
 @app.post("/worlds/{world_id}/import/commit")
 async def import_commit(request: Request, world_id: int):
+    """Write the reviewed entries, then clean them up without asking.
+
+    The sweep is the same work as the crunch page minus the review step, run inside this
+    transaction so the world never exists in a duplicated state: certain duplicates are merged
+    with bodies unioned, and bodies that are empty or only restate a name are dropped. What it
+    will not touch — fuzzy-name pairs, cross-kind pairs, single-character names — is left on
+    /crunch with a link from the banner.
+    """
     form = await request.form()
     try:
         count = int(form.get("count", 0))
@@ -774,7 +782,14 @@ async def import_commit(request: Request, world_id: int):
                 (form.get(f"keywords_{i}") or "").strip(),
                 content,
             )
-    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+        merged, dropped = crunch.sweep(conn, world_id)
+
+    if merged or dropped:
+        log.info("import into world %s auto-merged %d group(s), dropped %d entr(ies)",
+                 world_id, merged, dropped)
+    return RedirectResponse(
+        f"/worlds/{world_id}?merged={merged}&dropped={dropped}", status_code=303
+    )
 
 
 @app.post("/worlds/{world_id}/crunch/ask")
@@ -892,7 +907,8 @@ async def crunch_commit(request: Request, world_id: int):
 
 
 @app.get("/worlds/{world_id}")
-def world_detail(request: Request, world_id: int):
+def world_detail(request: Request, world_id: int, merged: int = 0, dropped: int = 0):
+    """The world page. `merged`/`dropped` report the auto-cleanup that follows an import."""
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         entities = db.entities(conn, world_id)
@@ -915,6 +931,8 @@ def world_detail(request: Request, world_id: int):
         entities=entities,
         colors=colors,
         timelines=timelines,
+        merged=merged,
+        dropped=dropped,
     )
 
 

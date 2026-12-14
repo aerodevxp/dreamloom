@@ -1,6 +1,17 @@
 {% extends "base.html" %}
 {% block title %}{{ world.name }}{% endblock %}
 {% block body %}
+{% if merged or dropped %}
+  <section class="card">
+    <h2>Cleanup after import</h2>
+    <p class="ok">
+      {% if merged %}Merged {{ merged }} duplicate group{{ '' if merged == 1 else 's' }}.{% endif %}
+      {% if dropped %} Dropped {{ dropped }} dead entr{{ 'y' if dropped == 1 else 'ies' }}.{% endif %}
+    </p>
+    <p class="muted tiny">This runs on every commit: names that are forms of each other are merged with their text combined, and bodies that are empty or only restate the name are dropped. Fuzzy-name pairs, cross-kind pairs and single-character names were left alone — <a href="/worlds/{{ world.id }}/crunch">review those</a>, and ask the model there for the ones no string match can see.</p>
+  </section>
+{% endif %}
+
 <section class="card">
   <h1>{{ world.name }}</h1>
   <p class="muted">Timelines are the arcs. Each holds scenes, and a scene is a chat that can run as long as you like.</p>
@@ -19,7 +30,7 @@
       {% endif %}
       <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}{% if t.parent_id %} · branch{% endif %}</span>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
-            onsubmit="return delete confirm('Delete this timeline, its scenes and their transcripts?')">
+            onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
         <button class="link">delete</button>
       </form>
     </li>
@@ -45,7 +56,7 @@
 
 <section class="card">
   <h2>Entities</h2>
-  <p class="muted tiny">NPCs here are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Imports duplicate characters under variant names: <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> groups <code>Raph</code>, <code>Raphael</code> and <code>Raph (Raphael)</code> together, catches the same thing saved under two kinds, and offers dead rows for deletion, with a review before anything goes.</p>
+  <p class="muted tiny">NPCs here are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Importing runs <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> automatically: <code>Raph</code>, <code>Raphael</code> and <code>Raph (Raphael)</code> are folded together as the import commits, and anything it leaves for you — fuzzy names, cross-kind pairs, single-character names — waits on that page with a review.</p>
   <table>
   {% for e in entities %}
     <tr>

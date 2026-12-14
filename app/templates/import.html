@@ -54,6 +54,7 @@
 
   <section class="card">
     <h2>Entries ({{ drafts.entries|length }})</h2>
+    <p class="muted tiny">Committing sweeps duplicates automatically: names that are forms of each other are merged with their text combined, and bodies that are empty or only restate the name are dropped. Fuzzy and cross-kind pairs are left for review on the world page afterwards. Drop anything here you would rather never write.</p>
     <input type="hidden" name="count" value="{{ drafts.entries|length }}">
     <table>
     {% for e in drafts.entries %}
