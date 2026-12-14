@@ -17,7 +17,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-crunch-form-ceiling"
+BUILD = "2026-12-14-timeline-default"
 
 KINDS = db.KINDS
 
@@ -553,7 +553,7 @@ def create_world(
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
         cur = conn.execute(
-            "INSERT INTO timeline (world_id, title) VALUES (?, 'Opening')", (world_id,)
+            "INSERT INTO timeline (world_id, title) VALUES (?, ?)", (world_id, db.FIRST_TIMELINE)
         )
         timeline_id = cur.lastrowid
         scene = db.add_scene(conn, timeline_id, "Scene 1")
@@ -596,7 +596,7 @@ async def import_card(request: Request, data: bytes, name: str):
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
         cur = conn.execute(
-            "INSERT INTO timeline (world_id, title) VALUES (?, 'Opening')", (world_id,)
+            "INSERT INTO timeline (world_id, title) VALUES (?, ?)", (world_id, db.FIRST_TIMELINE)
         )
         db.add_scene(conn, cur.lastrowid, "Scene 1")
         _, used = llm.plan_chunks(payload["source_text"])
@@ -635,7 +635,7 @@ async def import_world(
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
         cur = conn.execute(
-            "INSERT INTO timeline (world_id, title) VALUES (?, 'Opening')", (world_id,)
+            "INSERT INTO timeline (world_id, title) VALUES (?, ?)", (world_id, db.FIRST_TIMELINE)
         )
         db.add_scene(conn, cur.lastrowid, "Scene 1")
     return RedirectResponse(f"/worlds/{world_id}/import", status_code=303)

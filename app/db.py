@@ -12,6 +12,10 @@ DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
 
 KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
 
+# Title of the timeline a world is created with. "Opening" read like a scene name — and it
+# was the first scene's name too, so the timeline and its only scene were both "Opening".
+FIRST_TIMELINE = "Timeline1"
+
 KIND_ALIASES = {
     "place": "location",
     "city": "location",
