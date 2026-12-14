@@ -14,6 +14,40 @@
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
+{% if pending %}
+<section class="card pending" id="gen">
+  <p><strong>Generating…</strong> <span class="muted">This runs on the server — you can refresh or close the tab.</span></p>
+  <div class="bar"><div class="bar-fill pulse" id="gen-fill"></div></div>
+  <p class="error" id="gen-error" hidden></p>
+</section>
+<script>
+const genFill = document.getElementById("gen-fill");
+const genError = document.getElementById("gen-error");
+async function pollGen() {
+  try {
+    const r = await fetch("/jobs/{{ pending.id }}/status", { cache: "no-store" });
+    const d = await r.json();
+    if (d.status === "done") {
+      location.reload();
+      return;
+    }
+    if (d.status === "error") {
+      genFill.classList.remove("pulse");
+      genFill.style.width = "100%";
+      genFill.style.background = "var(--danger)";
+      genError.hidden = false;
+      genError.textContent = "Generation failed: " + (d.message || "unknown error");
+      return;
+    }
+    setTimeout(pollGen, 1200);
+  } catch (e) {
+    setTimeout(pollGen, 2000);
+  }
+}
+pollGen();
+</script>
+{% endif %}
+
 <article class="transcript">
 {% for m in messages %}
   <div class="msg {{ m.role }}">{{ m.content }}</div>
@@ -21,8 +55,8 @@
 </article>
 
 <form method="post" action="/worlds/{{ world.id }}/scenes/{{ scene.id }}/message" class="card">
-  <textarea name="content" rows="5" autofocus></textarea>
-  <button>Send</button>
+  <textarea name="content" rows="5" {% if not pending %}autofocus{% endif %}></textarea>
+  <button{% if pending %} disabled{% endif %}>Send</button>
 </form>
 
 <details class="card">

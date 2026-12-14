@@ -31,13 +31,18 @@ Every page carries a build stamp in the footer and is served with `Cache-Control
 
 The app probes write access at startup and prints the same hints to the log when it fails.
 
+## Jobs
+
+Nothing long-running is tied to the browser. Extraction and chat replies are both `job` rows driven by `asyncio` tasks inside the worker; the request returns immediately and the page polls the job.
+
+- **Chat.** `POST …/message` writes your turn, creates a job and redirects. The reply is generated server-side and inserted when it lands. The chat page polls and reloads itself on completion, so a refresh, a closed tab or a phone lock changes nothing. One generation per scene at a time; a second send while one runs is ignored.
+- **Jobs survive navigation, not a restart.** A Python edit or crash marks running jobs failed at startup, and finished jobs expire after two days. An aborted chat keeps your turn in the transcript so you can retry.
+
 ## Importing
 
 Both input types end at the same editable preview; nothing reaches the entity table until you commit.
 
-Extraction is a background job, not a blocking request. Starting one writes a `job` row, redirects to `/jobs/{id}`, and returns immediately. That page polls the job and draws a real progress bar: one tick per finished model call. When the job finishes it swaps itself for the draft preview at `/worlds/{id}/import/draft/{job_id}`, which is re-readable, so a refresh mid-review doesn't lose the result. Failures stop the bar and print the reason; the source is untouched and still retryable.
-
-Jobs left running by a restart are marked failed at startup, and finished jobs expire after two days.
+Extraction redirects to `/jobs/{id}`, which draws a real progress bar: one tick per finished model call. When it finishes the page swaps itself for the draft preview at `/worlds/{id}/import/draft/{job_id}`, which is re-readable, so a refresh mid-review doesn't lose the result. Failures stop the bar and print the reason; the source is untouched and still retryable.
 
 **Plain text.** Stored on the world as editable source. From the world's import page the source is chunked on blank lines, then single newlines, then sentence ends, then hard-sliced at `IMPORT_CHUNK_CHARS` as a last resort — the page tells you how many requests that will be before you send anything. Each chunk goes to the model, which must answer with a forced `save_entries` tool call. Results merge, de-duplicate by kind + name, and land in the preview.
 
@@ -52,4 +57,4 @@ If extraction fails on a card the import still completes: the world holds the fu
 - Any OpenAI-compatible `/chat/completions` endpoint works. The endpoint must support `tools` and forced `tool_choice`.
 - `MAX_TOOL_ROUNDS` caps retrieval loops per turn (default 4).
 - `cards.py` imports nothing but `db.normalize_kind`, so there's no cycle: `main → cards → db`.
-- Jobs run as `asyncio` tasks in the single uvicorn worker. That's fine for one user; a multi-worker deployment would need the poll to hit the same process or the job state to move to a broker.
+- Jobs run in the single uvicorn worker. For one user that's fine; multiple workers would need sticky routing or a real broker.

@@ -15,7 +15,7 @@ from . import cards, db, llm
 from .prompt import assemble
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-progress-jobs"
+BUILD = "2026-12-14-detached-chat"
 
 KINDS = db.KINDS
 
@@ -147,6 +147,23 @@ def job_or_404(conn, job_id):
     return job
 
 
+def make_lookup(conn, world_id):
+    def lookup(query: str):
+        like = f"%{query.strip()}%"
+        found = db.rows(
+            conn.execute(
+                "SELECT kind, name, content FROM entity WHERE world_id = ? AND "
+                "(name LIKE ? OR keywords LIKE ? OR content LIKE ?) LIMIT 8",
+                (world_id, like, like, like),
+            )
+        )
+        if not found:
+            return "No matching world entries."
+        return "\n\n".join(f"[{e['kind']}] {e['name']}\n{e['content']}" for e in found)
+
+    return lookup
+
+
 async def run_job(job_id, text, hint="", entries=None):
     """Extract in the background, reporting each finished chunk as progress."""
     def progress(done, total):
@@ -163,6 +180,44 @@ async def run_job(job_id, text, hint="", entries=None):
         return
 
     db.finish_job(job_id, drafts)
+
+
+async def run_chat(job_id, world_id, scene_id, content):
+    """Generate a reply in the background so the client can drop out."""
+    try:
+        with db.session() as conn:
+            world = world_or_404(conn, world_id)
+            scene = scene_or_404(conn, world_id, scene_id)
+            conn.execute(
+                "INSERT INTO message (scene_id, role, content) VALUES (?, 'user', ?)",
+                (scene_id, content),
+            )
+            sections = db.rows(
+                conn.execute(
+                    "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position",
+                    (world_id,),
+                )
+            )
+            history = db.rows(
+                conn.execute(
+                    "SELECT role, content FROM message WHERE scene_id = ? ORDER BY id",
+                    (scene_id,),
+                )
+            )
+            messages = assemble(world, scene, sections, history)
+            lookup = make_lookup(conn, world_id)
+
+        reply = await llm.generate(messages, lookup)
+    except Exception as exc:
+        db.fail_job(job_id, exc)
+        return
+
+    with db.session() as conn:
+        conn.execute(
+            "INSERT INTO message (scene_id, role, content) VALUES (?, 'assistant', ?)",
+            (scene_id, reply),
+        )
+    db.finish_job(job_id, {"scene_id": scene_id})
 
 
 @app.get("/login")
@@ -471,8 +526,16 @@ def chat(request: Request, world_id: int, scene_id: int):
         messages = db.rows(
             conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
         )
+        pending = db.pending_job(conn, scene_id)
     return page(
-        request, "chat.html", world=world, scene=scene, entities=entities, messages=messages, error=None
+        request,
+        "chat.html",
+        world=world,
+        scene=scene,
+        entities=entities,
+        messages=messages,
+        pending=pending,
+        error=None,
     )
 
 
@@ -493,69 +556,22 @@ def update_state(
     return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
 
 
-def make_lookup(conn, world_id):
-    def lookup(query: str):
-        like = f"%{query.strip()}%"
-        found = db.rows(
-            conn.execute(
-                "SELECT kind, name, content FROM entity WHERE world_id = ? AND "
-                "(name LIKE ? OR keywords LIKE ? OR content LIKE ?) LIMIT 8",
-                (world_id, like, like, like),
-            )
-        )
-        if not found:
-            return "No matching world entries."
-        return "\n\n".join(f"[{e['kind']}] {e['name']}\n{e['content']}" for e in found)
-
-    return lookup
-
-
 @app.post("/worlds/{world_id}/scenes/{scene_id}/message")
 async def send_message(request: Request, world_id: int, scene_id: int, content: str = Form("")):
+    url = f"/worlds/{world_id}/scenes/{scene_id}"
     content = content.strip()
     if not content:
-        return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+        return RedirectResponse(url, status_code=303)
 
     with db.session() as conn:
-        world = world_or_404(conn, world_id)
-        scene = scene_or_404(conn, world_id, scene_id)
-        conn.execute(
-            "INSERT INTO message (scene_id, role, content) VALUES (?, 'user', ?)",
-            (scene_id, content),
-        )
-        sections = db.rows(
-            conn.execute(
-                "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position", (world_id,)
-            )
-        )
-        history = db.rows(
-            conn.execute("SELECT role, content FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
-        )
+        world_or_404(conn, world_id)
+        scene_or_404(conn, world_id, scene_id)
+        if db.pending_job(conn, scene_id):
+            return RedirectResponse(url, status_code=303)
+        job_id = db.create_job(conn, world_id, "chat", 1, scene_id=scene_id)
 
-        messages = assemble(world, scene, sections, history)
-        lookup = make_lookup(conn, world_id)
-
-        try:
-            reply = await llm.generate(messages, lookup)
-        except Exception as exc:
-            entities = db.rows(conn.execute("SELECT * FROM entity WHERE world_id = ?", (world_id,)))
-            msgs = db.rows(conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,)))
-            return page(
-                request,
-                "chat.html",
-                world=world,
-                scene=scene,
-                entities=entities,
-                messages=msgs,
-                error=f"Generation failed: {exc}",
-            )
-
-        conn.execute(
-            "INSERT INTO message (scene_id, role, content) VALUES (?, 'assistant', ?)",
-            (scene_id, reply),
-        )
-
-    return RedirectResponse(f"/worlds/{world_id}/scenes/{scene_id}", status_code=303)
+    asyncio.create_task(run_chat(job_id, world_id, scene_id, content))
+    return RedirectResponse(url, status_code=303)
 
 
 @app.get("/worlds/{world_id}/prompt")

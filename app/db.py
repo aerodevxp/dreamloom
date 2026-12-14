@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS prompt_section (
 CREATE TABLE IF NOT EXISTS job (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
+    scene_id INTEGER REFERENCES scene(id) ON DELETE CASCADE,
     kind TEXT NOT NULL DEFAULT 'text',
     status TEXT NOT NULL DEFAULT 'running',
     total INTEGER NOT NULL DEFAULT 0,
@@ -169,6 +170,7 @@ def init_db():
     with session() as conn:
         conn.executescript(SCHEMA)
         _ensure_column(conn, "world", "source_text", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "job", "scene_id", "INTEGER")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
                      "WHERE status = 'running'")
         conn.execute("DELETE FROM job WHERE created < datetime('now', '-2 days')")
@@ -206,17 +208,27 @@ def seed_sections(conn, world_id):
         )
 
 
-def create_job(conn, world_id, kind, total, payload=None):
+def create_job(conn, world_id, kind, total, payload=None, scene_id=None):
     cur = conn.execute(
-        "INSERT INTO job (world_id, kind, status, total, done, payload) "
-        "VALUES (?, ?, 'running', ?, 0, ?)",
-        (world_id, kind, total, json.dumps(payload or {})),
+        "INSERT INTO job (world_id, scene_id, kind, status, total, done, payload) "
+        "VALUES (?, ?, ?, 'running', ?, 0, ?)",
+        (world_id, scene_id, kind, total, json.dumps(payload or {})),
     )
     return cur.lastrowid
 
 
 def get_job(conn, job_id):
     return one(conn.execute("SELECT * FROM job WHERE id = ?", (job_id,)))
+
+
+def pending_job(conn, scene_id):
+    return one(
+        conn.execute(
+            "SELECT * FROM job WHERE scene_id = ? AND kind = 'chat' AND status = 'running' "
+            "ORDER BY id DESC LIMIT 1",
+            (scene_id,),
+        )
+    )
 
 
 def bump_job(job_id, done, total):
