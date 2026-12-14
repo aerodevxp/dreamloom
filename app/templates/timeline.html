@@ -43,6 +43,19 @@
   <p class="muted">Shared by every scene in this timeline. The model keeps it current by itself and calls it ahead of the prose — edit it whenever you want to overrule the model.</p>
 </section>
 
+{% set npcs = entities|selectattr("kind", "equalto", "npc")|list %}
+<section class="card">
+  <h2>Cast</h2>
+  {% if npcs %}
+    <p class="muted tiny">The model leads each beat with <code>[narrator]</code> for description and <code>[char:Name]</code> for anyone below. Names must match exactly, so renaming an NPC here changes its tag.</p>
+    <ul class="list">
+    {% for n in npcs %}<li><strong>{{ n.name }}</strong></li>{% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted tiny">No NPCs in this world, so replies stay untagged narration. <a href="/worlds/{{ world.id }}">Add one as an entity</a> and it becomes taggable.</p>
+  {% endif %}
+</section>
+
 <section class="card">
   <h2>This timeline</h2>
   <div class="inline row-tools">

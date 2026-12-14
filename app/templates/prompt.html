@@ -4,6 +4,16 @@
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 {% if saved %}<p class="ok">Saved.</p>{% endif %}
 
+<section class="card">
+  <h1>Always appended</h1>
+  <p class="muted">Two blocks are added after everything you assemble here, on every turn, and are not editable as sections:</p>
+  <ul class="list">
+    <li><div><strong>Point of view</strong> <span class="muted">— who the player speaks for in the current scene</span></div></li>
+    <li><div><strong>Speaker tags</strong> <span class="muted">— only when the world has NPCs; tells the model to lead each beat with <code>[narrator]</code> or <code>[char:Name]</code> and lists the cast it may tag</span></div></li>
+  </ul>
+  <p class="muted tiny">Both apply to the full override below as well, so a raw prompt can never lose them. A world with no NPCs gets no tag instructions and the model writes plain narration instead — the cast comes from entities of kind <em>npc</em>.</p>
+</section>
+
 <form method="post" action="/worlds/{{ world.id }}/prompt">
   <section class="card">
     <h1>Prompt assembly</h1>
@@ -30,6 +40,7 @@
       Use this instead of the sections above
     </label>
     <textarea name="raw_prompt" rows="24" placeholder="Paste your full system prompt here.">{{ world.raw_prompt }}</textarea>
+    <p class="muted tiny">The point-of-view and speaker-tag blocks are still appended after this text, so the model keeps its POV and tag list either way.</p>
     <button>Save override</button>
   </section>
 </form>
