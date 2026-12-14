@@ -1,2 +1,50 @@
-.aider*
+# Secrets. Commit .env.example, never .env.
 .env
+.env.*
+!.env.example
+
+# The database: world bibles, every transcript, all of it local. DB_PATH defaults into here.
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Database dumps and ad-hoc backups.
+*.sql
+*.bak
+*.backup
+*.dump
+
+# Compose overrides often carry real passwords and a real SECRET_KEY.
+docker-compose.override.yml
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.python-version
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Logs and local run artefacts
+*.log
+logs/
+tmp/
+scratch/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

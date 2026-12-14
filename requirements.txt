@@ -1,3 +1,5 @@
+# Exact pins. Rebuilds are only reproducible if these never float; change them deliberately,
+# never to `>=`. Compose mounts app/ for hot reload, so this file only matters at --build time.
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 jinja2==3.1.5

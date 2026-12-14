@@ -1,7 +1,27 @@
+# Never send secrets or the database as build context. No current layer copies them, but a
+# future `COPY . .` would bake .env straight into a published image.
+.env
+.env.*
 data
+
 .git
 .gitignore
+*.md
+
+# Python cruft that must never reach the image.
 __pycache__
-*.pyc
-*.db
+*.py[cod]
+*.egg-info
+.venv
+venv
+env
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Local run artefacts
+*.log
+logs
+tmp
+scratch
 nerdctl*
