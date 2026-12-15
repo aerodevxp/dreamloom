@@ -780,7 +780,8 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
 
     The state is inherited the same way, from the scene before it and then from the timeline's
     mirror. A new scene starts where the last one left off rather than at "nowhere, no time":
-    it is a continuation, and the model refines the copy on its first turn.
+    it is a continuation, and the model refines the copy on its first turn. Callers that got a
+    better opening state out of the model pass it in instead and it wins.
 
     The brief is inherited too rather than defaulted to empty: the next scene of an arc
     usually wants the same thing to keep happening, and a blank box is one keystroke to clear
@@ -860,6 +861,13 @@ def scene_messages(conn, scene_id, limit=40):
         )
     )
     return found[-limit:]
+
+
+def count_messages(conn, scene_id):
+    """How many turns a scene holds, for the summary checkpoint."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM message WHERE scene_id = ?", (scene_id,)
+    ).fetchone()[0]
 
 
 def last_message(conn, scene_id):

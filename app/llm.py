@@ -10,7 +10,7 @@ BASE_URL = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/
 API_KEY = os.environ.get("LLM_API_KEY", "none")
 MODEL = os.environ.get("LLM_MODEL", "local-model")
 MAX_ROUNDS = int(os.environ.get("MAX_TOOL_ROUNDS", "4"))
-CHUNK_SIZE = int(os.environ.get("IMPORT_CHUNK_CHARS", "4000"))
+CHUNK_SIZE = os.environ.get("IMPORT_CHUNK_CHARS", "4000")
 MAX_CHUNKS = int(os.environ.get("IMPORT_MAX_CHUNKS", "60"))
 
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
@@ -131,13 +131,17 @@ SCENE_TOOL = {
     "type": "function",
     "function": {
         "name": "save_scene",
-        "description": "Report the planned scene's title, timeframe and/or brief.",
+        "description": "Report the planned scene's opening state and its framing.",
         "parameters": {
             "type": "object",
             "properties": {
-                "title": {
+                "where": {
                     "type": "string",
-                    "description": "Two to five concrete words, in the world's register, unnumbered.",
+                    "description": (
+                        "Where this scene opens. A concrete place, consistent with the world "
+                        "and with the scene before it — moved on to somewhere new if that is "
+                        "where the story goes next, not simply the last place again."
+                    ),
                 },
                 "when": {
                     "type": "string",
@@ -145,6 +149,17 @@ SCENE_TOOL = {
                         "When the scene happens, at or after the previous scene: a date, a "
                         "time of day, an elapsed mark — in the world's own terms."
                     ),
+                },
+                "time": {
+                    "type": "string",
+                    "description": (
+                        "The clock this scene opens at: time of day, or elapsed time since the "
+                        "scene before. Concrete and consistent with `when`."
+                    ),
+                },
+                "title": {
+                    "type": "string",
+                    "description": "Two to five concrete words, in the world's register, unnumbered.",
                 },
                 "brief": {
                     "type": "string",
@@ -194,6 +209,10 @@ SCENE_SYSTEM = (
     "You are planning the next scene of an ongoing roleplay. You get the world, the previous "
     "scene's state and the scene this one follows, and you invent only the parts of the new "
     "scene that were left blank.\n"
+    "You always place the scene, even when its title, timeframe and brief were typed by hand: "
+    "`where` is the concrete location it opens in and `time` is the clock it opens at, both "
+    "consistent with the previous scene and free to move on from it — another room, a later "
+    "hour, wherever the arc goes next. Never invent a place the world cannot already reach.\n"
     "The timeframe must sit at or after the previous one — later the same day, the next "
     "morning, days on — expressed in the world's own terms: a date, a time of day, an elapsed "
     "mark. Never earlier, and never a copy of the one before it. The title is two to five "
@@ -207,6 +226,10 @@ HEADERS = {
     "Authorization": f"Bearer {API_KEY}",
     "Content-Type": "application/json",
 }
+
+# Every field a planned scene can carry. `where` and `time` are asked for on every draft —
+# the scene form has no boxes for them — and the rest only when the caller left them blank.
+SCENE_FIELDS = ("where", "time", "title", "when", "brief")
 
 
 def _resolve(name, args, raw, lookup, state):
@@ -420,11 +443,15 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
 
 
 async def plan_scene(world, timeline, previous, cast, want):
-    """Invent the values a caller left blank for a new scene.
+    """Invent the values a caller left blank for a new scene, and always its opening place.
 
     `want` is the list of blank field names; only those keys are read back out, so anything
-    already typed by hand survives untouched. Any failure is the caller's to absorb — it
-    falls back to the stock phrases — so this returns {} rather than raising on a bad answer.
+    already typed by hand survives untouched. `where` and `time` are expected to be in it
+    unconditionally — the new scene is placed even when its title, timeframe and brief were
+    typed — and an absent answer simply falls through to what the scene inherited.
+
+    Any failure is the caller's to absorb — it falls back to the inherited state and the stock
+    phrases — so this returns {} rather than raising on a bad answer.
     """
     lines = [
         f"World: {world['name']}",
@@ -442,6 +469,7 @@ async def plan_scene(world, timeline, previous, cast, want):
             f"Clock: {previous.get('time') or '—'}",
             f"Agenda: {previous.get('agenda') or '—'}",
             f"What happens: {previous.get('brief') or '—'}",
+            f"How it went: {previous.get('summary') or '—'}",
         ]
     if cast:
         lines += ["", "Cast: " + ", ".join(cast)]

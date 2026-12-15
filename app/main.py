@@ -25,7 +25,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-scene-state"
+BUILD = "2026-12-15-scene-seed"
 
 KINDS = db.KINDS
 
@@ -57,6 +57,11 @@ _logout_at = 0.0
 # Long enough to cover typing a password, short enough that a much later visit to /logout is
 # not mistaken for the answer to an old challenge.
 LOGOUT_WINDOW = 60.0
+
+# How many turns of a scene may go by between recaps. A recap is also always written for the
+# scene before a new one is created, so the sibling line the prompt carries is never blank —
+# this is only the checkpoint inside a long scene, where nothing else would refresh it.
+SUMMARY_EVERY = int(os.environ.get("SUMMARY_EVERY_MESSAGES", "15"))
 
 # The server's event loop, captured at startup, plus strong references to the jobs we
 # scheduled on it. Handler threads have no running loop of their own, so nothing here may
@@ -441,7 +446,12 @@ def make_state(scene_id):
 
 
 async def refresh_summary(scene_id):
-    """Rewrite one scene's summary in the background. Best effort."""
+    """Rewrite one scene's summary. Best effort.
+
+    Called before the next scene is created, and on a checkpoint inside a long scene. The
+    summary is what the sibling lines in every other scene's prompt are built from, so it is
+    the continuity mechanism — not decoration.
+    """
     try:
         with db.session() as conn:
             scene = db.one(conn.execute("SELECT * FROM scene WHERE id = ?", (scene_id,)))
@@ -456,6 +466,23 @@ async def refresh_summary(scene_id):
                 db.set_summary(conn, scene_id, summary)
     except Exception:
         log.exception("summary failed for scene %s", scene_id)
+
+
+async def summarize_if_due(scene_id):
+    """Recap the scene once it has passed a checkpoint of turns.
+
+    Fired from the chat job after the reply lands, so it never delays the prose. Only on the
+    multiple: scenario-length scenes get a fresh recap every SUMMARY_EVERY turns rather than a
+    model call on every single one, and the scene after this one gets one regardless when it
+    is created.
+    """
+    try:
+        with db.session() as conn:
+            count = db.count_messages(conn, scene_id)
+        if count and count % SUMMARY_EVERY == 0:
+            await refresh_summary(scene_id)
+    except Exception:
+        log.exception("due summary failed for scene %s", scene_id)
 
 
 async def run_job(job_id, text, hint="", entries=None):
@@ -533,18 +560,26 @@ async def run_proposal(job_id, world_id):
 
 
 async def run_scene(job_id, world_id, timeline_id, title, when, brief):
-    """Fill the blanks in a new scene with the model's own answer, then create it.
+    """Plan a new scene into being: its opening state first, then its framing.
 
-    Only the fields the caller left empty are asked for, so anything typed by hand comes
-    through untouched. The stock phrases are the floor: if the model errors or answers with
-    nothing usable, the scene is still created with a sensible timeframe and brief rather
+    The scene's state is now part of the draft, not something the first reply has to invent.
+    `where` and `time` are always asked for — the new scene form has no boxes for them — so a
+    scene opens somewhere concrete at some concrete hour instead of inheriting the last
+    scene's place by default. Anything the model declines still inherits through add_scene.
+
+    The scene it follows is recapped before the model is asked to place this one: the sibling
+    line in the prompt is built from that summary, and a new scene opening on "not written up
+    yet" is exactly the continuity gap this is here to close.
+
+    Only the fields the caller left empty are asked for otherwise, so anything typed by hand
+    comes through untouched. The stock phrases are the floor: if the model errors or answers
+    with nothing usable, the scene is still created with a sensible timeframe and brief rather
     than the button being dead — the model is an improvement on the seed, not a dependency.
     """
-    want = [
-        name
-        for name, value in (("title", title), ("when", when), ("brief", brief))
-        if not value
-    ]
+    want = ["where", "time"]
+    for name, value in (("title", title), ("when", when), ("brief", brief)):
+        if not value:
+            want.append(name)
     try:
         with db.session() as conn:
             world = world_or_404(conn, world_id)
@@ -552,22 +587,38 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
             previous = db.current_scene(conn, timeline_id)
             cast = db.cast(conn, world_id)
 
+        if previous is not None:
+            await refresh_summary(previous["id"])
+
         plan = await llm.plan_scene(world, timeline, previous, cast, want)
 
         title = (title or plan.get("title") or "").strip()[:80]
         when = (when or plan.get("when") or "").strip()[:80]
         brief = (brief or plan.get("brief") or "").strip()[:400]
+        where = (plan.get("where") or "").strip()[:120]
+        clock = (plan.get("time") or "").strip()[:120]
         if not when:
             when = suggest_when(previous["when_at"] if previous else timeline["time"])
         if not brief:
             brief = suggest_brief()
 
         with db.session() as conn:
-            scene = db.add_scene(conn, timeline_id, title or None, when_at=when, brief=brief)
+            scene = db.add_scene(
+                conn,
+                timeline_id,
+                title or None,
+                when_at=when,
+                brief=brief,
+                location=where or None,
+                time=clock or None,
+            )
+            # The state is written and stamped here rather than left to the first reply, so
+            # the opening turn is not told it is overdue after a manual-looking creation.
+            db.set_state(conn, scene["id"], scene["location"], scene["time"], scene["agenda"])
         db.set_job_scene(job_id, scene["id"])
         db.finish_job(job_id, {"scene_id": scene["id"], "timeline_id": timeline_id})
-        log.info("scene job %s created scene %s on timeline %s",
-                 job_id, scene["id"], timeline_id)
+        log.info("scene job %s created scene %s on timeline %s (%s · %s)",
+                 job_id, scene["id"], timeline_id, scene["location"], scene["time"])
     except Exception as exc:
         log.exception("scene job %s failed (world=%s timeline=%s)",
                       job_id, world_id, timeline_id)
@@ -655,7 +706,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     # whole second round-trip; leaving it in front of the finish holds the stream open and the
     # composer disabled long after the prose is complete.
     db.finish_job(job_id, {"scene_id": scene_id, "message_id": message_id})
-    spawn(refresh_summary(scene_id))
+    spawn(summarize_if_due(scene_id))
 
 
 def start_chat(world_id, timeline_id, scene_id):
@@ -1607,17 +1658,27 @@ def create_scene(
     Three fields drive a scene and any of them may arrive empty. A blank timeframe used to be
     filled with a stock phrase and a blank title with a number, which read as filler even when
     the world was rich enough to do better; now a blank title, timeframe or brief is the
-    model's to invent, out of the world, the scene it follows and that scene's state. With
-    all three typed the call is skipped and the scene is written at once.
+    model's to invent, out of the world, the scene it follows and that scene's state. The
+    scene's opening place and hour are invented too, on both paths — the form has no boxes
+    for them.
 
     Drafting runs as a job because it is a round-trip: the POST lands on a waiting page that
     polls it, and the page bounces into the finished scene. One draft per timeline at a time —
     a second click follows the first job instead of spending another. The stock phrases are
     still the floor if the model fails, so the button is never dead.
+
+    With all three typed there is nothing to invent and the scene is written at once, but its
+    state is still stamped from what it inherited — a new scene is never stateless — and the
+    scene before it is recapped in the background so the sibling line is there for the first
+    reply.
     """
     title = title.strip()
     when = when.strip()
     brief = brief.strip()
+
+    scene_id = None
+    job_id = None
+    previous_id = None
 
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
@@ -1627,12 +1688,22 @@ def create_scene(
                 f"/worlds/{world_id}/scenes-draft/{running['id']}", status_code=303
             )
         if title and when and brief:
+            previous = db.current_scene(conn, timeline_id)
+            previous_id = previous["id"] if previous else None
             scene = db.add_scene(conn, timeline_id, title, when_at=when, brief=brief)
-            return RedirectResponse(
-                f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}",
-                status_code=303,
-            )
-        job_id = db.create_job(conn, world_id, "scene", 1, timeline_id=timeline_id)
+            db.set_state(conn, scene["id"], scene["location"], scene["time"], scene["agenda"])
+            scene_id = scene["id"]
+        else:
+            job_id = db.create_job(conn, world_id, "scene", 1, timeline_id=timeline_id)
+
+    if scene_id is not None:
+        # The recap is spawned rather than awaited here: every field was typed, so the page
+        # can go straight into the scene and the summary only has to beat the first reply.
+        if previous_id is not None:
+            spawn(refresh_summary(previous_id))
+        return RedirectResponse(
+            f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
 
     spawn(run_scene(job_id, world_id, timeline_id, title, when, brief))
     return RedirectResponse(f"/worlds/{world_id}/scenes-draft/{job_id}", status_code=303)
@@ -1664,7 +1735,7 @@ def delete_scene(world_id: int, timeline_id: int, scene_id: int):
 
 
 @app.get("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}")
-def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, job: int = 0):
+def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, trip: int = 0, job: int = 0):
     """The scene surface. `job` is the generation the caller was redirected from, if any.
 
     It is adopted when it belongs to this scene and has not closed cleanly, so a job that
