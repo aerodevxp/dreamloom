@@ -1,4 +1,6 @@
+import asyncio
 import json
+import logging
 import os
 import re
 
@@ -6,12 +8,43 @@ import httpx
 
 from . import crunch, db
 
+log = logging.getLogger("uvicorn.error")
+
 BASE_URL = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
 API_KEY = os.environ.get("LLM_API_KEY", "none")
 MODEL = os.environ.get("LLM_MODEL", "local-model")
 MAX_ROUNDS = int(os.environ.get("MAX_TOOL_ROUNDS", "4"))
 CHUNK_SIZE = os.environ.get("IMPORT_CHUNK_CHARS", "4000")
 MAX_CHUNKS = int(os.environ.get("IMPORT_MAX_CHUNKS", "60"))
+
+
+def _env_int(name, default, low=1, high=10):
+    """Env var as an int, clamped. A typo in .env must not stop the process importing."""
+    try:
+        return max(low, min(high, int(os.environ.get(name, default))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_float(name, default, low=0.0, high=60.0):
+    try:
+        return max(low, min(high, float(os.environ.get(name, default))))
+    except (TypeError, ValueError):
+        return default
+
+
+# How many attempts in total, so the default of 3 is "the first try and two retries". The
+# upstream is a local model server that 500s when it runs the context out or a worker dies, and
+# neither is permanent — but a 4xx is, so status decides whether the budget is spent at all.
+RETRIES = _env_int("LLM_RETRIES", 3)
+# Backoff base, doubling per attempt and capped. A local server recovers in a second or two;
+# the cap only stops a long chain of 503s from parking a turn for a minute.
+BACKOFF = _env_float("LLM_RETRY_BACKOFF", 1.5, high=10.0)
+BACKOFF_CAP = _env_float("LLM_RETRY_BACKOFF_CAP", 15.0, high=60.0)
+
+# Worth another attempt: the upstream broke, was briefly unreachable, or asked to be slowed.
+# Everything else — 400, 401, 404, 422 — is a verdict and is raised on the first try.
+RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
 
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
@@ -254,6 +287,56 @@ HEADERS = {
 SCENE_FIELDS = ("where", "opened_at", "agenda", "title", "when", "brief")
 
 
+async def _pause(attempt, response=None):
+    """Wait before the next attempt.
+
+    Doubling from BACKOFF and capped, overridden by the upstream's own `Retry-After` when it
+    sends one on a 429 or 503 — obeying theirs beats guessing at ours, and the cap stops a
+    server that says "600" from holding the turn for ten minutes.
+    """
+    delay = min(BACKOFF * (2 ** (attempt - 1)), BACKOFF_CAP)
+    if response is not None:
+        after = (response.headers.get("retry-after") or "").strip()
+        if after:
+            try:
+                delay = min(float(after), BACKOFF_CAP)
+            except ValueError:
+                pass
+    if delay > 0:
+        await asyncio.sleep(delay)
+
+
+async def _post(client, url, **kwargs):
+    """POST, retrying transient failures up to RETRIES attempts in total.
+
+    Non-streaming bodies are already read by the time httpx returns, so a 500 here still has
+    its text in hand for the final error message. Only RETRY_STATUS earns another attempt;
+    anything else is raised on the first try because it will not improve by waiting.
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            resp = await client.post(url, **kwargs)
+        except httpx.TransportError as exc:
+            if attempt >= RETRIES:
+                raise
+            log.warning("%s failed (%s), attempt %d/%d — retrying",
+                        url, exc.__class__.__name__, attempt, RETRIES)
+            await _pause(attempt)
+            continue
+
+        if resp.status_code not in RETRY_STATUS:
+            resp.raise_for_status()
+            return resp
+        if attempt >= RETRIES:
+            resp.raise_for_status()
+
+        log.warning("%s returned %d, attempt %d/%d — retrying",
+                    url, resp.status_code, attempt, RETRIES)
+        await _pause(attempt, resp)
+
+
 def _resolve(name, args, raw, lookup, state):
     if name == "set_state":
         return state(args)
@@ -272,17 +355,20 @@ def _parse(raw):
 
 
 async def _plain_round(client, messages):
-    resp = await client.post(
-        f"{BASE_URL}/chat/completions",
-        headers=HEADERS,
+    resp = await _post(
+        client, f"{BASE_URL}/chat/completions", headers=HEADERS,
         json={"model": MODEL, "messages": messages},
     )
-    resp.raise_for_status()
     return resp.json()["choices"][0]["message"].get("content") or ""
 
 
-async def _stream_round(client, messages, on_delta):
-    """One streamed model call. Returns (prose written this round, completed tool calls)."""
+async def _stream_once(client, messages, on_delta):
+    """One streamed attempt. Returns (prose written, completed tool calls), or raises.
+
+    A failing status is read out before it is raised so the eventual error carries the
+    server's own body — with a local model server a 500 usually explains itself — and so the
+    retry loop above can see the status it is deciding on.
+    """
     content = ""
     calls = []
     payload = {
@@ -295,6 +381,8 @@ async def _stream_round(client, messages, on_delta):
     async with client.stream(
         "POST", f"{BASE_URL}/chat/completions", headers=HEADERS, json=payload
     ) as resp:
+        if resp.status_code >= 400:
+            await resp.aread()
         resp.raise_for_status()
         async for line in resp.aiter_lines():
             if not line.startswith("data:"):
@@ -335,11 +423,49 @@ async def _stream_round(client, messages, on_delta):
     return content, calls
 
 
+async def _stream_round(client, messages, on_delta):
+    """One streamed model call, retried while nothing has been written yet.
+
+    `on_delta` has already pushed the prose into the transcript and onto the screen, so a
+    failure after the first fragment is not retried: a fresh attempt starts its own `content`
+    and the caller's buffer would end up holding both copies. Up to that first fragment,
+    though, the round is identical to a plain POST and is retried the same way.
+    """
+    attempt = 0
+    written = False
+
+    while True:
+        attempt += 1
+
+        def emit(piece):
+            nonlocal written
+            written = True
+            on_delta(piece)
+
+        try:
+            return await _stream_once(client, messages, emit)
+        except httpx.HTTPStatusError as exc:
+            if written or attempt >= RETRIES:
+                raise
+            if exc.response.status_code not in RETRY_STATUS:
+                raise
+            log.warning("stream returned %d, attempt %d/%d — retrying",
+                        exc.response.status_code, attempt, RETRIES)
+            await _pause(attempt, exc.response)
+        except httpx.TransportError as exc:
+            if written or attempt >= RETRIES:
+                raise
+            log.warning("stream failed (%s), attempt %d/%d — retrying",
+                        exc.__class__.__name__, attempt, RETRIES)
+            await _pause(attempt)
+
+
 async def generate(messages, lookup, state):
     """Non-streaming loop. Kept for callers that want the whole reply at once."""
     async with httpx.AsyncClient(timeout=300) as client:
         for _ in range(MAX_ROUNDS):
-            resp = await client.post(
+            resp = await _post(
+                client,
                 f"{BASE_URL}/chat/completions",
                 headers=HEADERS,
                 json={
@@ -349,7 +475,6 @@ async def generate(messages, lookup, state):
                     "tool_choice": "auto",
                 },
             )
-            resp.raise_for_status()
             msg = resp.json()["choices"][0]["message"]
             calls = msg.get("tool_calls") or []
 
@@ -411,7 +536,8 @@ async def summarize(title, previous, messages):
         prompt += f"\nSummary so far:\n{previous.strip()}\n"
     prompt += f"\nTranscript:\n{lines}"
     async with httpx.AsyncClient(timeout=120) as client:
-        resp = await client.post(
+        resp = await _post(
+            client,
             f"{BASE_URL}/chat/completions",
             headers=HEADERS,
             json={
@@ -422,7 +548,6 @@ async def summarize(title, previous, messages):
                 ],
             },
         )
-        resp.raise_for_status()
         return (resp.json()["choices"][0]["message"].get("content") or "").strip()
 
 
@@ -440,7 +565,8 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
         )
     prompt = f"Catalogue ({used} entries):\n\n{catalogue}{note}"
     async with httpx.AsyncClient(timeout=180) as client:
-        resp = await client.post(
+        resp = await _post(
+            client,
             f"{BASE_URL}/chat/completions",
             headers=HEADERS,
             json={
@@ -453,7 +579,6 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
                 "tool_choice": {"type": "function", "function": {"name": "propose_merges"}},
             },
         )
-        resp.raise_for_status()
         msg = resp.json()["choices"][0]["message"]
         for call in msg.get("tool_calls") or []:
             raw = call["function"].get("arguments") or "{}"
@@ -474,7 +599,8 @@ async def plan_scene(world, timeline, previous, cast, want):
     to what the scene inherited.
 
     Any failure is the caller's to absorb — it falls back to the inherited state and the stock
-    phrases — so this returns {} rather than raising on a bad answer.
+    phrases — so this returns {} rather than raising on a bad answer. The POST itself still
+    retries, because a transient 500 here costs a whole scene draft.
     """
     lines = [
         f"World: {world['name']}",
@@ -501,7 +627,8 @@ async def plan_scene(world, timeline, previous, cast, want):
     prompt = "\n".join(lines)
 
     async with httpx.AsyncClient(timeout=120) as client:
-        resp = await client.post(
+        resp = await _post(
+            client,
             f"{BASE_URL}/chat/completions",
             headers=HEADERS,
             json={
@@ -514,7 +641,6 @@ async def plan_scene(world, timeline, previous, cast, want):
                 "tool_choice": {"type": "function", "function": {"name": "save_scene"}},
             },
         )
-        resp.raise_for_status()
         msg = resp.json()["choices"][0]["message"]
         for call in msg.get("tool_calls") or []:
             try:
@@ -631,7 +757,8 @@ def seed(result, entries):
 
 
 async def _extract_chunk(client, chunk, index, total, hint=""):
-    resp = await client.post(
+    resp = await _post(
+        client,
         f"{BASE_URL}/chat/completions",
         headers=HEADERS,
         json={
@@ -647,7 +774,6 @@ async def _extract_chunk(client, chunk, index, total, hint=""):
             "tool_choice": {"type": "function", "function": {"name": "save_entries"}},
         },
     )
-    resp.raise_for_status()
     msg = resp.json()["choices"][0]["message"]
     for call in msg.get("tool_calls") or []:
         raw = call["function"].get("arguments") or "{}"

@@ -26,7 +26,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-scene-draft-job"
+BUILD = "2026-12-15-llm-retries"
 
 KINDS = db.KINDS
 
@@ -432,6 +432,9 @@ def make_state(scene_id):
     `agenda_ai` is left at its model default of True: a write from mid-generation means the
     model wrote the agenda, which is exactly the case the UI blurs. The opening stamp is
     deliberately not writable here — it is fixed at creation.
+
+    A tool call that arrives twice because the upstream was retried is harmless: this writes
+    the same fields to the same row twice.
     """
 
     def apply(args):
@@ -586,7 +589,8 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
     comes through untouched. The stock phrases are the floor: if the model errors or answers
     with nothing usable, the scene is still created with a sensible timeframe, start and brief
     rather than the button being dead — the model is an improvement on the seed, not a
-    dependency.
+    dependency. A transient upstream failure no longer reaches even that floor, because the
+    POST itself is retried before it gives up.
     """
     want = ["where", "opened_at", "agenda"]
     for name, value in (("title", title), ("when", when), ("brief", brief)):
@@ -698,6 +702,9 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
 
         lookup = make_lookup(world_id)
         state = make_state(scene_id)
+        # Upstream 5xx and dropped connections are retried inside generate_stream, but only
+        # before the first fragment lands here — buf is the reason a partial round cannot be
+        # replayed without doubling the prose.
         reply = await llm.generate_stream(messages, lookup, state, on_delta)
         db.set_message_content(message_id, speech.normalize_reply(reply or "".join(buf), cast))
         log.info("chat job %s wrote %d chars into message %s", job_id, len(reply or ""), message_id)
