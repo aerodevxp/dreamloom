@@ -19,6 +19,15 @@ KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
 # was the first scene's name too, so the timeline and its only scene were both "Opening".
 FIRST_TIMELINE = "Timeline1"
 
+# Fragments that only ever appear in a `repr`, never in a name a person typed. A stored title
+# carrying one of these was written as an attribute (`str.title`) instead of a value, and has
+# to be replaced rather than displayed.
+BROKEN_TITLE = ("<built-in method", "<bound method", "object at 0x")
+
+# Stands in for a broken title when grouping duplicates, so every broken row in a world is
+# seen as the same name instead of each becoming unique. NUL cannot appear in a typed title.
+BROKEN_KEY = "\x00broken"
+
 KIND_ALIASES = {
     "place": "location",
     "city": "location",
@@ -218,6 +227,53 @@ def normalize_mode(mode):
     return mode if mode in MODES else "narrator"
 
 
+def clean_title(value, fallback="Timeline", limit=80):
+    """Always a plain, usable title string — never a method, never a repr, never empty.
+
+    `title` is both a column name and a `str` method, and the two got crossed: values reached
+    the insert as the bound attribute rather than the text, so rows were stored as
+    "<built-in method title of str object at 0x…>" and rendered like that everywhere. A
+    non-string (a dict row, a method, None) is folded away here before it can reach SQLite,
+    which would otherwise refuse to bind it at all.
+
+    A broken value keeps the branch marker if it carried one, because the marker is the only
+    part of it that meant anything. `fallback` is the caller's name for the row, so the
+    replacement is specific ("Timeline 4") rather than a generic word.
+    """
+    if isinstance(value, dict):
+        value = value.get("title")
+    if value is not None and hasattr(value, "__self__"):
+        value = ""
+    if not isinstance(value, str):
+        value = "" if value is None else str(value)
+
+    value = " ".join(value.split()).strip()
+    if not value or any(mark in value for mark in BROKEN_TITLE):
+        branched = value.endswith("(branch)")
+        value = str(fallback)
+        if branched and "(branch)" not in value:
+            value = f"{value} (branch)"
+    return value[:limit]
+
+
+def title_key(value):
+    """Grouping key for duplicate detection. Every broken title shares one key.
+
+    Two timelines that are "the same name" for the purposes of cleanup are two timelines a
+    person would not tell apart in a list: same text, ignoring case and spacing. Broken rows
+    are all treated as the same name because their stored text differs only in a memory
+    address, and the pile of them is exactly the debris this is meant to sweep.
+    """
+    if value is None:
+        return ""
+    if hasattr(value, "__self__"):
+        return BROKEN_KEY
+    key = " ".join(str(value).split()).strip().casefold()
+    if not key or any(mark in key for mark in BROKEN_TITLE):
+        return BROKEN_KEY
+    return key
+
+
 def connect():
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=15)
@@ -330,6 +386,93 @@ CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id);
     return True
 
 
+def _timeline_turns(conn, timeline_id):
+    """Messages anywhere in a timeline. Zero means the arc holds nothing worth keeping."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM message m JOIN scene s ON s.id = m.scene_id "
+        "WHERE s.timeline_id = ?",
+        (timeline_id,),
+    ).fetchone()[0]
+
+
+def drop_timeline(conn, timeline_id):
+    """Delete a timeline and everything hanging off it, by hand.
+
+    Not left to the cascade. `job.timeline_id` and `job.scene_id` were bolted on with ALTER
+    TABLE on any migrated database and a bolted-on column has no foreign key, so nothing
+    cascades from them; scenes follow the same way for the same reason. Messages go too,
+    because a transcript with no scene can never be read again.
+    """
+    conn.execute(
+        "DELETE FROM job WHERE timeline_id = ? OR scene_id IN "
+        "(SELECT id FROM scene WHERE timeline_id = ?)",
+        (timeline_id, timeline_id),
+    )
+    conn.execute(
+        "DELETE FROM message WHERE scene_id IN (SELECT id FROM scene WHERE timeline_id = ?)",
+        (timeline_id,),
+    )
+    conn.execute("DELETE FROM scene WHERE timeline_id = ?", (timeline_id,))
+    conn.execute("DELETE FROM timeline WHERE id = ?", (timeline_id,))
+
+
+def repair_titles(conn):
+    """Fold away repeated empty arcs, then rename anything stored as a repr.
+
+    The list view broke before it could render a working link or form, so the buttons around
+    a card stopped doing what they said and the obvious response — click the thing again —
+    made more arcs. The clicks were real, the rows are real, and what is left is a world with
+    four copies of nothing in it. Startup is the place to deal with that: it needs no action
+    from the page that was broken, and it happens before anything can be rendered wrong a
+    second time.
+
+    **Collapsing** works per world, on name, treating every broken title as the same name —
+    otherwise each broken row would look unique and none of them would ever group. A row is
+    only dropped when it holds zero messages, and the oldest of a group always survives, so a
+    pile of junk reduces to the one arc you actually meant to have. An arc with even a single
+    message in it is never touched, so no prose can be lost to this.
+
+    **Renaming** then rewrites whatever still reads as a repr, with the row's own id as the
+    fallback — stable, unique inside the world, and a name a person could have typed. Ids are
+    never changed, so every link, branch pointer and job that refers to a surviving row keeps
+    working. Only rows that need it are written to, so the pass is idempotent and a healthy
+    database is not rewritten on every boot.
+
+    Nothing in here is allowed to block startup: it runs in its own try, because a database
+    that boots without the repair is far better than one that does not boot at all.
+    """
+    try:
+        kept = {}
+        doomed = []
+        for row in conn.execute(
+            "SELECT id, world_id, title FROM timeline ORDER BY id"
+        ).fetchall():
+            group = (row["world_id"], title_key(row["title"]))
+            if group in kept:
+                if not _timeline_turns(conn, row["id"]):
+                    doomed.append(row["id"])
+                    continue
+            else:
+                kept[group] = row["id"]
+
+        for timeline_id in doomed:
+            drop_timeline(conn, timeline_id)
+        if doomed:
+            log.info("collapsed %d empty duplicate timeline(s): %s",
+                     len(doomed), ", ".join(str(i) for i in doomed))
+
+        for row in conn.execute("SELECT id, title FROM timeline").fetchall():
+            fixed = clean_title(row["title"], f"Timeline {row['id']}")
+            if fixed != row["title"]:
+                conn.execute("UPDATE timeline SET title = ? WHERE id = ?", (fixed, row["id"]))
+        for row in conn.execute("SELECT id, title, position FROM scene").fetchall():
+            fixed = clean_title(row["title"], f"Scene {row['position'] + 1}")
+            if fixed != row["title"]:
+                conn.execute("UPDATE scene SET title = ? WHERE id = ?", (fixed, row["id"]))
+    except Exception:
+        log.exception("timeline title repair failed — carrying on with what is stored")
+
+
 def init_db():
     with session() as conn:
         _migrate_legacy(conn)
@@ -399,6 +542,8 @@ def init_db():
                     f"UPDATE scene SET {column} = COALESCE("
                     f"(SELECT t.{column} FROM timeline t WHERE t.id = scene.timeline_id), '')"
                 )
+
+        repair_titles(conn)
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_scene_timeline ON scene(timeline_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id)")
@@ -890,8 +1035,8 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
         "INSERT INTO scene (timeline_id, position, title, summary, brief, mode, player, when_at, "
         "opened_at, location, time, agenda, agenda_ai) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (timeline_id, position, title or f"Scene {position + 1}", summary, brief or "",
-         normalize_mode(mode), player or "", when_at.strip(), opened_at.strip(),
+        (timeline_id, position, clean_title(title, f"Scene {position + 1}"), summary,
+         brief or "", normalize_mode(mode), player or "", when_at.strip(), opened_at.strip(),
          str(location or "").strip(), str(time or "").strip(), str(agenda or "").strip(),
          1 if agenda_ai else 0),
     )
@@ -949,13 +1094,17 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
     point of view, timeframe, brief, opening, state and agenda provenance, so the fork reads
     as the same arc that took a different turn.
     """
+    title = (
+        f"{clean_title(timeline['title'], 'Timeline')} → "
+        f"{clean_title(scene['title'], 'Scene')} (branch)"
+    )[:120]
     cur = conn.execute(
         "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, agenda_ai, "
         "mode, player, state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             world_id,
             timeline["id"],
-            f"{timeline['title']} → {scene['title']} (branch)",
+            title,
             scene["location"],
             scene["time"],
             scene["agenda"],
@@ -997,13 +1146,14 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
 
 def branch_timeline(conn, world_id, timeline):
     """Fork a whole timeline: every transcript, point of view, opening and scene state copied."""
+    title = (clean_title(timeline["title"], "Timeline") + " (branch)")[:100]
     cur = conn.execute(
         "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, agenda_ai, "
         "mode, player, state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             world_id,
             timeline["id"],
-            f"{timeline['title']} (branch)",
+            title,
             timeline["location"],
             timeline["time"],
             timeline["agenda"],
