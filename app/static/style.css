@@ -704,15 +704,17 @@ body.rp footer { display: none; }
    is the viewport, not the length of the transcript. */
 body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 3.1rem); }
 
+/* The header is a disclosure: on a phone it folds to a single title line so the transcript
+   gets the screen, and the chevron plus the whole title are the toggle. The settings gear
+   sits outside the disclosure so it stays one tap away and never doubles as the toggle. */
 .scene-bar {
   position: sticky;
   top: 3.1rem;
   z-index: 45;
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.8rem 0 0.7rem;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.6rem 0 0.5rem;
   background: linear-gradient(
     rgba(7, 4, 15, 0.95) 55%,
     rgba(7, 4, 15, 0.7) 82%,
@@ -721,16 +723,68 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
-.scene-meta { display: grid; gap: 0.2rem; min-width: 0; }
-.scene-meta h1 { margin: 0; font-size: 1.2rem; }
-.scene-meta .crumbs { margin: 0; }
+.scene-head { flex: 1; min-width: 0; }
+.scene-head > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  user-select: none;
+}
+.scene-head > summary::-webkit-details-marker { display: none; }
+/* The chevron is the shape cue that says this line opens, and it points the way the
+   disclosure currently stands. */
+.scene-head > summary::after {
+  content: "▾";
+  flex: none;
+  font-size: 0.8rem;
+  line-height: 1;
+  color: var(--muted);
+  transition: color 0.2s ease;
+}
+.scene-head[open] > summary::after { content: "▴"; }
+.scene-head > summary:hover::after,
+.scene-head[open] > summary::after { color: var(--accent); }
+/* Folded, the title is one ellipsised line; opened, it is allowed to wrap so a long scene
+   name reads in full instead of being cut off. */
+.scene-title {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 1.2rem;
+  color: #f6efff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scene-head[open] .scene-title {
+  overflow: visible;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.scene-head-more { display: grid; gap: 0.4rem; padding-top: 0.45rem; min-width: 0; }
+.scene-head-more .crumbs { margin: 0; }
+.scene-gear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.8rem;
+  font-size: 0.85rem;
+  border-radius: 999px;
+}
 .state-line { margin: 0; font-size: 0.8rem; }
 /* The scene's own moment leads the state line: it is the anchor the rest of the state hangs
    off, so it gets the calmer, cooler colour rather than the muted grey of the counters. */
 .scene-when { color: var(--accent-3); font-style: normal; }
 /* Who you are is swapped in place by the POV fetch, never by a reload. */
 #pov-state { color: var(--accent-2); font-style: normal; }
-.scene-actions { display: flex; gap: 0.5rem; flex: none; }
 .when-row { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
 .when-row input { flex: 1 1 8rem; width: auto; }
 .when-row input[name="when"], .when-row input[name="opened"] { color: var(--accent-3); }
@@ -1189,12 +1243,24 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
     bottom: calc(100% + 0.4rem);
     max-height: 58vh;
   }
-  .scene-bar { top: 3.1rem; }
   .rename form input { width: 100%; max-width: none; }
 
   /* Every dock control shrinks together on a phone; the composer keeps the same height as
      the buttons beside it rather than towering over them. */
   .dock-inner { --dock-control: 2.6rem; }
+
+  /* The header folds here, so the bar is tight and the gear becomes a round icon button
+     instead of a labelled pill that would stretch the folded line. */
+  .scene-bar { gap: 0.4rem; padding: 0.45rem 0 0.35rem; }
+  .scene-gear {
+    display: grid;
+    place-items: center;
+    width: 2.4rem;
+    height: 2.4rem;
+    padding: 0;
+    font-size: 1rem;
+  }
+  .gear-label { display: none; }
 
   /* The glance chips take their own row and get the full width, so neither is truncated to
      nothing beside the toggle; the grid goes to one column. */

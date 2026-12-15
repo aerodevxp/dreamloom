@@ -3,51 +3,53 @@
 {% block bodyclass %}rp{% endblock %}
 {% block body %}
 <div class="scene-bar">
-  <div class="scene-meta">
-    <p class="crumbs">
-      <a href="/worlds/{{ world.id }}">← {{ world.name }}</a> ·
-      <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>
-    </p>
-    <h1>{{ scene.title }}</h1>
-    <details class="state-toggle">
-      <summary aria-label="Scene state — open for the clock, place and point of view">
-        <span class="state-glance">
-          <span class="glance" title="When this scene happens">
-            <span class="ico" aria-hidden="true">🗓</span><span class="val">{{ scene.when_at or 'no timeframe yet' }}</span>
+  <details class="scene-head" id="scene-head" open>
+    <summary>
+      <h1 class="scene-title">{{ scene.title }}</h1>
+    </summary>
+    <div class="scene-head-more">
+      <p class="crumbs">
+        <a href="/worlds/{{ world.id }}">← {{ world.name }}</a> ·
+        <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>
+      </p>
+      <details class="state-toggle">
+        <summary aria-label="Scene state — open for the clock, place and point of view">
+          <span class="state-glance">
+            <span class="glance" title="When this scene happens">
+              <span class="ico" aria-hidden="true">🗓</span><span class="val">{{ scene.when_at or 'no timeframe yet' }}</span>
+            </span>
+            <span class="glance" title="Where this scene is">
+              <span class="ico" aria-hidden="true">📍</span><span class="val">{{ scene.location or 'Nowhere yet' }}</span>
+            </span>
           </span>
-          <span class="glance" title="Where this scene is">
-            <span class="ico" aria-hidden="true">📍</span><span class="val">{{ scene.location or 'Nowhere yet' }}</span>
-          </span>
-        </span>
-        <span class="state-more" aria-hidden="true"></span>
-      </summary>
-      <dl class="state-grid">
-        <div>
-          <dt><span class="ico" aria-hidden="true">🗓</span>When</dt>
-          <dd class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</dd>
-        </div>
-        <div>
-          <dt><span class="ico" aria-hidden="true">📍</span>Where</dt>
-          <dd>{{ scene.location or 'Nowhere yet' }}</dd>
-        </div>
-        <div>
-          <dt><span class="ico" aria-hidden="true">🌅</span>Opened</dt>
-          <dd class="scene-when">{{ scene.opened_at or 'no start time' }}</dd>
-        </div>
-        <div>
-          <dt><span class="ico" aria-hidden="true">⏱</span>Now</dt>
-          <dd class="scene-when">{{ scene.time or 'no time set' }}</dd>
-        </div>
-        <div>
-          <dt><span class="ico" aria-hidden="true">🎭</span>You</dt>
-          <dd id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</dd>
-        </div>
-      </dl>
-    </details>
-  </div>
-  <div class="scene-actions">
-    <button type="button" class="ghost" id="drawer-btn" aria-controls="drawer" aria-expanded="false">⚙ Settings</button>
-  </div>
+          <span class="state-more" aria-hidden="true"></span>
+        </summary>
+        <dl class="state-grid">
+          <div>
+            <dt><span class="ico" aria-hidden="true">🗓</span>When</dt>
+            <dd class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</dd>
+          </div>
+          <div>
+            <dt><span class="ico" aria-hidden="true">📍</span>Where</dt>
+            <dd>{{ scene.location or 'Nowhere yet' }}</dd>
+          </div>
+          <div>
+            <dt><span class="ico" aria-hidden="true">🌅</span>Opened</dt>
+            <dd class="scene-when">{{ scene.opened_at or 'no start time' }}</dd>
+          </div>
+          <div>
+            <dt><span class="ico" aria-hidden="true">⏱</span>Now</dt>
+            <dd class="scene-when">{{ scene.time or 'no time set' }}</dd>
+          </div>
+          <div>
+            <dt><span class="ico" aria-hidden="true">🎭</span>You</dt>
+            <dd id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</dd>
+          </div>
+        </dl>
+      </details>
+    </div>
+  </details>
+  <button type="button" class="ghost scene-gear" id="drawer-btn" aria-controls="drawer" aria-expanded="false" title="Scene settings">⚙<span class="gear-label"> Settings</span></button>
 </div>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
@@ -367,6 +369,15 @@ document.addEventListener("submit", async (e) => {
 });
 
 /* ---------- chrome ---------- */
+
+/* The header is a disclosure so a phone can fold it to the title line. It is open by default
+   in the markup, so a browser without JS still gets everything; this only shuts it for a
+   narrow screen, and re-applies the right state when the breakpoint is crossed. */
+const sceneHead = document.getElementById("scene-head");
+const wideHead = window.matchMedia("(min-width: 561px)");
+const syncHead = () => { sceneHead.open = wideHead.matches; };
+syncHead();
+wideHead.addEventListener("change", syncHead);
 
 const drawer = document.getElementById("drawer");
 const drawerBtn = document.getElementById("drawer-btn");
