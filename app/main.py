@@ -18,7 +18,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-basic-auth-logout"
+BUILD = "2026-12-15-env-user"
 
 KINDS = db.KINDS
 
@@ -26,8 +26,13 @@ log = logging.getLogger("uvicorn.error")
 
 # Credentials live in the environment. Basic auth is the whole gate, so there is no user
 # table and no cookie: every request carries the pair or is challenged.
-APP_USER = os.environ.get("APP_USER", "admin")
-APP_PASSWORD = os.environ.get("APP_PASSWORD", "changeme")
+#
+# Both are read with `or` rather than a get() default, because a compose `env_file` line of
+# `APP_USER=` is present-but-empty and would otherwise be an empty name that matches nothing.
+# The name is stripped as well: a hand-edited .env collects trailing spaces, and those are
+# never visible in a browser prompt. The password keeps its bytes as written.
+APP_USER = (os.environ.get("APP_USER") or "admin").strip() or "admin"
+APP_PASSWORD = os.environ.get("APP_PASSWORD") or "changeme"
 
 REALM = "Dreamloom"
 
@@ -103,6 +108,10 @@ async def lifespan(app):
 
     if APP_PASSWORD == "changeme":
         log.warning("APP_PASSWORD is still the default 'changeme' — set it in .env")
+    # Only worth saying when it is non-default: the name is not a secret, but a world left on
+    # "admin" with a real password is one guess away from being wide open.
+    if APP_USER == "admin" and APP_PASSWORD != "changeme":
+        log.info("basic auth user is the default 'admin' — set APP_USER in .env to change it")
 
     try:
         db.init_db()
@@ -168,7 +177,11 @@ def _realm():
 
 
 def _credentials(scope):
-    """(user, password) decoded from the Authorization header, or (None, None)."""
+    """(user, password) decoded from the Authorization header, or (None, None).
+
+    The split is on the *first* colon, so the username cannot contain one. Anything after it
+    is the password, colons and all.
+    """
     raw = b""
     for key, value in scope["headers"]:
         if key.lower() == b"authorization":
