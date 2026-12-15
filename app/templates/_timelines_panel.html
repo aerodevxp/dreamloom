@@ -5,7 +5,7 @@
       <a href="/worlds/{{ world.id }}/timelines">standalone page</a>
     </p>
     <h2 id="sheet-title">{{ world.name }}</h2>
-    <p class="muted tiny">Every arc in this world. Pick one up, or start a new one.</p>
+    <p class="muted tiny">Each arc below runs in order. Open a scene to continue in it.</p>
   </div>
   <button type="button" class="ghost" data-sheet-close>✕ Close</button>
 </div>
@@ -15,20 +15,14 @@
 
   <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline">
     <input name="title" placeholder="New timeline title" required>
-    <button>Start</button>
+    <button>Start an arc</button>
   </form>
-  <p class="muted tiny">A timeline is one arc. Branching a scene forks a new one from that point, so a divergence sits beside the arc it left instead of hiding inside it.</p>
+  <p class="muted tiny">A timeline is one arc; its scenes are the beats along it. Branching a scene forks a new timeline from that point, so a divergence sits beside the arc it left instead of hiding inside it.</p>
 
   <div class="tl-list">
   {% for t in timelines %}
     <article class="card tl-card">
-      <h3>
-        {% if t.latest %}
-          <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ t.latest.id }}">{{ t.title }}</a>
-        {% else %}
-          <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
-        {% endif %}
-      </h3>
+      <h3><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h3>
       <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} · {{ t.agenda or 'no agenda' }}</p>
       <p class="world-meta">
         <span>{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }}</span>
@@ -36,21 +30,26 @@
         <span>{{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}</span>
         {% if t.parent_id %}<span class="dot-sep">·</span><span>branch</span>{% endif %}
       </p>
-      {% if t.recent %}
-        <ul class="list">
-        {% for s in t.recent %}
-          <li class="summary-row"><strong>{{ s.title }}</strong> {{ s.summary }}</li>
-        {% endfor %}
-        </ul>
+
+      <ol class="tl-scenes">
+      {% for s in t.scenes %}
+        <li class="tl-scene{% if s.id == t.latest_id %} latest{% endif %}">
+          <a class="tl-scene-link" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}">
+            <span class="tl-scene-title">{{ s.title }}</span>
+            <span class="tl-scene-meta">{{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }} · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
+            {% if s.summary %}<span class="tl-scene-summary">{{ s.summary }}</span>{% endif %}
+            {% if s.id == t.latest_id %}<span class="tl-scene-tag">continue here</span>{% endif %}
+          </a>
+        </li>
       {% else %}
-        <p class="muted tiny">No written scenes yet.</p>
-      {% endif %}
-      <div class="tl-actions">
-        {% if t.latest %}
-          <a class="button" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ t.latest.id }}">Resume</a>
-        {% endif %}
-        <a class="button ghost" href="/worlds/{{ world.id }}/timelines/{{ t.id }}">All scenes</a>
-      </div>
+        <li class="tl-scene empty-row muted tiny">No scenes yet — add the first below.</li>
+      {% endfor %}
+      </ol>
+
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes" class="inline tl-new-scene">
+        <input name="title" placeholder="New scene title (blank = next number)">
+        <button class="ghost">New scene</button>
+      </form>
     </article>
   {% else %}
     <p class="muted">No timelines in this world yet — start one above.</p>

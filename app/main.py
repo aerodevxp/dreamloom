@@ -19,7 +19,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-timeline-sheet"
+BUILD = "2026-12-15-timeline-scenes"
 
 KINDS = db.KINDS
 
@@ -331,11 +331,15 @@ def job_or_404(conn, job_id):
 
 
 def world_timelines(conn, world_id):
-    """Every timeline of a world with its counters, latest scene and last two summaries.
+    """Every timeline of a world, each carrying its scenes in story order.
+
+    The list is a chronology, not a set of "resume" buttons: a timeline opens onto its scenes
+    and a scene is what you enter, so the shape of the arc is legible before anything is
+    clicked and continuing is a choice rather than a jump past the map. `latest_id` marks the
+    newest scene, the one place a shortcut is earned.
 
     Shared by the overlay panel and the standalone page so the two can never show different
-    things. `latest` is where "resume" points; a timeline with no scenes falls back to the
-    timeline page in the templates.
+    things.
     """
     found = db.rows(
         conn.execute(
@@ -347,14 +351,15 @@ def world_timelines(conn, world_id):
         )
     )
     for t in found:
-        t["latest"] = db.latest_scene(conn, t["id"])
-        t["recent"] = db.rows(
+        t["scenes"] = db.rows(
             conn.execute(
-                "SELECT title, summary FROM scene WHERE timeline_id = ? AND summary != '' "
-                "ORDER BY position DESC, id DESC LIMIT 2",
+                "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.created, "
+                "(SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
+                "FROM scene s WHERE s.timeline_id = ? ORDER BY s.position, s.id",
                 (t["id"],),
             )
-        )[::-1]
+        )
+        t["latest_id"] = t["scenes"][-1]["id"] if t["scenes"] else None
     return found
 
 
@@ -1376,8 +1381,10 @@ def timeline_panel(request: Request, world_id: int):
     deliberately not under `/timelines/`, so it can never be mistaken for a typed
     `timeline_id` route no matter what order things are declared in.
 
-    The standalone page and this share world_timelines(), so the sheet is never a different
-    set of facts than the page it stands in for.
+    Every timeline opens onto its scenes here rather than onto a resume link, so picking a
+    world shows the arcs and picking an arc shows the order of its scenes. The standalone page
+    and this share world_timelines(), so the sheet is never a different set of facts than the
+    page it stands in for.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -1387,7 +1394,7 @@ def timeline_panel(request: Request, world_id: int):
 
 @app.get("/worlds/{world_id}/timelines")
 def timeline_overview(request: Request, world_id: int):
-    """Every arc in the world next to the others, most recently touched first.
+    """Every arc in the world with its scenes laid out in order, newest arc first.
 
     The standalone twin of the overlay panel: reached by middle-click, by ctrl-click, by a
     reload while the sheet is up, or with JS off. It carries a link back into the overlay.

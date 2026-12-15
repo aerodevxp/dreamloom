@@ -414,28 +414,89 @@ body.sheet-open { overflow: hidden; }
   white-space: pre-wrap;
 }
 
-/* Timelines read as arcs, not rows: each one leans on a coloured edge that lights up on
-   approach, and its state line rides above the recap so the shape of the story is legible
-   before you open it. */
+/* Timelines read as arcs, and an arc is a spine: its scenes hang off a numbered rail in story
+   order, so the shape of the story is legible before anything is opened and continuing is a
+   choice of scene rather than a jump past the map. */
 .tl-list { display: grid; gap: 0.85rem; margin-top: 1rem; }
 .tl-card { border-left: 2px solid var(--line); }
 .tl-card:hover, .tl-card:focus-within { border-left-color: var(--accent); }
-.tl-card h3 {
+.tl-card h2, .tl-card h3 {
   margin: 0 0 0.3rem;
   font-family: var(--serif);
   font-weight: 400;
   font-size: 1.12rem;
 }
-.tl-card h3 a { text-decoration: none; color: #f6efff; }
-.tl-card h3 a:hover { color: var(--accent-2); }
-.tl-card .list { margin-top: 0.4rem; }
-.tl-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  align-items: center;
-  margin-top: 0.6rem;
+.tl-card h2 a, .tl-card h3 a { text-decoration: none; color: #f6efff; }
+.tl-card h2 a:hover, .tl-card h3 a:hover { color: var(--accent-2); }
+
+.tl-scenes {
+  list-style: none;
+  counter-reset: scene;
+  position: relative;
+  margin: 0.55rem 0 0.7rem;
+  padding: 0 0 0 1.35rem;
+  display: grid;
+  gap: 0.3rem;
 }
+/* The rail. A gradient rather than a flat line so it fades out at both ends instead of
+   stopping dead against the card edge. */
+.tl-scenes::before {
+  content: "";
+  position: absolute;
+  left: 0.34rem;
+  top: 0.4rem;
+  bottom: 0.4rem;
+  width: 1px;
+  background: linear-gradient(var(--line), var(--line-strong), var(--line));
+}
+.tl-scene { counter-increment: scene; position: relative; }
+/* The order number, sitting on the rail. Its own opaque backing breaks the line so the
+   digits stay readable over it. */
+.tl-scene::before {
+  content: counter(scene);
+  position: absolute;
+  left: -1.35rem;
+  top: 0.4rem;
+  width: 1.2rem;
+  text-align: center;
+  font-size: 0.66rem;
+  line-height: 1.2;
+  color: var(--muted);
+  background: var(--panel-solid);
+}
+.tl-scene.empty-row::before { content: ""; }
+.tl-scene-link {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  text-decoration: none;
+  color: var(--text);
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+.tl-scene-link:hover, .tl-scene-link:focus-visible {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: var(--line);
+}
+.tl-scene-title { font-size: 0.95rem; }
+.tl-scene-meta, .tl-scene-summary { font-size: 0.76rem; color: var(--muted); }
+.tl-scene-summary { font-style: italic; }
+/* The newest scene is the only shortcut worth having, and it is labelled rather than being a
+   button that hides the others. */
+.tl-scene.latest .tl-scene-title { color: var(--accent-2); }
+.tl-scene.latest::before { color: var(--accent); }
+.tl-scene-tag {
+  justify-self: start;
+  margin-top: 0.15rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.tl-new-scene { margin-top: 0.15rem; }
+.tl-new-scene input { font-size: 0.82rem; }
+.tl-new-scene button { flex: none; font-size: 0.8rem; }
 
 /* Inline rename disclosure. The summary stays a compact link beside the title it renames and
    opening it drops the form as a popover, so a row in a long list never changes height. The
