@@ -284,19 +284,37 @@ def state_directive(turns_since, scene_filled=False):
 
 
 def speaker_directive(cast, scene):
-    """How to tag speakers. Empty when the world has no cast to draw from."""
+    """How to tag speakers, and how to make a quote attributable without a tag.
+
+    Empty when the world has no cast to draw from. The tagging rule is spelled out with an
+    example because the failure mode is invisible in the reply — an untagged wall of prose
+    reads fine and only falls apart at render time, where every line is attributed blind.
+
+    The second half matters as much as the first: tags are the model's preference, and a quote
+    buried in a `[narrator]` beat is re-attributed lexically later. Naming the speaker against
+    the quote — `“Get back,” Raph said` — is what makes that lexical pass land, so it is asked
+    for explicitly rather than left to chance.
+    """
     names = [c.strip() for c in cast or () if c and c.strip()]
     if not names:
         return ""
     text = (
-        "Speaker tags: begin every beat on a new line with a tag and nothing before it. "
-        "Use [narrator] for description, environment, action and anything not spoken by one "
-        "character. For a line spoken or performed by a cast member, tag it [char:Name] with "
-        "the name exactly as listed and write their words and business under that tag. One "
-        "tag per beat; several paragraphs may share it, so keep a continuous run of narration "
-        "or a continuous run of one speaker under a single tag instead of re-tagging each "
-        "line. Never put a tag mid-line, never nest tags, and never tag a speaker outside "
-        f"this list: {', '.join(names)}."
+        "Speaker tags — how every beat is attributed.\n\n"
+        "Begin every beat on a new line, with its tag first and nothing before it:\n\n"
+        "[narrator]\n"
+        "The yard is empty. A shutter bangs somewhere above.\n\n"
+        f"[char:{names[0]}]\n"
+        "“You took your time,” she says. “I was starting to think you would not come.”\n\n"
+        "Use [narrator] for description, environment, action, and any line that is not spoken "
+        "by one character. Use [char:Name] for a line that character speaks or performs, with "
+        "the name exactly as listed. One tag per beat: keep a continuous run of narration, or "
+        "a continuous run of a single speaker — however many paragraphs it runs to — under one "
+        "tag instead of re-tagging each line. Never put a tag mid-line, never nest tags, and "
+        f"never tag anyone outside this list: {', '.join(names)}.\n\n"
+        "Do not lean on tags alone to make dialogue attributable. Inside a [narrator] beat, "
+        "put a dialogue tag carrying the speaker's name against the quote — “Get back,” Raph "
+        "said — or open the line on a dash under a [char:Name] beat. A quote with no name "
+        "anywhere near it is read as narration and loses its speaker, so name them."
     )
     if normalize_mode(scene.get("mode")) == "character":
         who = (scene.get("player") or "").strip()
