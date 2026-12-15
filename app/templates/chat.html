@@ -9,18 +9,41 @@
       <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>
     </p>
     <h1>{{ scene.title }}</h1>
-    <p class="muted state-line">
-      <span class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</span> ·
-      {{ scene.location or 'Nowhere yet' }} ·
-      <span class="scene-when">opened {{ scene.opened_at or 'no start time' }}</span> ·
-      now {{ scene.time or 'no time set' }} ·
-      {% if scene.agenda and scene.agenda_ai %}
-        <details class="spoiler"><summary title="A generated agenda — open to reveal it">agenda</summary><span>{{ scene.agenda }}</span></details>
-      {% else %}
-        {{ scene.agenda or 'no agenda' }}
-      {% endif %} ·
-      <span id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</span>
-    </p>
+    <details class="state-toggle">
+      <summary aria-label="Scene state — open for the clock, place and point of view">
+        <span class="state-glance">
+          <span class="glance" title="When this scene happens">
+            <span class="ico" aria-hidden="true">🗓</span><span class="val">{{ scene.when_at or 'no timeframe yet' }}</span>
+          </span>
+          <span class="glance" title="Where this scene is">
+            <span class="ico" aria-hidden="true">📍</span><span class="val">{{ scene.location or 'Nowhere yet' }}</span>
+          </span>
+        </span>
+        <span class="state-more" aria-hidden="true"></span>
+      </summary>
+      <dl class="state-grid">
+        <div>
+          <dt><span class="ico" aria-hidden="true">🗓</span>When</dt>
+          <dd class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</dd>
+        </div>
+        <div>
+          <dt><span class="ico" aria-hidden="true">📍</span>Where</dt>
+          <dd>{{ scene.location or 'Nowhere yet' }}</dd>
+        </div>
+        <div>
+          <dt><span class="ico" aria-hidden="true">🌅</span>Opened</dt>
+          <dd class="scene-when">{{ scene.opened_at or 'no start time' }}</dd>
+        </div>
+        <div>
+          <dt><span class="ico" aria-hidden="true">⏱</span>Now</dt>
+          <dd class="scene-when">{{ scene.time or 'no time set' }}</dd>
+        </div>
+        <div>
+          <dt><span class="ico" aria-hidden="true">🎭</span>You</dt>
+          <dd id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</dd>
+        </div>
+      </dl>
+    </details>
   </div>
   <div class="scene-actions">
     <button type="button" class="ghost" id="drawer-btn" aria-controls="drawer" aria-expanded="false">⚙ Settings</button>
@@ -187,7 +210,7 @@
         <summary>Generated agenda — reveal</summary>
         <p>{{ scene.agenda }}</p>
       </details>
-      <p class="muted tiny">The model invented that agenda, so it is hidden above and in the header. Saving the state below claims it as yours and it stops being blurred.</p>
+      <p class="muted tiny">The model invented that agenda, so it is hidden here and in the header. Saving the state below claims it as yours and it stops being blurred.</p>
     {% endif %}
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/state" class="grid">
       <label>Location<input name="location" value="{{ scene.location }}"></label>
@@ -306,6 +329,7 @@ function applyPov(d) {
                         : "Who you play in this scene";
   povSummary.title = label;
   povSummary.setAttribute("aria-label", label);
+  /* The state strip keeps this inside its collapsed body, so it updates even when shut. */
   povState.textContent = playing ? "playing " + d.player : "narrating";
 
   if (povSelect) povSelect.value = d.mode;
