@@ -16,10 +16,16 @@ from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
 
 from . import cards, crunch, db, llm, speech
-from .prompt import MODE_LABELS, assemble, normalize_mode
+from .prompt import (
+    MODE_LABELS,
+    assemble,
+    normalize_mode,
+    suggest_brief,
+    suggest_when,
+)
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-scene-timeframe"
+BUILD = "2026-12-15-scene-brief"
 
 KINDS = db.KINDS
 
@@ -354,8 +360,8 @@ def world_timelines(conn, world_id):
     for t in found:
         t["scenes"] = db.rows(
             conn.execute(
-                "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.when_at, "
-                "s.created, "
+                "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.brief, "
+                "s.when_at, s.created, "
                 "(SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
                 "FROM scene s WHERE s.timeline_id = ? ORDER BY s.position, s.id",
                 (t["id"],),
@@ -1337,6 +1343,7 @@ def branch_timeline(world_id: int, timeline_id: int):
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/mode")
 def update_mode(
+    request: Request,
     world_id: int,
     timeline_id: int,
     scene_id: int,
@@ -1349,20 +1356,51 @@ def update_mode(
     The name is also folded onto the cast's own spelling where one matches: the tag parser and
     the stored player are case-sensitive even though the colour lookup is not, and a chip
     carries the canonical spelling while a typed name does not.
+
+    The chat page posts this with fetch and asks for JSON, so switching character does not
+    reload the transcript. The transcript does still have to be re-attributed, though — the
+    player is the fallback that turns their untagged beats into speech — so the response
+    carries the re-parsed user turns for the client to swap in. Plain form posts (no JS, or a
+    failed fetch) get the old redirect.
     """
+    wants_json = "application/json" in request.headers.get("accept", "")
     player = player.strip()
     with db.session() as conn:
         scene = scene_or_404(conn, timeline_id, scene_id)
         if player:
             known = {n.lower(): n for n in db.cast(conn, world_id)}
             player = known.get(player.lower(), player)
+        mode = normalize_mode(mode)
         conn.execute(
             "UPDATE scene SET mode = ?, player = ? WHERE id = ?",
-            (normalize_mode(mode), player, scene["id"]),
+            (mode, player, scene["id"]),
         )
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
+        if not wants_json:
+            pass
+        else:
+            cast = db.cast(conn, world_id)
+            colors = db.cast_colors(conn, world_id, player)
+            beats = {}
+            for m in db.rows(
+                conn.execute(
+                    "SELECT id, content FROM message WHERE scene_id = ? AND role = 'user' "
+                    "ORDER BY id",
+                    (scene_id,),
+                )
+            ):
+                beats[str(m["id"])] = speech.parse_message(m["content"], cast, player)
+            payload = {
+                "mode": mode,
+                "player": player,
+                "tint": colors.get(player.lower(), ""),
+                "user_beats": beats,
+            }
+
+    if not wants_json:
+        return RedirectResponse(
+            f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+        )
+    return JSONResponse(payload)
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/when")
@@ -1383,6 +1421,22 @@ def update_when(
         scene = scene_or_404(conn, timeline_id, scene_id)
         if when:
             db.set_scene_when(conn, scene["id"], when)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/brief")
+def update_brief(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    brief: str = Form(""),
+):
+    """Hand-edit what the scene is for. Blank is allowed — it just stops steering."""
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        db.set_scene_brief(conn, scene["id"], brief)
     return RedirectResponse(
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
     )
@@ -1467,16 +1521,28 @@ def create_scene(
     timeline_id: int,
     title: str = Form(""),
     when: str = Form(""),
+    brief: str = Form(""),
 ):
-    """Append a scene. `when` is required by both forms; a blank one still inherits.
+    """Append a scene, filling a blank timeframe and brief with something plausible.
 
-    See update_when for why the timeframe is asked for at all: a scene without one is a scene
-    whose chronology you cannot read later.
+    A scene without a timeframe cannot be placed in the arc, so a blank one is derived from
+    the scene before it — pushed forward when it parses as a date, otherwise a stock "later"
+    phrase — which keeps the rail ordered without demanding you retype a date. A blank brief
+    gets a random generic premise; both are only seeds and both are editable afterwards.
     """
     with db.session() as conn:
-        timeline_or_404(conn, world_id, timeline_id)
+        timeline = timeline_or_404(conn, world_id, timeline_id)
+        if not when.strip():
+            previous = db.current_scene(conn, timeline_id)
+            when = suggest_when(previous["when_at"] if previous else timeline["time"])
+        if not brief.strip():
+            brief = suggest_brief()
         scene = db.add_scene(
-            conn, timeline_id, title.strip() or None, when_at=when.strip() or None
+            conn,
+            timeline_id,
+            title.strip() or None,
+            when_at=when.strip(),
+            brief=brief.strip(),
         )
     return RedirectResponse(
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}", status_code=303

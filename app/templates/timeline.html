@@ -3,14 +3,16 @@
 {% block body %}
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 <h1>{{ timeline.title }}</h1>
-<p class="muted">A timeline is the arc. Each scene inside it is a chat that can run as long as you like, and every scene is anchored to a moment in the world's own calendar; scenes see the summaries of the ones around them. Branching a scene forks a new timeline from that point. Point of view and timeframe are set per scene — open one to change them.</p>
+<p class="muted">A timeline is the arc. Each scene inside it is a chat that can run as long as you like, and every scene is anchored to a moment in the world's own calendar; scenes see the summaries and timeframes of all the others, so an order is kept. Branching a scene forks a new timeline from that point. Point of view, timeframe and brief are set per scene — open one to change them.</p>
 
 <section class="card">
   <h2>Scenes</h2>
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="inline tl-new-scene">
+  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="grid">
     <input name="title" placeholder="Scene title (blank = next number)">
-    <input name="when" required placeholder="When does it happen?"
-           value="{{ scenes[-1].when_at if scenes else '' }}">
+    <input name="when" placeholder="When does it happen? (blank = a plausible later point)"
+           value="{{ scenes[-1].when_at if scenes else '' }}" aria-label="Scene timeframe">
+    <input name="brief" placeholder="What do you want to happen? (blank = random)"
+           aria-label="Scene brief">
     <button>New scene</button>
   </form>
   <ul class="list">
@@ -27,6 +29,9 @@
         <button class="link">delete</button>
       </form>
     </li>
+    {% if s.brief %}
+      <li class="summary-row">Brief: {{ s.brief }}</li>
+    {% endif %}
     {% if s.summary %}
       <li class="summary-row">{{ s.summary }}</li>
     {% endif %}

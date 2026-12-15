@@ -1,7 +1,14 @@
 import os
+import random
+import re
+from datetime import date, timedelta
 
 LIMIT = int(os.environ.get("CONTEXT_MESSAGES", "40"))
-STORY_LIMIT = int(os.environ.get("SCENE_SUMMARY_CONTEXT", "5"))
+
+# How much of one sibling scene's summary is carried into the prompt. The ordering itself is
+# never cut — every other scene in the timeline is always listed — so this only bounds how
+# long any single recap can run.
+SUMMARY_CHARS = int(os.environ.get("SCENE_SUMMARY_CHARS", "400"))
 
 # How long the world state may go unwritten before the directive stops asking and starts
 # telling. DUE is a suggestion, EVERY is the hard nudge.
@@ -22,10 +29,63 @@ MODE_DIRECTIVES = {
     ),
 }
 
+# Used only when a scene is created with the timeframe box left blank. The list is about
+# moving the story along without claiming detail the world may not own.
+WHEN_FALLBACKS = [
+    "later that same day",
+    "the next morning",
+    "a few days later",
+    "some days after",
+    "the following evening",
+    "a week on",
+    "not long after",
+    "a month later",
+    "much later that season",
+]
+
+# Likewise for a blank brief. Each is a one-line premise generic enough to fit almost any
+# world, so it seeds the scene without inventing setting detail.
+BRIEF_FALLBACKS = [
+    "An arrival nobody expected.",
+    "A quiet stretch that does not stay quiet.",
+    "Something goes missing and is noticed.",
+    "A debt or favour comes due.",
+    "A stranger asks the wrong question.",
+    "A plan is made that will not survive contact.",
+    "A place that was safe stops being safe.",
+    "An old story turns out to be current.",
+    "Somebody wants a decision made now.",
+    "A routine errand goes sideways.",
+    "Two people who avoid each other are thrown together.",
+    "A promise has to be kept in front of witnesses.",
+]
+
 
 def normalize_mode(mode):
     mode = (mode or "").strip().lower()
     return mode if mode in MODE_DIRECTIVES else "narrator"
+
+
+def suggest_when(previous):
+    """A plausible next timeframe, when the scene form was left blank.
+
+    A real date is pushed forward by a random one to two weeks so it stays ordered without
+    being exact; anything else falls back to a stock phrase. Either way the new scene lands
+    *after* the one before it, which is what keeps the rail a chronology.
+    """
+    match = re.match(r"(\d{4})-(\d{2})-(\d{2})", (previous or "").strip())
+    if match:
+        try:
+            base = date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        except ValueError:
+            base = None
+        if base:
+            return (base + timedelta(days=random.randint(1, 14))).isoformat()
+    return random.choice(WHEN_FALLBACKS)
+
+
+def suggest_brief():
+    return random.choice(BRIEF_FALLBACKS)
 
 
 def context(world, timeline, scene):
@@ -38,6 +98,7 @@ def context(world, timeline, scene):
         "scene_location": timeline["location"],
         "scene_time": timeline["time"],
         "scene_when": scene.get("when_at") or "",
+        "scene_brief": scene.get("brief") or "",
         "scene_agenda": timeline["agenda"],
         "scene_mode": normalize_mode(scene.get("mode")),
         "scene_player": scene.get("player") or "",
@@ -78,6 +139,18 @@ def when_directive(scene):
         f"Scene timeframe: this scene happens at {when}. It is an anchor, not a label: when "
         "the prose moves the scene in time, call set_state with the advanced `when` on the "
         "same turn and keep it current. Do not move it for texture alone."
+    )
+
+
+def brief_directive(scene):
+    """What the scene is for. Empty when no brief was given."""
+    brief = (scene.get("brief") or "").strip()
+    if not brief:
+        return ""
+    return (
+        f"Scene brief — what this scene is meant to cover: {brief}. Steer toward it without "
+        "railroading; it is the point of the scene, not a script, and the player may take it "
+        "somewhere better."
     )
 
 
@@ -151,22 +224,49 @@ def speaker_directive(cast, scene):
     return text
 
 
+def _scene_line(scene):
+    """One sibling scene as a single line: order, title, when, recap."""
+    when = (scene.get("when_at") or "").strip() or "no timeframe recorded"
+    title = (scene.get("title") or "Scene").strip()
+    summary = (scene.get("summary") or "").strip()
+    if len(summary) > SUMMARY_CHARS:
+        summary = summary[:SUMMARY_CHARS].rstrip() + "…"
+    if not summary:
+        return f"- {title} — {when}: not written up yet; treat title and timeframe as fixed."
+    return f"- {title} — {when}: {summary}"
+
+
+EARLIER = (
+    "Earlier scenes in this timeline, in order. Every one of them already happened, so the "
+    "present scene has to be reachable from them: do not contradict them, do not re-introduce "
+    "anything they already resolved, and keep their outcomes true.\n"
+)
+
+LATER = (
+    "Later scenes in this timeline, already written and equally canon. The present scene must "
+    "lead into them and stay consistent with them — but the characters do not know the future, "
+    "so play the present as if it is still open, unless the world gives them foresight.\n"
+)
+
+
 def story_blocks(scenes, current_id):
-    """Summaries of the sibling scenes around the current one, earlier and later."""
+    """Every sibling scene of the current one, earlier and later, with its timeframe.
+
+    There is no count cap any more: an arc only holds together if the model can see all of it,
+    so an earlier scene a week before this one is always in hand and always ordered. Later
+    scenes are supplied for the same reason — they are fixed points the present has to reach.
+    Each summary is length-capped instead, so one sprawling scene cannot crowd out the rest.
+    """
     before, after = [], []
     passed = False
     for s in scenes:
         if s["id"] == current_id:
             passed = True
             continue
-        summary = (s.get("summary") or "").strip()
-        if not summary:
-            continue
-        if passed:
-            after.append(f"- {s['title']}: {summary}")
-        else:
-            before.append(f"- {s['title']}: {summary}")
-    return "\n".join(before[-STORY_LIMIT:]), "\n".join(after[:STORY_LIMIT])
+        (after if passed else before).append(_scene_line(s))
+    earlier = (EARLIER + "\n".join(before)) if before else ""
+    later = (LATER + "\n".join(after)) if after else ""
+    return earlier, later
 
 
 def assemble(world, timeline, scenes, current, sections, history, cast=(),
@@ -184,14 +284,21 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
 
     extras = [point_of_view(current or {})]
     extras.append(when_directive(current or {}))
+    brief = brief_directive(current or {})
+    if brief:
+        extras.append(brief)
     extras.append(state_directive(turns_since_state, has_state(timeline)))
     speaker = speaker_directive(cast, current or {})
     if speaker:
         extras.append(speaker)
+
+    # The continuity section normally carries these already. Appending them again when it does
+    # not (deleted section, disabled section, raw override without the tokens) is what makes
+    # the sibling scenes a guarantee rather than a default.
     if before and before not in system:
-        extras.append("Earlier scenes in this timeline:\n" + before)
+        extras.append(before)
     if after and after not in system:
-        extras.append("Later scenes in this timeline, already written:\n" + after)
+        extras.append(after)
 
     system = "\n\n".join([system] + extras) if system.strip() else "\n\n".join(extras)
 

@@ -13,7 +13,7 @@
       <span class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</span> ·
       {{ timeline.location or 'Nowhere yet' }} · {{ timeline.time or 'no time set' }} ·
       {{ timeline.agenda or 'no agenda' }} ·
-      {% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}
+      <span id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</span>
     </p>
   </div>
   <div class="scene-actions">
@@ -96,7 +96,7 @@
                 <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
                   <input type="hidden" name="mode" value="character">
                   <input type="hidden" name="player" value="{{ name }}">
-                  <button type="submit" class="chip{% if on %} on{% endif %}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>{{ name }}</button>
+                  <button type="submit" class="chip{% if on %} on{% endif %}" data-name="{{ name }}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>{{ name }}</button>
                 </form>
               {% endfor %}
             </div>
@@ -123,7 +123,7 @@
             <p class="muted tiny">No entries in this world yet, so there is nobody to play. Add an NPC under <a href="/worlds/{{ world.id }}">entities</a> and it shows up here, ready to tap.</p>
           {% endif %}
           <button>Save</button>
-          <p class="muted tiny">Applies to this scene only. The next scene starts with the same point of view; change it whenever you like. As a character the model never puts words in your mouth.</p>
+          <p class="muted tiny">Applies to this scene only, and without reloading the page. The next scene starts with the same point of view; change it whenever you like. As a character the model never puts words in your mouth.</p>
         </form>
       </div>
     </details>
@@ -153,6 +153,15 @@
   </section>
 
   <section>
+    <h2>Scene brief</h2>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/brief" class="grid">
+      <textarea name="brief" rows="3" placeholder="What do you want to happen here?">{{ scene.brief }}</textarea>
+      <button class="ghost">Save brief</button>
+    </form>
+    <p class="muted tiny">The point of this scene. The model is steered by it every turn without being held to it as a script. Clear it to let the scene drift.</p>
+  </section>
+
+  <section>
     <h2>World state</h2>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/state" class="grid">
       <label>Location<input name="location" value="{{ timeline.location }}"></label>
@@ -171,10 +180,12 @@
         <input type="hidden" name="message_id" value="0">
         <button class="link">⑃ branch this whole scene into a new timeline</button>
       </form>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="when-row">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="grid">
         <input name="title" placeholder="Next scene title (blank = next number)">
-        <input name="when" required value="{{ scene.when_at }}"
-               placeholder="When?" aria-label="Next scene timeframe" autocomplete="off">
+        <input name="when" placeholder="When? (blank = a plausible later point)"
+               aria-label="Next scene timeframe" autocomplete="off">
+        <input name="brief" placeholder="What do you want to happen? (blank = random)"
+               aria-label="Next scene brief" autocomplete="off">
         <button class="link">＋ start the next scene</button>
       </form>
       {% endif %}
@@ -211,6 +222,103 @@
 </aside>
 
 <script>
+const colors = {{ colors|tojson }};
+
+/* Rebuild one beat from a parsed segment. Shared by the streaming painter and by the
+   re-attribution that follows a point-of-view switch. */
+function beat(seg) {
+  const el = document.createElement("div");
+  el.className = "beat" + (seg.speaker === "char" ? " as-char" : "");
+  el.dataset.kind = seg.speaker === "char" ? "char" : "narrator";
+  const tint = seg.speaker === "char" ? colors[(seg.name || "").toLowerCase()] : null;
+  if (tint) el.style.setProperty("--who", tint);
+  const who = document.createElement("span");
+  who.className = "who";
+  who.textContent = seg.speaker === "char" ? seg.name : "Narrator";
+  const body = document.createElement("div");
+  body.className = "msg-body";
+  for (const part of seg.parts || [{ text: seg.text, quoted: false }]) {
+    if (part.quoted) {
+      const q = document.createElement("span");
+      q.className = "q";
+      q.textContent = part.text;
+      body.append(q);
+    } else {
+      body.append(document.createTextNode(part.text));
+    }
+  }
+  el.append(who, body);
+  return el;
+}
+
+/* ---------- point of view, without a page reload ---------- */
+
+const povBox = document.querySelector(".pov");
+const povSummary = povBox.querySelector("summary");
+const povState = document.getElementById("pov-state");
+const povSelect = povBox.querySelector('select[name="mode"]');
+const povInput = povBox.querySelector('input[name="player"]');
+
+function paintUser(mid, segments) {
+  const msg = document.querySelector('.msg.user[data-mid="' + mid + '"]');
+  if (!msg) return;
+  /* The tools row is not part of the beats, so it survives the rebuild. */
+  const tools = msg.querySelector(".msg-tools");
+  const frag = document.createDocumentFragment();
+  for (const seg of segments) frag.append(beat(seg));
+  msg.replaceChildren(frag);
+  if (tools) msg.append(tools);
+}
+
+function applyPov(d) {
+  const playing = d.mode === "character" && d.player;
+  povBox.classList.toggle("playing", !!playing);
+  if (playing && d.tint) povSummary.style.setProperty("--who", d.tint);
+  else povSummary.style.removeProperty("--who");
+
+  const label = playing ? "Playing " + d.player + " — change who you play"
+                        : "Who you play in this scene";
+  povSummary.title = label;
+  povSummary.setAttribute("aria-label", label);
+  povState.textContent = playing ? "playing " + d.player : "narrating";
+
+  if (povSelect) povSelect.value = d.mode;
+  if (povInput) povInput.value = d.player || "";
+
+  const who = (d.player || "").toLowerCase();
+  for (const chip of povBox.querySelectorAll(".chip")) {
+    const on = d.mode === "character" && chip.dataset.name.toLowerCase() === who;
+    chip.classList.toggle("on", on);
+    chip.setAttribute("aria-pressed", String(on));
+  }
+
+  /* Who the player is decides how their own untagged words are attributed, so their turns
+     are re-parsed and swapped in rather than left stale. */
+  for (const [mid, segs] of Object.entries(d.user_beats || {})) paintUser(mid, segs);
+}
+
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest(".pov form");
+  if (!form) return;
+  e.preventDefault();
+  try {
+    const r = await fetch(form.action, {
+      method: "POST",
+      body: new FormData(form),
+      headers: { Accept: "application/json" },
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    applyPov(await r.json());
+    povBox.open = false;
+  } catch (err) {
+    /* A failed switch falls back to the ordinary POST, which redirects. */
+    console.warn("[dreamloom] point-of-view switch failed, falling back", err);
+    form.submit();
+  }
+});
+
+/* ---------- chrome ---------- */
+
 const drawer = document.getElementById("drawer");
 const drawerBtn = document.getElementById("drawer-btn");
 function setDrawer(open) {
@@ -257,7 +365,6 @@ document.getElementById("composer").addEventListener("submit", (e) => {
 const jobId = {{ pending.id }};
 const jobState = "{{ pending.status }}";
 const pendingMid = {{ pending.message_id or "null" }};
-const colors = {{ colors|tojson }};
 const genToast = document.getElementById("gen");
 const genLabel = document.getElementById("gen-label");
 const live = document.getElementById("live");
@@ -290,31 +397,6 @@ async function probe() {
     console.warn("[dreamloom] status probe failed for job " + jobId, err);
   }
   return false;
-}
-
-function beat(seg) {
-  const el = document.createElement("div");
-  el.className = "beat" + (seg.speaker === "char" ? " as-char" : "");
-  el.dataset.kind = seg.speaker === "char" ? "char" : "narrator";
-  const tint = seg.speaker === "char" ? colors[(seg.name || "").toLowerCase()] : null;
-  if (tint) el.style.setProperty("--who", tint);
-  const who = document.createElement("span");
-  who.className = "who";
-  who.textContent = seg.speaker === "char" ? seg.name : "Narrator";
-  const body = document.createElement("div");
-  body.className = "msg-body";
-  for (const part of seg.parts || [{ text: seg.text, quoted: false }]) {
-    if (part.quoted) {
-      const q = document.createElement("span");
-      q.className = "q";
-      q.textContent = part.text;
-      body.append(q);
-    } else {
-      body.append(document.createTextNode(part.text));
-    }
-  }
-  el.append(who, body);
-  return el;
 }
 
 function paint(segments) {

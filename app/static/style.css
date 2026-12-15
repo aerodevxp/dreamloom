@@ -483,6 +483,8 @@ body.sheet-open { overflow: hidden; }
 /* The timeframe sits directly under the title, above the counters: on a rail it is the thing
    that makes the order a chronology in fact rather than just in position. */
 .tl-scene-when { font-size: 0.76rem; color: var(--accent-3); }
+/* What the scene is for. One line is enough — it is a steer, not a synopsis. */
+.tl-scene-brief { font-size: 0.76rem; color: #d5cbe6; }
 .tl-scene-meta, .tl-scene-summary { font-size: 0.76rem; color: var(--muted); }
 .tl-scene-summary { font-style: italic; }
 /* The newest scene is the only shortcut worth having, and it is labelled rather than being a
@@ -500,7 +502,8 @@ body.sheet-open { overflow: hidden; }
 .tl-new-scene { margin-top: 0.15rem; flex-wrap: wrap; }
 .tl-new-scene input { font-size: 0.82rem; }
 .tl-new-scene input[name="title"] { flex: 2 1 9rem; width: auto; }
-.tl-new-scene input[name="when"] { flex: 1 1 7rem; width: auto; color: var(--accent-3); }
+.tl-new-scene input[name="when"] { flex: 1 1 6rem; width: auto; color: var(--accent-3); }
+.tl-new-scene input[name="brief"] { flex: 2 1 10rem; width: auto; }
 .tl-new-scene button { flex: none; font-size: 0.8rem; }
 
 /* Inline rename disclosure. The summary stays a compact link beside the title it renames and
@@ -681,6 +684,8 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 /* The scene's own moment leads the state line: it is the anchor the rest of the state hangs
    off, so it gets the calmer, cooler colour rather than the muted grey of the counters. */
 .scene-when { color: var(--accent-3); font-style: normal; }
+/* Who you are is swapped in place by the POV fetch, never by a reload. */
+#pov-state { color: var(--accent-2); font-style: normal; }
 .scene-actions { display: flex; gap: 0.5rem; flex: none; }
 .when-row { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
 .when-row input { flex: 1 1 8rem; width: auto; }
