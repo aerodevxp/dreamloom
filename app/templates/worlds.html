@@ -1,6 +1,32 @@
 {% extends "base.html" %}
 {% block title %}Dreamloom{% endblock %}
 {% block body %}
+<section class="card">
+  <h1>Worlds</h1>
+  <form method="post" action="/worlds" class="grid">
+    <label>Name<input name="name" required></label>
+    <label>Description<textarea name="description" rows="3"></textarea></label>
+    <label>Tone<input name="tone"></label>
+    <label>Rules<textarea name="rules" rows="3"></textarea></label>
+    <button>Create world</button>
+  </form>
+</section>
+<ul class="list">
+{% for w in worlds %}
+  <li>
+    <a href="/worlds/{{ w.id }}">{{ w.name }}</a>
+    <span class="muted">{{ w.entity_count }} entities · {{ w.created }}</span>
+    {% if w.entity_count %}<a href="/worlds/{{ w.id }}/crunch" title="Find duplicate and dead entries">crunch</a>{% endif %}
+    <form method="post" action="/worlds/{{ w.id }}/delete"
+          onsubmit="return confirm('Delete this world and all its entities and timelines?')">
+      <button class="link">delete</button>
+    </form>
+  </li>
+{% else %}
+  <li class="muted">No worlds yet — create one above, or import below.</li>
+{% endfor %}
+</ul>
+
 {% if recent %}
 <section class="card">
   <h1>Pick up where you left off</h1>
@@ -25,28 +51,4 @@
   </form>
   <p class="muted">Both paths land on the same editable preview. Text is stored as source and extracted in chunks. A character card is mapped into world fields, then the model breaks its description into separate entries; lorebook entries and the character itself are pre-filled for you. Extraction shows live progress.</p>
 </section>
-
-<section class="card">
-  <h1>Worlds</h1>
-  <form method="post" action="/worlds" class="grid">
-    <label>Name<input name="name" required></label>
-    <label>Description<textarea name="description" rows="3"></textarea></label>
-    <label>Tone<input name="tone"></label>
-    <label>Rules<textarea name="rules" rows="3"></textarea></label>
-    <button>Create world</button>
-  </form>
-</section>
-<ul class="list">
-{% for w in worlds %}
-  <li>
-    <a href="/worlds/{{ w.id }}">{{ w.name }}</a>
-    <span class="muted">{{ w.entity_count }} entities · {{ w.created }}</span>
-    {% if w.entity_count %}<a href="/worlds/{{ w.id }}/crunch" title="Find duplicate and dead entries">crunch</a>{% endif %}
-    <form method="post" action="/worlds/{{ w.id }}/delete"
-          onsubmit="return confirm('Delete this world and all its entities and timelines?')">
-      <button class="link">delete</button>
-    </form>
-  </li>
-{% endfor %}
-</ul>
 {% endblock %}
