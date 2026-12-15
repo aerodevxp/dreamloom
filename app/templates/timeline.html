@@ -3,7 +3,7 @@
 {% block body %}
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 <h1>{{ timeline.title }}</h1>
-<p class="muted">A timeline is the arc. Each scene inside it is a chat that can run as long as you like, and every scene carries its own moment in the world's own calendar plus its own location, clock and agenda — two scenes days apart do not share any of it. Scenes see the summaries and timeframes of all the others, so an order is kept. Branching a scene forks a new timeline from that point. Point of view, timeframe, brief and state are set per scene — open one to change them.</p>
+<p class="muted">A timeline is the arc. Each scene inside it is a chat that can run as long as you like, and every scene carries its own moment in the world's own calendar plus its own location, clock and agenda — two scenes days apart do not share any of it. Scenes see the summaries and timeframes of all the others, so an order is kept. Branching a scene forks a new timeline from that point. Point of view, timeframe, opening, brief and state are set per scene — open one to change them.</p>
 
 <section class="card">
   <h2>Scenes</h2>
@@ -13,12 +13,12 @@
     <input name="brief" placeholder="What do you want to happen? (blank = the AI decides)" aria-label="Scene brief">
     <button>New scene</button>
   </form>
-  <p class="muted tiny">Leave any of the three blank and the model fills it in from the world, the scene before and that scene's state — the timeframe lands after the last one. It also opens the scene somewhere concrete at some concrete hour: where and the clock are planned every time, even when all three boxes are typed. A long wait while it thinks is normal; the form posts to a progress page.</p>
+  <p class="muted tiny">Leave any of the three blank and the model fills it in from the world, the scene before and that scene's state — the timeframe lands after the last one. It always opens the scene too: a concrete place, and a start stamp with a weekday, a date and a clock time, plus an agenda for what is meant to happen. A long wait while it thinks is normal; the form posts to a progress page.</p>
   <ul class="list">
   {% for s in scenes %}
     <li>
       <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}">{{ s.title }}</a>
-      <span class="muted">{{ s.when_at or 'no timeframe yet' }} · {{ s.location or 'nowhere yet' }} · {{ s.time or 'no time set' }} · {{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }} · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
+      <span class="muted">{{ s.when_at or 'no timeframe yet' }} · {{ s.location or 'nowhere yet' }} · opened {{ s.opened_at or 'no start time' }} · now {{ s.time or 'no time set' }} · {{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }} · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}/branch">
         <input type="hidden" name="message_id" value="0">
         <button class="link" title="Fork this whole scene into a new timeline">⑃ branch</button>
@@ -30,6 +30,15 @@
     </li>
     {% if s.brief %}
       <li class="summary-row">Brief: {{ s.brief }}</li>
+    {% endif %}
+    {% if s.agenda %}
+      <li class="summary-row">Agenda:
+        {% if s.agenda_ai %}
+          <details class="spoiler"><summary title="Generated — open to reveal">hidden</summary><span>{{ s.agenda }}</span></details>
+        {% else %}
+          {{ s.agenda }}
+        {% endif %}
+      </li>
     {% endif %}
     {% if s.summary %}
       <li class="summary-row">{{ s.summary }}</li>

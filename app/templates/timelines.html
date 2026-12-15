@@ -4,12 +4,18 @@
 <p class="crumbs"><a href="/">← All worlds</a> · <a href="/worlds/{{ world.id }}">{{ world.name }}</a></p>
 <h1>All timelines</h1>
 <p class="muted">Every arc in this world, its scenes laid out in order. You continue in a scene, not in a timeline on its own — branching a scene forks a new timeline from that point, so a divergence sits next to the arc it came from instead of hiding inside it.</p>
-<p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place.</p>
+<p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. An agenda the model invented is blurred until you open it. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place.</p>
 
 {% for t in timelines %}
 <section class="card tl-card">
   <h2><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h2>
-  <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} · {{ t.agenda or 'no agenda' }}</p>
+  <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} ·
+    {% if t.agenda and t.agenda_ai %}
+      <details class="spoiler"><summary title="Generated — open to reveal">agenda</summary><span>{{ t.agenda }}</span></details>
+    {% else %}
+      {{ t.agenda or 'no agenda' }}
+    {% endif %}
+  </p>
   <p class="world-meta">
     <span>{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }}</span>
     <span class="dot-sep">·</span>
@@ -22,7 +28,8 @@
     <li class="tl-scene{% if s.id == t.latest_id %} latest{% endif %}">
       <a class="tl-scene-link" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}">
         <span class="tl-scene-title">{{ s.title }}</span>
-        <span class="tl-scene-when">{% if s.when_at %}{{ s.when_at }}{% else %}no timeframe yet{% endif %}</span>
+        <span class="tl-scene-when">{% if s.opened_at %}{{ s.opened_at }}{% else %}no start time yet{% endif %}</span>
+        {% if s.when_at %}<span class="tl-scene-brief">{{ s.when_at }}</span>{% endif %}
         {% if s.brief %}<span class="tl-scene-brief">{{ s.brief }}</span>{% endif %}
         <span class="tl-scene-meta">{{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }} · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
         {% if s.summary %}<span class="tl-scene-summary">{{ s.summary }}</span>{% endif %}

@@ -234,6 +234,32 @@ button.danger {
   font-style: italic;
 }
 
+/* ---------- spoilers ---------- */
+
+/* The agenda is what is *meant* to happen, so a model-invented one is a spoiler and is
+   blurred until asked for. The summary is a short label, never the agenda itself, so a closed
+   spoiler still says what it is hiding and never dumps the text into view. Filter rather than
+   a colour: it works over the drifting ground and on any text. */
+.spoiler { display: inline; }
+.spoiler > summary {
+  display: inline;
+  list-style: none;
+  cursor: pointer;
+  font-size: inherit;
+  font-style: italic;
+  color: var(--accent-2);
+  white-space: nowrap;
+  user-select: none;
+}
+.spoiler > summary::-webkit-details-marker { display: none; }
+.spoiler > summary:hover { color: var(--accent); }
+.spoiler > summary::after { content: " ▸"; font-style: normal; }
+.spoiler[open] > summary::after { content: " ▾"; }
+/* Everything but the label starts blurred; opening lifts it. */
+.spoiler > :not(summary) { filter: blur(0.3rem); transition: filter 0.18s ease; }
+.spoiler[open] > :not(summary) { filter: none; }
+.spoiler > p { margin: 0.25rem 0 0; }
+
 /* ---------- world list ---------- */
 
 /* One card per world, two-up. A list of worlds is something you scan, so the cards are equal
@@ -480,8 +506,8 @@ body.sheet-open { overflow: hidden; }
   border-color: var(--line);
 }
 .tl-scene-title { font-size: 0.95rem; }
-/* The timeframe sits directly under the title, above the counters: on a rail it is the thing
-   that makes the order a chronology in fact rather than just in position. */
+/* The opening stamp sits directly under the title, above the counters: on a rail it is the
+   thing that makes the order a chronology in fact rather than just in position. */
 .tl-scene-when { font-size: 0.76rem; color: var(--accent-3); }
 /* What the scene is for. One line is enough — it is a steer, not a synopsis. */
 .tl-scene-brief { font-size: 0.76rem; color: #d5cbe6; }
@@ -689,7 +715,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 .scene-actions { display: flex; gap: 0.5rem; flex: none; }
 .when-row { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
 .when-row input { flex: 1 1 8rem; width: auto; }
-.when-row input[name="when"] { color: var(--accent-3); }
+.when-row input[name="when"], .when-row input[name="opened"] { color: var(--accent-3); }
 .when-row button { flex: none; }
 
 .stage { display: grid; gap: 0.9rem; padding-bottom: 1.5rem; }

@@ -36,7 +36,8 @@ TOOLS = [
             "name": "set_state",
             "description": (
                 "Record this scene's timeframe, location, time of day and active agenda after "
-                "they change. The state belongs to this scene alone, not to the timeline."
+                "they change. The state belongs to this scene alone, not to the timeline. The "
+                "opening stamp is not written here — it is fixed when the scene is created."
             ),
             "parameters": {
                 "type": "object",
@@ -50,7 +51,14 @@ TOOLS = [
                         ),
                     },
                     "location": {"type": "string", "description": "Where the scene now is."},
-                    "time": {"type": "string", "description": "Time of day or elapsed time."},
+                    "time": {
+                        "type": "string",
+                        "description": (
+                            "The live clock: weekday, date and time of day. Advance it as the "
+                            "prose moves time on, and widen it into a span — "
+                            "\"late afternoon into early evening\" — if the scene runs long."
+                        ),
+                    },
                     "agenda": {"type": "string", "description": "What is currently being pursued."},
                 },
                 "required": ["when", "location", "time", "agenda"],
@@ -143,18 +151,27 @@ SCENE_TOOL = {
                         "where the story goes next, not simply the last place again."
                     ),
                 },
+                "opened_at": {
+                    "type": "string",
+                    "description": (
+                        "The moment this scene opens, as weekday, date and clock time in the "
+                        "world's own calendar — 'Tuesday 2026-03-12, mid-afternoon'. At or "
+                        "after the scene before it. This stamp is fixed for the scene."
+                    ),
+                },
+                "agenda": {
+                    "type": "string",
+                    "description": (
+                        "What is meant to happen in this scene: the pressure driving it, one "
+                        "short clause. An intention, not a plot summary."
+                    ),
+                },
                 "when": {
                     "type": "string",
                     "description": (
                         "When the scene happens, at or after the previous scene: a date, a "
-                        "time of day, an elapsed mark — in the world's own terms."
-                    ),
-                },
-                "time": {
-                    "type": "string",
-                    "description": (
-                        "The clock this scene opens at: time of day, or elapsed time since the "
-                        "scene before. Concrete and consistent with `when`."
+                        "time of day, an elapsed mark — in the world's own terms. Coarser than "
+                        "`opened_at` and consistent with it."
                     ),
                 },
                 "title": {
@@ -209,17 +226,21 @@ SCENE_SYSTEM = (
     "You are planning the next scene of an ongoing roleplay. You get the world, the previous "
     "scene's state and the scene this one follows, and you invent only the parts of the new "
     "scene that were left blank.\n"
-    "You always place the scene, even when its title, timeframe and brief were typed by hand: "
-    "`where` is the concrete location it opens in and `time` is the clock it opens at, both "
-    "consistent with the previous scene and free to move on from it — another room, a later "
-    "hour, wherever the arc goes next. Never invent a place the world cannot already reach.\n"
-    "The timeframe must sit at or after the previous one — later the same day, the next "
-    "morning, days on — expressed in the world's own terms: a date, a time of day, an elapsed "
-    "mark. Never earlier, and never a copy of the one before it. The title is two to five "
-    "concrete words in the world's register, never numbered and never a synopsis. The brief "
-    "is one sentence naming what the scene is for: a situation with a decision or a pressure "
-    "in it, not a recap of what already happened. Do not invent proper nouns the world does "
-    "not already own. Report only the fields asked for, through save_scene."
+    "You always open the scene, even when its title, timeframe and brief were typed by hand: "
+    "`where` is the concrete location it opens in, `opened_at` is the moment it opens and "
+    "`agenda` is what is meant to happen in it. All three are consistent with the previous "
+    "scene and free to move on from it — another room, a later hour, wherever the arc goes "
+    "next. Never invent a place the world cannot already reach.\n"
+    "`opened_at` always carries a weekday, a date and a clock time, expressed in the world's "
+    "own calendar when it has one, and must sit at or after the previous scene's clock — later "
+    "the same day, the next morning, days on. Never earlier. `when` is the coarser timeframe "
+    "and has to agree with it; never a copy of the one before.\n"
+    "The agenda is the scene's pressure: one short clause about what is meant to happen and "
+    "what somebody wants, not a recap of what already happened and not a full plot. The player "
+    "will not necessarily have been shown it. The title is two to five concrete words in the "
+    "world's register, never numbered and never a synopsis. The brief is one sentence naming "
+    "what the scene is for: a situation with a decision in it. Do not invent proper nouns the "
+    "world does not already own. Report only the fields asked for, through save_scene."
 )
 
 HEADERS = {
@@ -227,9 +248,10 @@ HEADERS = {
     "Content-Type": "application/json",
 }
 
-# Every field a planned scene can carry. `where` and `time` are asked for on every draft —
-# the scene form has no boxes for them — and the rest only when the caller left them blank.
-SCENE_FIELDS = ("where", "time", "title", "when", "brief")
+# Every field a planned scene can carry. `where`, `opened_at` and `agenda` are asked for on
+# every draft — the scene form has no boxes for them — and the rest only when the caller left
+# them blank.
+SCENE_FIELDS = ("where", "opened_at", "agenda", "title", "when", "brief")
 
 
 def _resolve(name, args, raw, lookup, state):
@@ -443,12 +465,13 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
 
 
 async def plan_scene(world, timeline, previous, cast, want):
-    """Invent the values a caller left blank for a new scene, and always its opening place.
+    """Invent the values a caller left blank for a new scene, and always its opening.
 
     `want` is the list of blank field names; only those keys are read back out, so anything
-    already typed by hand survives untouched. `where` and `time` are expected to be in it
-    unconditionally — the new scene is placed even when its title, timeframe and brief were
-    typed — and an absent answer simply falls through to what the scene inherited.
+    already typed by hand survives untouched. `where`, `opened_at` and `agenda` are expected
+    to be in it unconditionally — the new scene is placed, timed and given its intent even
+    when its title, timeframe and brief were typed — and an absent answer simply falls through
+    to what the scene inherited.
 
     Any failure is the caller's to absorb — it falls back to the inherited state and the stock
     phrases — so this returns {} rather than raising on a bad answer.
@@ -465,6 +488,7 @@ async def plan_scene(world, timeline, previous, cast, want):
             "The scene it follows:",
             f"Title: {previous['title']}",
             f"When: {previous['when_at'] or '—'}",
+            f"Opened: {previous.get('opened_at') or '—'}",
             f"Where: {previous.get('location') or '—'}",
             f"Clock: {previous.get('time') or '—'}",
             f"Agenda: {previous.get('agenda') or '—'}",

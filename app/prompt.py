@@ -43,6 +43,19 @@ WHEN_FALLBACKS = [
     "much later that season",
 ]
 
+# Clock times for a stock opening stamp, when the model gave nothing usable. Broad parts of
+# the day rather than exact minutes, so a fallback never contradicts the prose.
+CLOCK_FALLBACKS = [
+    "early morning",
+    "late morning",
+    "around midday",
+    "early afternoon",
+    "late afternoon",
+    "dusk",
+    "early evening",
+    "night",
+]
+
 # Likewise for a blank brief. Each is a one-line premise generic enough to fit almost any
 # world, so it seeds the scene without inventing setting detail.
 BRIEF_FALLBACKS = [
@@ -84,6 +97,26 @@ def suggest_when(previous):
     return random.choice(WHEN_FALLBACKS)
 
 
+def suggest_opened(previous):
+    """A concrete opening stamp — weekday, date, clock — when nothing better is available.
+
+    The clock a scene runs on has to start somewhere and has to carry a calendar, so a failed
+    or skipped model call cannot leave the start blank or vague. A date in `previous` is the
+    anchor to move forward from; anything else anchors on today.
+    """
+    match = re.match(r"(\d{4})-(\d{2})-(\d{2})", (previous or "").strip())
+    base = None
+    if match:
+        try:
+            base = date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        except ValueError:
+            base = None
+    if base is None:
+        base = date.today()
+    stamp = base + timedelta(days=random.randint(0, 2))
+    return f"{stamp.strftime('%A')} {stamp.isoformat()}, {random.choice(CLOCK_FALLBACKS)}"
+
+
 def suggest_brief():
     return random.choice(BRIEF_FALLBACKS)
 
@@ -100,6 +133,7 @@ def context(world, timeline, scene):
         "scene_time": scene.get("time") or "",
         "scene_agenda": scene.get("agenda") or "",
         "scene_when": scene.get("when_at") or "",
+        "scene_opened": scene.get("opened_at") or "",
         "scene_brief": scene.get("brief") or "",
         "scene_mode": normalize_mode(scene.get("mode")),
         "scene_player": scene.get("player") or "",
@@ -143,6 +177,36 @@ def when_directive(scene):
     )
 
 
+def clock_directive(scene):
+    """Hold the scene's clock: a fixed opening stamp and a moving present.
+
+    The opening stamp is what makes a scene a moment rather than a mood, and it never moves.
+    The present is what the prose is allowed to advance, and it may widen into a span once a
+    scene runs long instead of ticking exact minutes forever. The clock always carries a
+    weekday and a date, because "evening" alone stops sorting a week of scenes.
+    """
+    opened = (scene.get("opened_at") or "").strip()
+    now = (scene.get("time") or "").strip()
+    if not opened and not now:
+        return (
+            "Scene clock: none is recorded. On this turn call set_state with the `time` the "
+            "scene stands at — a weekday, a date and a clock time — before writing the prose."
+        )
+    lines = []
+    if opened:
+        lines.append(
+            f"Scene clock: this scene opened {opened}. That stamp is fixed — never rewrite it "
+            "and never carry a later scene's clock back into it."
+        )
+    lines.append(f"It now stands at {now or opened}.")
+    lines.append(
+        "Advance `time` through set_state as the prose moves the clock, and always give the "
+        "weekday and the date with it. Once a scene runs long the clock may widen into a span "
+        "— \"late afternoon into early evening\" — rather than snapping between exact minutes."
+    )
+    return " ".join(lines)
+
+
 def brief_directive(scene):
     """What the scene is for. Empty when no brief was given."""
     brief = (scene.get("brief") or "").strip()
@@ -152,6 +216,21 @@ def brief_directive(scene):
         f"Scene brief — what this scene is meant to cover: {brief}. Steer toward it without "
         "railroading; it is the point of the scene, not a script, and the player may take it "
         "somewhere better."
+    )
+
+
+def agenda_directive(scene):
+    """What is meant to happen. Empty when there is no agenda.
+
+    The agenda is the intended shape of the scene, so the model needs it spelled out; the
+    player may not have been shown it yet, which is why the UI can blur it.
+    """
+    agenda = (scene.get("agenda") or "").strip()
+    if not agenda:
+        return ""
+    return (
+        f"Scene agenda — what is meant to happen here: {agenda}. Play toward it and treat it "
+        "as the scene's pressure, but let the player diverge if they want to."
     )
 
 
@@ -286,9 +365,13 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
 
     extras = [point_of_view(current or {})]
     extras.append(when_directive(current or {}))
+    extras.append(clock_directive(current or {}))
     brief = brief_directive(current or {})
     if brief:
         extras.append(brief)
+    agenda = agenda_directive(current or {})
+    if agenda:
+        extras.append(agenda)
     extras.append(state_directive(turns_since_state, has_state(current or {})))
     speaker = speaker_directive(cast, current or {})
     if speaker:

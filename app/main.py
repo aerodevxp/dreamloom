@@ -21,11 +21,12 @@ from .prompt import (
     assemble,
     normalize_mode,
     suggest_brief,
+    suggest_opened,
     suggest_when,
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-scene-seed"
+BUILD = "2026-12-15-scene-clock"
 
 KINDS = db.KINDS
 
@@ -351,6 +352,7 @@ def world_timelines(conn, world_id):
 
     `location`/`time`/`agenda` on the timeline row are the mirror of the last state written in
     any of its scenes; they are shown as a summary only, and the scene is what the prompt reads.
+    `agenda_ai` rides along so the card can blur an agenda the model invented.
 
     Shared by the overlay panel and the standalone page so the two can never show different
     things.
@@ -368,14 +370,14 @@ def world_timelines(conn, world_id):
         t["scenes"] = db.rows(
             conn.execute(
                 "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.brief, "
-                "s.when_at, s.location, s.time, s.agenda, s.created, "
+                "s.when_at, s.opened_at, s.location, s.time, s.agenda, s.agenda_ai, s.created, "
                 "(SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
                 "FROM scene s WHERE s.timeline_id = ? ORDER BY s.position, s.id",
                 (t["id"],),
             )
         )
         t["latest_id"] = t["scenes"][-1]["id"] if t["scenes"] else None
-    return found
+    return t
 
 
 def running_import(conn, world_id):
@@ -426,6 +428,10 @@ def make_state(scene_id):
     timeframe rides along on the same call, because it is part of that state and a scene the
     model has moved in time has to say so. `stamp=False` there — set_state has just stamped
     the turn, so restamping would be redundant.
+
+    `agenda_ai` is left at its model default of True: a write from mid-generation means the
+    model wrote the agenda, which is exactly the case the UI blurs. The opening stamp is
+    deliberately not writable here — it is fixed at creation.
     """
 
     def apply(args):
@@ -562,10 +568,15 @@ async def run_proposal(job_id, world_id):
 async def run_scene(job_id, world_id, timeline_id, title, when, brief):
     """Plan a new scene into being: its opening state first, then its framing.
 
-    The scene's state is now part of the draft, not something the first reply has to invent.
-    `where` and `time` are always asked for — the new scene form has no boxes for them — so a
-    scene opens somewhere concrete at some concrete hour instead of inheriting the last
-    scene's place by default. Anything the model declines still inherits through add_scene.
+    The scene's state is part of the draft, not something the first reply has to invent.
+    `where`, the opening stamp and the agenda are always asked for — the new scene form has no
+    boxes for any of them — so a scene opens somewhere concrete, at a clocked moment, with an
+    intent of its own, instead of inheriting the last scene's place and place-in-the-world by
+    default. The opening stamp carries a weekday and a date, so a scene is a moment in a
+    calendar rather than a mood. Anything the model declines still inherits through add_scene.
+
+    The agenda is planned even though it is spoilery, and flagged as generated so the UI can
+    blur it. The clock is seeded from the opening stamp; after that only `time` moves.
 
     The scene it follows is recapped before the model is asked to place this one: the sibling
     line in the prompt is built from that summary, and a new scene opening on "not written up
@@ -573,10 +584,11 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
 
     Only the fields the caller left empty are asked for otherwise, so anything typed by hand
     comes through untouched. The stock phrases are the floor: if the model errors or answers
-    with nothing usable, the scene is still created with a sensible timeframe and brief rather
-    than the button being dead — the model is an improvement on the seed, not a dependency.
+    with nothing usable, the scene is still created with a sensible timeframe, start and brief
+    rather than the button being dead — the model is an improvement on the seed, not a
+    dependency.
     """
-    want = ["where", "time"]
+    want = ["where", "opened_at", "agenda"]
     for name, value in (("title", title), ("when", when), ("brief", brief)):
         if not value:
             want.append(name)
@@ -596,11 +608,14 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
         when = (when or plan.get("when") or "").strip()[:80]
         brief = (brief or plan.get("brief") or "").strip()[:400]
         where = (plan.get("where") or "").strip()[:120]
-        clock = (plan.get("time") or "").strip()[:120]
+        opened = (plan.get("opened_at") or "").strip()[:120]
+        agenda = (plan.get("agenda") or "").strip()[:200]
         if not when:
             when = suggest_when(previous["when_at"] if previous else timeline["time"])
         if not brief:
             brief = suggest_brief()
+        if not opened:
+            opened = suggest_opened(previous["opened_at"] if previous else when)
 
         with db.session() as conn:
             scene = db.add_scene(
@@ -610,15 +625,21 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
                 when_at=when,
                 brief=brief,
                 location=where or None,
-                time=clock or None,
+                opened_at=opened,
+                time=opened,
+                agenda=agenda or None,
+                agenda_ai=1 if agenda else None,
             )
             # The state is written and stamped here rather than left to the first reply, so
             # the opening turn is not told it is overdue after a manual-looking creation.
-            db.set_state(conn, scene["id"], scene["location"], scene["time"], scene["agenda"])
+            db.set_state(
+                conn, scene["id"], scene["location"], scene["time"], scene["agenda"],
+                agenda_ai=scene["agenda_ai"],
+            )
         db.set_job_scene(job_id, scene["id"])
         db.finish_job(job_id, {"scene_id": scene["id"], "timeline_id": timeline_id})
-        log.info("scene job %s created scene %s on timeline %s (%s · %s)",
-                 job_id, scene["id"], timeline_id, scene["location"], scene["time"])
+        log.info("scene job %s created scene %s on timeline %s (opened %s · %s)",
+                 job_id, scene["id"], timeline_id, scene["opened_at"], scene["location"])
     except Exception as exc:
         log.exception("scene job %s failed (world=%s timeline=%s)",
                       job_id, world_id, timeline_id)
@@ -1521,6 +1542,28 @@ def update_when(
     )
 
 
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/opened")
+def update_opened(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    opened: str = Form(""),
+):
+    """Hand-correct the scene's opening stamp.
+
+    The one state field the model never rewrites, so this is the only way it can be wrong and
+    stay wrong. It is expected to carry a weekday, a date and a clock time.
+    """
+    opened = opened.strip()
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        if opened:
+            db.set_scene_opened(conn, scene["id"], opened)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
+
+
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/brief")
 def update_brief(
     world_id: int,
@@ -1552,10 +1595,12 @@ def update_state(
     happens: two scenes days apart cannot share a location or a clock. Goes through
     db.set_state, so the stamp resets and the model is not immediately told the state is
     overdue after you have just written it yourself.
+
+    `agenda_ai=0` on the way through: an agenda you typed is yours, so it stops being blurred.
     """
     with db.session() as conn:
         scene = scene_or_404(conn, timeline_id, scene_id)
-        db.set_state(conn, scene["id"], location, time, agenda)
+        db.set_state(conn, scene["id"], location, time, agenda, agenda_ai=0)
     return RedirectResponse(
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
     )
@@ -1641,7 +1686,7 @@ def scene_draft_page(request: Request, world_id: int, job_id: int):
 
     failed = job["status"] in ("error", "cancelled")
     return page(
-        request, "scene_draft.html", world=world, timeline=timeline, job=job, failed=failed
+        request, "scene_draft.html", world=world, timeline=timeline, job=failed, failed=failed
     )
 
 
@@ -1658,9 +1703,12 @@ def create_scene(
     Three fields drive a scene and any of them may arrive empty. A blank timeframe used to be
     filled with a stock phrase and a blank title with a number, which read as filler even when
     the world was rich enough to do better; now a blank title, timeframe or brief is the
-    model's to invent, out of the world, the scene it follows and that scene's state. The
-    scene's opening place and hour are invented too, on both paths — the form has no boxes
-    for them.
+    model's to invent, out of the world, the scene it follows and that scene's state.
+
+    Whether or not the form was filled, the scene is always opened: a start stamp with a
+    weekday, a date and a clock time, and an agenda. Both are model work on the drafting path.
+    The all-typed path has no round-trip to spend, so it stamps the start locally from the
+    timeframe and carries the agenda forward unblurred.
 
     Drafting runs as a job because it is a round-trip: the POST lands on a waiting page that
     polls it, and the page bounces into the finished scene. One draft per timeline at a time —
@@ -1690,8 +1738,15 @@ def create_scene(
         if title and when and brief:
             previous = db.current_scene(conn, timeline_id)
             previous_id = previous["id"] if previous else None
-            scene = db.add_scene(conn, timeline_id, title, when_at=when, brief=brief)
-            db.set_state(conn, scene["id"], scene["location"], scene["time"], scene["agenda"])
+            opened = suggest_opened(when)
+            scene = db.add_scene(
+                conn, timeline_id, title, when_at=when, brief=brief,
+                opened_at=opened, time=opened, agenda_ai=0,
+            )
+            db.set_state(
+                conn, scene["id"], scene["location"], scene["time"], scene["agenda"],
+                agenda_ai=0,
+            )
             scene_id = scene["id"]
         else:
             job_id = db.create_job(conn, world_id, "scene", 1, timeline_id=timeline_id)

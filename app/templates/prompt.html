@@ -6,18 +6,22 @@
 
 <section class="card">
   <h1>Always appended</h1>
-  <p class="muted">Two blocks are added after everything you assemble here, on every turn, and are not editable as sections:</p>
+  <p class="muted">These blocks are added after everything you assemble here, on every turn, and are not editable as sections:</p>
   <ul class="list">
     <li><div><strong>Point of view</strong> <span class="muted">— who the player speaks for in the current scene</span></div></li>
+    <li><div><strong>Timeframe</strong> <span class="muted">— when the scene happens, and to advance it when the prose moves</span></div></li>
+    <li><div><strong>Clock</strong> <span class="muted">— the fixed opening stamp and the moving present, always with a weekday and a date</span></div></li>
+    <li><div><strong>Brief and agenda</strong> <span class="muted">— what the scene is for, and what is meant to happen in it</span></div></li>
+    <li><div><strong>World state cadence</strong> <span class="muted">— how often to restate location, clock, agenda and timeframe</span></div></li>
     <li><div><strong>Speaker tags</strong> <span class="muted">— only when the world has NPCs; tells the model to lead each beat with <code>[narrator]</code> or <code>[char:Name]</code> and lists the cast it may tag</span></div></li>
   </ul>
-  <p class="muted tiny">Both apply to the full override below as well, so a raw prompt can never lose them. A world with no NPCs gets no tag instructions and the model writes plain narration instead — the cast comes from entities of kind <em>npc</em>.</p>
+  <p class="muted tiny">All of them apply to the full override below as well, so a raw prompt can never lose them. A world with no NPCs gets no tag instructions and the model writes plain narration instead — the cast comes from entities of kind <em>npc</em>.</p>
 </section>
 
 <form method="post" action="/worlds/{{ world.id }}/prompt">
   <section class="card">
     <h1>Prompt assembly</h1>
-    <p class="muted">Tokens: {{ '{{world_name}}' }} {{ '{{world_description}}' }} {{ '{{world_tone}}' }} {{ '{{world_rules}}' }} {{ '{{scene_title}}' }} {{ '{{scene_location}}' }} {{ '{{scene_time}}' }} {{ '{{scene_agenda}}' }} {{ '{{story_before}}' }} {{ '{{story_after}}' }}</p>
+    <p class="muted">Tokens: {{ '{{world_name}}' }} {{ '{{world_description}}' }} {{ '{{world_tone}}' }} {{ '{{world_rules}}' }} {{ '{{scene_title}}' }} {{ '{{scene_location}}' }} {{ '{{scene_opened}}' }} {{ '{{scene_time}}' }} {{ '{{scene_agenda}}' }} {{ '{{scene_when}}' }} {{ '{{scene_brief}}' }} {{ '{{story_before}}' }} {{ '{{story_after}}' }}</p>
     {% for s in sections %}
       <fieldset>
         <legend>
@@ -40,7 +44,7 @@
       Use this instead of the sections above
     </label>
     <textarea name="raw_prompt" rows="24" placeholder="Paste your full system prompt here.">{{ world.raw_prompt }}</textarea>
-    <p class="muted tiny">The point-of-view and speaker-tag blocks are still appended after this text, so the model keeps its POV and tag list either way.</p>
+    <p class="muted tiny">The point-of-view, timeframe, clock, brief, agenda, state and speaker-tag blocks are still appended after this text, so the model keeps its POV, its calendar and its tag list either way.</p>
     <button>Save override</button>
   </section>
 </form>

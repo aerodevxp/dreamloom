@@ -83,9 +83,11 @@ CREATE TABLE IF NOT EXISTS scene (
     mode TEXT NOT NULL DEFAULT 'narrator',
     player TEXT NOT NULL DEFAULT '',
     when_at TEXT NOT NULL DEFAULT '',
+    opened_at TEXT NOT NULL DEFAULT '',
     location TEXT NOT NULL DEFAULT '',
     time TEXT NOT NULL DEFAULT '',
     agenda TEXT NOT NULL DEFAULT '',
+    agenda_ai INTEGER NOT NULL DEFAULT 0,
     state_at TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -122,6 +124,7 @@ CREATE TABLE IF NOT EXISTS timeline (
     location TEXT NOT NULL DEFAULT '',
     time TEXT NOT NULL DEFAULT '',
     agenda TEXT NOT NULL DEFAULT '',
+    agenda_ai INTEGER NOT NULL DEFAULT 0,
     mode TEXT NOT NULL DEFAULT 'narrator',
     player TEXT NOT NULL DEFAULT '',
     state_at TEXT NOT NULL DEFAULT '',
@@ -176,6 +179,7 @@ DEFAULT_SECTIONS = [
         "Scene: {{scene_title}}\n"
         "Location: {{scene_location}}\n"
         "Timeframe: {{scene_when}}\n"
+        "Opened: {{scene_opened}}\n"
         "Brief: {{scene_brief}}\n"
         "Time: {{scene_time}}\n"
         "Active agenda: {{scene_agenda}}"
@@ -335,6 +339,7 @@ def init_db():
         _ensure_column(conn, "timeline", "location", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "timeline", "time", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "timeline", "agenda", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "timeline", "agenda_ai", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "timeline", "mode", "TEXT NOT NULL DEFAULT 'narrator'")
         _ensure_column(conn, "timeline", "player", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "timeline", "state_at", "TEXT NOT NULL DEFAULT ''")
@@ -345,6 +350,7 @@ def init_db():
         _ensure_column(conn, "job", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "message_id", "INTEGER")
         _ensure_column(conn, "entity", "color", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "scene", "agenda_ai", "INTEGER NOT NULL DEFAULT 0")
 
         # Point of view moved from the timeline onto the scene. Backfill once, from the
         # timeline each scene belongs to, so existing chats keep the POV they ran under.
@@ -369,6 +375,13 @@ def init_db():
                 "SELECT NULLIF(t.time, '') FROM timeline t WHERE t.id = scene.timeline_id), "
                 "'around ' || date(scene.created))"
             )
+
+        # The opening stamp is a separate, immutable fact from the timeframe: the timeframe
+        # says when the scene happens, the stamp is the moment it opens and the clock the
+        # scene then runs on begins there. Backfill from whatever the timeframe already says —
+        # the best known anchor for an older scene — so nothing has to be invented.
+        if _ensure_column(conn, "scene", "opened_at", "TEXT NOT NULL DEFAULT ''"):
+            conn.execute("UPDATE scene SET opened_at = when_at WHERE opened_at = ''")
 
         # The rest of the state moved onto the scene too, because it is a function of time:
         # two scenes at different moments cannot share a location, a clock or an agenda, and
@@ -578,7 +591,7 @@ def delete_entities(conn, ids):
     conn.executemany("DELETE FROM entity WHERE id = ?", [(i,) for i in ids])
 
 
-def set_state(conn, scene_id, location, time, agenda):
+def set_state(conn, scene_id, location, time, agenda, agenda_ai=1):
     """Write one scene's state and stamp when it happened.
 
     The state lives on the scene, not the timeline, because it is a function of time: a scene
@@ -587,6 +600,14 @@ def set_state(conn, scene_id, location, time, agenda):
     cadence the model can be held to, because turns_since_state() measures against it. Both
     the model (mid-generation) and the player (by hand) go through here, so a manual override
     resets the clock instead of being immediately overwritten.
+
+    `agenda_ai` marks the agenda as the model's guess rather than the player's instruction.
+    The agenda is what is *meant* to happen, so a generated one is spoilery and the UI blurs
+    it; the flag rides with the value so it cannot drift away from it. Model calls default to
+    True, a hand edit passes False.
+
+    The `time` written here is the live clock and may widen into a span once a scene runs
+    long. `opened_at` is not touched — see set_scene_opened.
 
     The timeline row also gets a copy of whatever was written last. That copy is a display
     mirror for the list views and the seed for the next scene — the prompt reads the scene —
@@ -599,15 +620,27 @@ def set_state(conn, scene_id, location, time, agenda):
         str(location or "").strip(),
         str(time or "").strip(),
         str(agenda or "").strip(),
+        1 if agenda_ai else 0,
     )
     conn.execute(
-        "UPDATE scene SET location = ?, time = ?, agenda = ?, state_at = datetime('now') "
-        "WHERE id = ?",
+        "UPDATE scene SET location = ?, time = ?, agenda = ?, agenda_ai = ?, "
+        "state_at = datetime('now') WHERE id = ?",
         values + (scene_id,),
     )
     conn.execute(
-        "UPDATE timeline SET location = ?, time = ?, agenda = ? WHERE id = ?",
+        "UPDATE timeline SET location = ?, time = ?, agenda = ?, agenda_ai = ? WHERE id = ?",
         values + (scene["timeline_id"],),
+    )
+
+
+def set_scene_opened(conn, scene_id, opened_at):
+    """Write a scene's opening stamp. It is the one state field that is not a moving target.
+
+    The scene's clock begins here and `time` drifts away from it, so this is only ever written
+    on creation and by a hand correction — never by the model mid-scene.
+    """
+    conn.execute(
+        "UPDATE scene SET opened_at = ? WHERE id = ?", (str(opened_at or "").strip(), scene_id)
     )
 
 
@@ -770,22 +803,29 @@ def latest_scene(conn, timeline_id):
 
 
 def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None, when_at=None,
-              brief=None, location=None, time=None, agenda=None):
-    """Append a scene, inheriting point of view, timeframe, brief and state when not given.
+              brief=None, location=None, time=None, agenda=None, opened_at=None, agenda_ai=None):
+    """Append a scene, inheriting point of view, timeframe, brief, state and opening when blank.
 
     A scene has to know when it happens, so an unspecified timeframe is carried over from the
     scene before it — continuing an arc is the common case and copying is the sane default —
     falling back to the timeline's clock and then to today. That way no creation path, not
     even a bare POST, can leave the required field blank.
 
-    The state is inherited the same way, from the scene before it and then from the timeline's
-    mirror. A new scene starts where the last one left off rather than at "nowhere, no time":
-    it is a continuation, and the model refines the copy on its first turn. Callers that got a
-    better opening state out of the model pass it in instead and it wins.
+    An unspecified opening stamp is carried over the same way, but a caller that got a real
+    one out of the model passes it in and it wins. It is a fixed fact once written; the clock
+    in `time` is seeded from it and moves on from there.
+
+    The state is inherited too, from the scene before it and then from the timeline's mirror.
+    A new scene starts where the last one left off rather than at "nowhere, no time": it is a
+    continuation, and the model refines the copy on its first turn. Callers with a planned
+    opening state pass it in instead.
 
     The brief is inherited too rather than defaulted to empty: the next scene of an arc
     usually wants the same thing to keep happening, and a blank box is one keystroke to clear
     if it does not.
+
+    `agenda_ai` follows the agenda it describes: inherited or typed means visible, freshly
+    planned by the model means spoilered.
     """
     position = conn.execute(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM scene WHERE timeline_id = ?", (timeline_id,)
@@ -793,7 +833,8 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
 
     missing = (
         mode is None or player is None or when_at is None or brief is None
-        or location is None or time is None or agenda is None
+        or location is None or time is None or agenda is None or opened_at is None
+        or agenda_ai is None
     )
     if missing:
         previous = current_scene(conn, timeline_id)
@@ -814,6 +855,10 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
                 time = timeline.get("time") or ""
             if agenda is None:
                 agenda = timeline.get("agenda") or ""
+            if opened_at is None:
+                opened_at = time or when_at or ""
+            if agenda_ai is None:
+                agenda_ai = int(timeline.get("agenda_ai") or 0)
         else:
             if mode is None:
                 mode = previous["mode"]
@@ -829,16 +874,26 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
                 time = previous["time"]
             if agenda is None:
                 agenda = previous["agenda"]
+            if opened_at is None:
+                opened_at = previous["opened_at"] or previous["when_at"]
+            if agenda_ai is None:
+                agenda_ai = int(previous["agenda_ai"] or 0)
 
     if not (when_at or "").strip():
         when_at = date.today().isoformat()
+    if not (opened_at or "").strip():
+        opened_at = f"{date.today().strftime('%A')} {date.today().isoformat()}"
+    if not (time or "").strip():
+        time = opened_at
 
     cur = conn.execute(
         "INSERT INTO scene (timeline_id, position, title, summary, brief, mode, player, when_at, "
-        "location, time, agenda) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "opened_at, location, time, agenda, agenda_ai) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (timeline_id, position, title or f"Scene {position + 1}", summary, brief or "",
-         normalize_mode(mode), player or "", when_at.strip(),
-         str(location or "").strip(), str(time or "").strip(), str(agenda or "").strip()),
+         normalize_mode(mode), player or "", when_at.strip(), opened_at.strip(),
+         str(location or "").strip(), str(time or "").strip(), str(agenda or "").strip(),
+         1 if agenda_ai else 0),
     )
     return one(conn.execute("SELECT * FROM scene WHERE id = ?", (cur.lastrowid,)))
 
@@ -891,12 +946,12 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
 
     Everything before this scene comes along in full; the scene itself is copied only up to
     the branch point. Later scenes stay behind with the original. Each scene carries its own
-    point of view, timeframe, brief and state, so the fork reads as the same arc that took a
-    different turn.
+    point of view, timeframe, brief, opening, state and agenda provenance, so the fork reads
+    as the same arc that took a different turn.
     """
     cur = conn.execute(
-        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player, "
-        "state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, agenda_ai, "
+        "mode, player, state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             world_id,
             timeline["id"],
@@ -904,6 +959,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
             scene["location"],
             scene["time"],
             scene["agenda"],
+            int(scene.get("agenda_ai") or 0),
             timeline["mode"],
             timeline["player"],
             scene.get("state_at") or "",
@@ -918,6 +974,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
             conn, new_timeline, earlier["title"], earlier["summary"],
             earlier["mode"], earlier["player"], earlier["when_at"],
             earlier.get("brief") or "", earlier["location"], earlier["time"], earlier["agenda"],
+            earlier["opened_at"], earlier["agenda_ai"],
         )
         conn.execute(
             "INSERT INTO message (scene_id, role, content, created) "
@@ -928,7 +985,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
     fork = add_scene(
         conn, new_timeline, scene["title"], scene["summary"], scene["mode"], scene["player"],
         scene["when_at"], scene.get("brief") or "", scene["location"], scene["time"],
-        scene["agenda"],
+        scene["agenda"], scene["opened_at"], scene["agenda_ai"],
     )
     conn.execute(
         "INSERT INTO message (scene_id, role, content, created) "
@@ -939,10 +996,10 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
 
 
 def branch_timeline(conn, world_id, timeline):
-    """Fork a whole timeline: every transcript, point of view and scene state copied."""
+    """Fork a whole timeline: every transcript, point of view, opening and scene state copied."""
     cur = conn.execute(
-        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, mode, player, "
-        "state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, agenda_ai, "
+        "mode, player, state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             world_id,
             timeline["id"],
@@ -950,6 +1007,7 @@ def branch_timeline(conn, world_id, timeline):
             timeline["location"],
             timeline["time"],
             timeline["agenda"],
+            int(timeline.get("agenda_ai") or 0),
             timeline["mode"],
             timeline["player"],
             timeline.get("state_at") or "",
@@ -960,7 +1018,7 @@ def branch_timeline(conn, world_id, timeline):
         copy = add_scene(
             conn, new_id, scene["title"], scene["summary"], scene["mode"], scene["player"],
             scene["when_at"], scene.get("brief") or "", scene["location"], scene["time"],
-            scene["agenda"],
+            scene["agenda"], scene["opened_at"], scene["agenda_ai"],
         )
         conn.execute(
             "INSERT INTO message (scene_id, role, content, created) "
