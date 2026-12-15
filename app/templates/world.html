@@ -100,9 +100,27 @@
     <button>Save world</button>
   </form>
   <p><a href="/worlds/{{ world.id }}/import">Import source</a> · <a href="/worlds/{{ world.id }}/prompt">Prompt assembly</a> · <a href="/worlds/{{ world.id }}/crunch">Crunch entries</a></p>
-  <form method="post" action="/worlds/{{ world.id }}/delete" class="actions"
-        onsubmit="return confirm('Delete this world and all its entities and timelines?')">
-    <button class="danger">Delete world</button>
-  </form>
+
+  <details class="danger-zone"{% if delete %} open{% endif %}>
+    <summary>Delete this world…</summary>
+    <p class="muted tiny">
+      Removes {{ entities|length }} entit{{ 'y' if entities|length == 1 else 'ies' }},
+      {{ timelines|length }} timeline{{ '' if timelines|length == 1 else 's' }} and every
+      message inside them. There is no undo and no export.
+    </p>
+    {% if delete == 'mismatch' %}
+      <p class="error tiny">The name did not match, so nothing was deleted. It has to be exactly <strong>{{ world.name }}</strong>.</p>
+    {% endif %}
+    <form method="post" action="/worlds/{{ world.id }}/delete"
+          onsubmit='return confirm({{ ("Delete " ~ world.name ~ " and everything in it? There is no undo.")|tojson }})'>
+      <label>Type the world's name to confirm
+        <input name="confirm" id="delete-confirm" value="{{ typed }}" data-name="{{ world.name }}"
+               autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <button class="danger">Delete world permanently</button>
+    </form>
+  </details>
 </section>
+
+<script src="/static/guard.js" defer></script>
 {% endblock %}

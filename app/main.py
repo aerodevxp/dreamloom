@@ -7,6 +7,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
@@ -18,7 +19,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-env-user"
+BUILD = "2026-12-15-delete-guard"
 
 KINDS = db.KINDS
 
@@ -679,10 +680,28 @@ def create_world(
 
 
 @app.post("/worlds/{world_id}/delete")
-def delete_world(world_id: int):
+def delete_world(world_id: int, confirm: str = Form("")):
+    """Delete a world, but only once the caller has typed its name.
+
+    The browser already asks three times — open the panel, type the name, answer the dialog —
+    and this is the check underneath all of them, so the guarantee does not rest on JS having
+    run. A stale tab, a form resubmit or a click with scripting off all have to arrive with
+    the name spelled out. On a near miss nothing is touched and the caller is sent back to the
+    world page with the panel open and the reason on it, which puts the retry one edit away
+    instead of losing the world to a typo in a different field.
+
+    A hard reload of the POST re-submits it and so reads as the name matching again, which is
+    the intended meaning: the world still exists, so nothing surprising happens.
+    """
     with db.session() as conn:
-        world_or_404(conn, world_id)
+        world = world_or_404(conn, world_id)
+        typed = confirm.strip()[:120]
+        if typed.casefold() != world["name"].strip().casefold():
+            return RedirectResponse(
+                f"/worlds/{world_id}?delete=mismatch&typed={quote(typed)}", status_code=303
+            )
         conn.execute("DELETE FROM world WHERE id = ?", (world_id,))
+    log.info("world %s (%s) deleted", world_id, world["name"])
     return RedirectResponse("/", status_code=303)
 
 
@@ -1128,13 +1147,23 @@ async def crunch_commit(request: Request, world_id: int):
 
 @app.get("/worlds/{world_id}")
 def world_detail(
-    request: Request, world_id: int, merged: int = 0, dropped: int = 0, cleanup: int = 0
+    request: Request,
+    world_id: int,
+    merged: int = 0,
+    dropped: int = 0,
+    cleanup: int = 0,
+    delete: str = "",
+    typed: str = "",
 ):
     """The world page. `merged`/`dropped` report the cleanup that follows an import.
 
     `cleanup` is the id of the job that ran it: the counts of a finished pass are read from the
     job's payload rather than passed in the URL, and a failed pass is reported here as a
     banner — the entries it never got to are already on disk either way.
+
+    `delete` is the outcome of a delete attempt that came back: `mismatch` means the typed name
+    missed and the panel is re-rendered open with the reason on it, `typed` carried along so
+    the box keeps what was actually entered.
 
     Read-only apart from cast_colors(), which stamps a colour onto an NPC that has none. No
     code path here can delete an entity, so a refresh is always non-destructive.
@@ -1178,6 +1207,8 @@ def world_detail(
         merged=merged,
         dropped=dropped,
         failure=failure,
+        delete=delete,
+        typed=typed[:120],
     )
 
 

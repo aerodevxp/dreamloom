@@ -178,9 +178,28 @@ button.danger { background: var(--danger); color: #0b0710; }
   align-items: center;
   margin-top: 0.2rem;
 }
-.world-actions .push { margin-left: auto; }
-.world-actions button.link { font-size: 0.82rem; color: var(--muted); }
-.world-actions button.link:hover { color: var(--danger); }
+
+/* ---------- delete guards ---------- */
+
+/* Deleting a world is three deliberate acts: open this panel, type its name, answer the
+   dialog. The server checks the name a fourth time, so the guarantee does not rest on the
+   browser having run any of this. The panel flows in place rather than popping over, because
+   it hangs off cards with no safe edge to open from. */
+.danger-zone { display: grid; gap: 0.45rem; margin-top: 0.4rem; }
+.danger-zone > summary {
+  list-style: none;
+  cursor: pointer;
+  justify-self: start;
+  font-size: 0.8rem;
+  color: var(--muted);
+  user-select: none;
+}
+.danger-zone > summary::-webkit-details-marker { display: none; }
+.danger-zone > summary:hover, .danger-zone[open] > summary { color: var(--danger); }
+.danger-zone form { display: grid; gap: 0.4rem; }
+.danger-zone label { font-size: 0.78rem; }
+.danger-zone input { border-color: var(--danger); }
+.danger-zone button.danger { justify-self: start; }
 
 /* Inline rename disclosure. The summary stays a compact link beside the title it renames and
    opening it drops the form as a popover, so a row in a long list never changes height. The

@@ -24,11 +24,18 @@
     <div class="world-actions">
       <a class="button" href="/worlds/{{ w.id }}">Open</a>
       {% if w.entity_count %}<a class="button ghost" href="/worlds/{{ w.id }}/crunch" title="Find duplicate and dead entries">crunch</a>{% endif %}
-      <form method="post" action="/worlds/{{ w.id }}/delete" class="push"
-            onsubmit="return confirm('Delete this world and all its entities and timelines?')">
-        <button class="link">delete</button>
-      </form>
     </div>
+    <details class="danger-zone">
+      <summary>delete…</summary>
+      <form method="post" action="/worlds/{{ w.id }}/delete"
+            onsubmit='return confirm({{ ("Delete " ~ w.name ~ " and everything in it? There is no undo.")|tojson }})'>
+        <label>Type <strong>{{ w.name }}</strong> to confirm
+          <input name="confirm" data-name="{{ w.name }}" autocomplete="off"
+                 autocapitalize="off" spellcheck="false">
+        </label>
+        <button class="danger">Delete</button>
+      </form>
+    </details>
   </article>
 {% else %}
   <article class="card">
@@ -72,4 +79,6 @@
   </form>
   <p class="muted">Both paths land on the same editable preview. Text is stored as source and extracted in chunks. A character card is mapped into world fields, then the model breaks its description into separate entries; lorebook entries and the character itself are pre-filled for you. Extraction shows live progress.</p>
 </section>
+
+<script src="/static/guard.js" defer></script>
 {% endblock %}
