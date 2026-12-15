@@ -26,7 +26,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-scene-clock"
+BUILD = "2026-12-15-scene-draft-job"
 
 KINDS = db.KINDS
 
@@ -1670,6 +1670,11 @@ def scene_draft_page(request: Request, world_id: int, job_id: int):
     The route sits beside `/scenes/` rather than under it, so it can never be read as a scene
     id. A job that has already closed bounces straight on — into the scene it made, or back
     here rendered as a failure — so a reload is never a dead end.
+
+    The whole job row is handed to the template, not just a flag: its `id` is what the poll
+    script interpolates, and a bare boolean here renders "Job #" with no number and, worse,
+    `const jobId = ;` — a syntax error that leaves the page unable to poll at all. The row is
+    also where the failure page reads its message from.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -1686,7 +1691,7 @@ def scene_draft_page(request: Request, world_id: int, job_id: int):
 
     failed = job["status"] in ("error", "cancelled")
     return page(
-        request, "scene_draft.html", world=world, timeline=timeline, job=failed, failed=failed
+        request, "scene_draft.html", world=world, timeline=timeline, job=job, failed=failed
     )
 
 
