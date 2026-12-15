@@ -13,8 +13,14 @@
 <div class="sheet-body">
   {% if world.description %}<p class="sheet-blurb">{{ world.description }}</p>{% endif %}
 
+  <p class="muted tiny">
+    Titles stored as a broken repr are rewritten and duplicate empty arcs are collapsed, in
+    this world only. An arc with even one message is renamed, never dropped.
+    <a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a>
+  </p>
+
   <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline">
-    <input name="title" placeholder="New timeline title" required>
+    <input name="title" placeholder="New timeline title (blank = named for you)">
     <button>Start an arc</button>
   </form>
   <p class="muted tiny">A timeline is one arc; its scenes are the beats along it. The location, clock and agenda on a card are the last ones written in that arc — every scene keeps its own, and an agenda the model invented stays blurred until you open it. Branching a scene forks a new timeline from that point, so a divergence sits beside the arc it left instead of hiding inside it.</p>
@@ -61,6 +67,13 @@
         <input name="brief" placeholder="What happens? (blank = the AI decides)" aria-label="Scene brief">
         <button class="ghost">New scene</button>
       </form>
+
+      <div class="inline row-tools">
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
+              onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
+          <button class="link">delete timeline</button>
+        </form>
+      </div>
     </article>
   {% else %}
     <p class="muted">No timelines in this world yet — start one above.</p>
