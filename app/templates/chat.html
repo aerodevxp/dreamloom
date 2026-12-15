@@ -24,6 +24,8 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% set failed = pending and pending.status == 'error' %}
+{% set playing = scene.mode == 'character' and scene.player %}
+{% set pov_tint = colors.get((scene.player or '')|lower) if playing else '' %}
 
 <section class="stage">
   {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
@@ -79,50 +81,51 @@
       <textarea name="content" rows="2" placeholder="Write… (empty box + Send asks for a reply)" {% if not pending %}autofocus{% endif %}></textarea>
     </form>
 
-    <details class="pov">
-      <summary title="Who you play in this scene" aria-label="Who you play in this scene">
-        <span aria-hidden="true">🎭</span>
-        <span class="pov-label">{% if scene.mode == 'character' and scene.player %}{{ scene.player }}{% else %}{{ scene.mode|mode }}{% endif %}</span>
-      </summary>
+    <details class="pov{% if playing %} playing{% endif %}">
+      <summary title="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
+               aria-label="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
+               {% if pov_tint %}style="--who: {{ pov_tint }}"{% endif %}>🎭</summary>
 
-      {% if cast %}
-        <div class="pov-cast">
-          <p class="muted tiny">Tap a character to play them straight away.</p>
-          <div class="cast-chips">
-            {% for name in cast %}
-              {% set on = scene.mode == 'character' and (scene.player or '')|lower == name|lower %}
-              <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
-                <input type="hidden" name="mode" value="character">
-                <input type="hidden" name="player" value="{{ name }}">
-                <button type="submit" class="chip{% if on %} on{% endif %}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>{{ name }}</button>
-              </form>
-            {% endfor %}
-          </div>
-        </div>
-      {% endif %}
-
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
-        <label>You play
-          <select name="mode">
-            {% if scene.mode == 'character' %}
-              <option value="narrator">the narrator — you speak for the world</option>
-              <option value="character" selected>one character — the model runs the world</option>
-            {% else %}
-              <option value="narrator" selected>the narrator — you speak for the world</option>
-              <option value="character">one character — the model runs the world</option>
-            {% endif %}
-          </select>
-        </label>
+      <div class="pov-pop">
         {% if cast %}
-          <label>Or type any name
-            <input name="player" value="{{ scene.player }}" placeholder="Name">
-          </label>
-        {% else %}
-          <p class="muted tiny">No entries in this world yet, so there is nobody to play. Add an NPC under <a href="/worlds/{{ world.id }}">entities</a> and it shows up here, ready to tap.</p>
+          <div class="pov-cast">
+            <p class="muted tiny">Tap a character to play them straight away.</p>
+            <div class="cast-chips">
+              {% for name in cast %}
+                {% set on = scene.mode == 'character' and (scene.player or '')|lower == name|lower %}
+                <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
+                  <input type="hidden" name="mode" value="character">
+                  <input type="hidden" name="player" value="{{ name }}">
+                  <button type="submit" class="chip{% if on %} on{% endif %}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>{{ name }}</button>
+                </form>
+              {% endfor %}
+            </div>
+          </div>
         {% endif %}
-        <button>Save</button>
-        <p class="muted tiny">Applies to this scene only. The next scene starts with the same point of view; change it whenever you like. As a character the model never puts words in your mouth.</p>
-      </form>
+
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
+          <label>You play
+            <select name="mode">
+              {% if scene.mode == 'character' %}
+                <option value="narrator">the narrator — you speak for the world</option>
+                <option value="character" selected>one character — the model runs the world</option>
+              {% else %}
+                <option value="narrator" selected>the narrator — you speak for the world</option>
+                <option value="character">one character — the model runs the world</option>
+              {% endif %}
+            </select>
+          </label>
+          {% if cast %}
+            <label>Or type any name
+              <input name="player" value="{{ scene.player }}" placeholder="Name">
+            </label>
+          {% else %}
+            <p class="muted tiny">No entries in this world yet, so there is nobody to play. Add an NPC under <a href="/worlds/{{ world.id }}">entities</a> and it shows up here, ready to tap.</p>
+          {% endif %}
+          <button>Save</button>
+          <p class="muted tiny">Applies to this scene only. The next scene starts with the same point of view; change it whenever you like. As a character the model never puts words in your mouth.</p>
+        </form>
+      </div>
     </details>
 
     <div class="send-group">
