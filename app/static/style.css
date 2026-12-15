@@ -260,6 +260,20 @@ button.danger {
 .spoiler[open] > :not(summary) { filter: none; }
 .spoiler > p { margin: 0.25rem 0 0; }
 
+/* A spoiler that hides a whole editable field rather than a run of prose. The summary takes
+   the label's shape — small, muted, left-aligned above the control — so a folded agenda still
+   reads as a field you can open rather than as a stray sentence. The textarea is never
+   disabled, so it submits whether or not it was opened. */
+.field-spoiler { display: grid; gap: 0.3rem; }
+.field-spoiler > summary {
+  display: block;
+  font-size: 0.8rem;
+  font-style: normal;
+  color: var(--muted);
+}
+.field-spoiler > summary:hover { color: var(--accent); }
+.field-spoiler > textarea { margin: 0; }
+
 /* ---------- world list ---------- */
 
 /* One card per world, two-up. A list of worlds is something you scan, so the cards are equal

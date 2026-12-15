@@ -206,16 +206,15 @@
   <section class="drawer-block">
     <h3>Scene state</h3>
     {% if scene.agenda and scene.agenda_ai %}
-      <details class="spoiler">
-        <summary>Generated agenda — reveal</summary>
-        <p>{{ scene.agenda }}</p>
-      </details>
-      <p class="muted tiny">The model invented that agenda, so it is hidden here and in the header. Saving the state below claims it as yours and it stops being blurred.</p>
+      <p class="muted tiny">The agenda below was written by the model, so it stays folded away — open it to read what is meant to happen. Saving the state claims it as yours and it stops being hidden.</p>
     {% endif %}
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/state" class="grid">
       <label>Location<input name="location" value="{{ scene.location }}"></label>
       <label>Time<input name="time" value="{{ scene.time }}"></label>
-      <label>Agenda<textarea name="agenda" rows="2">{{ scene.agenda }}</textarea></label>
+      <details class="spoiler field-spoiler"{% if not (scene.agenda and scene.agenda_ai) %} open{% endif %}>
+        <summary>Agenda</summary>
+        <textarea name="agenda" rows="2" placeholder="What is meant to happen here?">{{ scene.agenda }}</textarea>
+      </details>
       <button>Update state</button>
     </form>
     <p class="muted tiny">This scene's own state, not the timeline's: two scenes at different moments keep different places, clocks and agendas, and editing one never touches the other. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model. <code>Time</code> is the live clock — weekday, date and hour, narrowing to a span once the scene runs long; the opening stamp above is the fixed start.</p>
