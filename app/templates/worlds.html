@@ -3,13 +3,13 @@
 {% block body %}
 <section class="card">
   <h1>Worlds</h1>
-  <p class="muted">Settings, casts and arcs, each one its own place. Open a world to work on it.</p>
+  <p class="muted">Settings, casts and arcs, each one its own place. Pick a world to open its arcs.</p>
 </section>
 
 <div class="world-grid">
 {% for w in worlds %}
   <article class="card world-card">
-    <h2><a href="/worlds/{{ w.id }}">{{ w.name }}</a></h2>
+    <h2><a href="/worlds/{{ w.id }}/timelines" data-sheet="{{ w.id }}">{{ w.name }}</a></h2>
     {% if w.tone %}<span class="world-tone">{{ w.tone|truncate(48) }}</span>{% endif %}
     {% if w.description %}
       <p class="world-blurb">{{ w.description }}</p>
@@ -22,7 +22,8 @@
       <span>created {{ w.created }}</span>
     </p>
     <div class="world-actions">
-      <a class="button" href="/worlds/{{ w.id }}">Open</a>
+      <a class="button" href="/worlds/{{ w.id }}/timelines" data-sheet="{{ w.id }}">Timelines</a>
+      <a class="button ghost" href="/worlds/{{ w.id }}">Details</a>
       {% if w.entity_count %}<a class="button ghost" href="/worlds/{{ w.id }}/crunch" title="Find duplicate and dead entries">crunch</a>{% endif %}
     </div>
     <details class="danger-zone">
@@ -80,5 +81,9 @@
   <p class="muted">Both paths land on the same editable preview. Text is stored as source and extracted in chunks. A character card is mapped into world fields, then the model breaks its description into separate entries; lorebook entries and the character itself are pre-filled for you. Extraction shows live progress.</p>
 </section>
 
+<div class="scrim" id="scrim" hidden></div>
+<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></aside>
+
+<script src="/static/worlds.js" defer></script>
 <script src="/static/guard.js" defer></script>
 {% endblock %}

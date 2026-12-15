@@ -1,15 +1,27 @@
 {% extends "base.html" %}
 {% block title %}Timelines · {{ world.name }}{% endblock %}
 {% block body %}
-<p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+<p class="crumbs"><a href="/">← All worlds</a> · <a href="/worlds/{{ world.id }}">{{ world.name }}</a></p>
 <h1>All timelines</h1>
 <p class="muted">Every arc in this world, side by side. Branching a scene opens a new timeline from that point, so a divergence sits next to the arc it came from instead of hiding inside it.</p>
+<p class="muted tiny">This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place.</p>
 
 {% for t in timelines %}
-<section class="card">
-  <h2><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h2>
-  <p class="muted">{% if t.latest %}{{ t.latest.mode|mode }}{% if t.latest.player %} · {{ t.latest.player }}{% endif %} · {% endif %}{% if t.parent_id %}branch · {% endif %}{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}</p>
+<section class="card tl-card">
+  <h2>
+    {% if t.latest %}
+      <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ t.latest.id }}">{{ t.title }}</a>
+    {% else %}
+      <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
+    {% endif %}
+  </h2>
   <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} · {{ t.agenda or 'no agenda' }}</p>
+  <p class="world-meta">
+    <span>{% if t.latest %}{{ t.latest.mode|mode }}{% if t.latest.player %} · {{ t.latest.player }}{% endif %} · {% endif %}{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }}</span>
+    <span class="dot-sep">·</span>
+    <span>{{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}</span>
+    {% if t.parent_id %}<span class="dot-sep">·</span><span>branch</span>{% endif %}
+  </p>
   {% if t.recent %}
     <ul class="list">
     {% for s in t.recent %}
@@ -19,11 +31,14 @@
   {% else %}
     <p class="muted">No written scenes yet.</p>
   {% endif %}
-  {% if t.latest %}
-    <p><a class="button" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ t.latest.id }}">Open latest scene</a></p>
-  {% endif %}
+  <div class="tl-actions">
+    {% if t.latest %}
+      <a class="button" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ t.latest.id }}">Resume</a>
+    {% endif %}
+    <a class="button ghost" href="/worlds/{{ world.id }}/timelines/{{ t.id }}">All scenes</a>
+  </div>
 </section>
 {% else %}
-<p class="muted">This world has no timelines yet.</p>
+<p class="muted">This world has no timelines yet. <a href="/worlds/{{ world.id }}">Start one from the world page</a>.</p>
 {% endfor %}
 {% endblock %}

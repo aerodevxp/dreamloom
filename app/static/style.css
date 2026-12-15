@@ -355,6 +355,88 @@ button.danger {
 .danger-zone input:focus { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(247, 139, 166, 0.14); }
 .danger-zone button.danger { justify-self: start; }
 
+/* ---------- overlay sheet: choosing an arc ---------- */
+
+/* Picking a world does not turn the page — the sheet slides over a dimmed, blurred list so
+   you can move between worlds without losing your place. Scrim and sheet are separate
+   elements: the scrim owns the dimming, the sheet owns the slide, and neither has to animate
+   the other's property. */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(4, 2, 10, 0.64);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  opacity: 0;
+  transition: opacity 0.26s ease;
+}
+.scrim.open { opacity: 1; }
+/* The list must not scroll underneath the sheet. */
+body.sheet-open { overflow: hidden; }
+
+.sheet {
+  position: fixed;
+  z-index: 81;
+  inset: 0 0 0 auto;
+  width: min(42rem, 94vw);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: linear-gradient(180deg, rgba(20, 14, 34, 0.96), rgba(11, 7, 20, 0.97));
+  border-left: 1px solid var(--line-strong);
+  backdrop-filter: blur(22px) saturate(120%);
+  -webkit-backdrop-filter: blur(22px) saturate(120%);
+  box-shadow: -28px 0 70px rgba(0, 0, 0, 0.6);
+  transform: translateX(103%);
+  transition: transform 0.3s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.sheet.open { transform: none; }
+.sheet-head {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 1.1rem 1.2rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+.sheet-head .crumbs { margin: 0; }
+.sheet-head h2 { margin: 0.2rem 0 0.3rem; font-size: 1.4rem; }
+.sheet-head button.ghost { flex: none; }
+.sheet-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.1rem 1.2rem calc(1.6rem + env(safe-area-inset-bottom));
+}
+.sheet-blurb {
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+  color: #d9cfe9;
+  white-space: pre-wrap;
+}
+
+/* Timelines read as arcs, not rows: each one leans on a coloured edge that lights up on
+   approach, and its state line rides above the recap so the shape of the story is legible
+   before you open it. */
+.tl-list { display: grid; gap: 0.85rem; margin-top: 1rem; }
+.tl-card { border-left: 2px solid var(--line); }
+.tl-card:hover, .tl-card:focus-within { border-left-color: var(--accent); }
+.tl-card h3 {
+  margin: 0 0 0.3rem;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 1.12rem;
+}
+.tl-card h3 a { text-decoration: none; color: #f6efff; }
+.tl-card h3 a:hover { color: var(--accent-2); }
+.tl-card .list { margin-top: 0.4rem; }
+.tl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.6rem;
+}
+
 /* Inline rename disclosure. The summary stays a compact link beside the title it renames and
    opening it drops the form as a popover, so a row in a long list never changes height. The
    panel is capped to the viewport rather than to its own content: on a phone the input gives
@@ -769,6 +851,10 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   /* One world per row on a phone: a 19rem minimum column would otherwise overflow or squash. */
   .world-grid { grid-template-columns: 1fr; }
   .world-card:hover { transform: none; }
+
+  /* A full-bleed sheet on a phone: at 94vw a sliver of list shows through and the close
+     button fights the edge. Border-left goes with the sliver. */
+  .sheet { width: 100%; border-left: none; }
 
   /* Re-anchor the POV panel to the dock. Static on the wrapper makes the fixed dock the
      containing block, so the panel gets the full width with even gutters and opens upward

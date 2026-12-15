@@ -19,7 +19,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-delete-guard"
+BUILD = "2026-12-15-timeline-sheet"
 
 KINDS = db.KINDS
 
@@ -328,6 +328,34 @@ def job_or_404(conn, job_id):
     if not job:
         raise HTTPException(404)
     return job
+
+
+def world_timelines(conn, world_id):
+    """Every timeline of a world with its counters, latest scene and last two summaries.
+
+    Shared by the overlay panel and the standalone page so the two can never show different
+    things. `latest` is where "resume" points; a timeline with no scenes falls back to the
+    timeline page in the templates.
+    """
+    found = db.rows(
+        conn.execute(
+            "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
+            "(SELECT COUNT(*) FROM message m JOIN scene s ON s.id = m.scene_id "
+            " WHERE s.timeline_id = t.id) AS turn_count "
+            "FROM timeline t WHERE t.world_id = ? ORDER BY t.created DESC",
+            (world_id,),
+        )
+    )
+    for t in found:
+        t["latest"] = db.latest_scene(conn, t["id"])
+        t["recent"] = db.rows(
+            conn.execute(
+                "SELECT title, summary FROM scene WHERE timeline_id = ? AND summary != '' "
+                "ORDER BY position DESC, id DESC LIMIT 2",
+                (t["id"],),
+            )
+        )[::-1]
+    return found
 
 
 def running_import(conn, world_id):
@@ -1340,30 +1368,33 @@ def update_state(
     return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
 
 
-@app.get("/worlds/{world_id}/timelines")
-def timeline_overview(request: Request, world_id: int):
-    """Every arc in the world next to the others, most recently touched first."""
+@app.get("/worlds/{world_id}/timelines-panel")
+def timeline_panel(request: Request, world_id: int):
+    """The timeline view as an overlay fragment, fetched when a world is picked.
+
+    A fragment (no base.html) because worlds.js injects it into the sheet. The URL is
+    deliberately not under `/timelines/`, so it can never be mistaken for a typed
+    `timeline_id` route no matter what order things are declared in.
+
+    The standalone page and this share world_timelines(), so the sheet is never a different
+    set of facts than the page it stands in for.
+    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-        timelines = db.rows(
-            conn.execute(
-                "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
-                "(SELECT COUNT(*) FROM message m JOIN scene s ON s.id = m.scene_id "
-                " WHERE s.timeline_id = t.id) AS turn_count "
-                "FROM timeline t WHERE t.world_id = ? ORDER BY t.created DESC",
-                (world_id,),
-            )
-        )
-        for t in timelines:
-            latest = db.latest_scene(conn, t["id"])
-            t["latest"] = latest
-            t["recent"] = db.rows(
-                conn.execute(
-                    "SELECT title, summary FROM scene WHERE timeline_id = ? AND summary != '' "
-                    "ORDER BY position DESC, id DESC LIMIT 2",
-                    (t["id"],),
-                )
-            )[::-1]
+        timelines = world_timelines(conn, world_id)
+    return page(request, "_timelines_panel.html", world=world, timelines=timelines)
+
+
+@app.get("/worlds/{world_id}/timelines")
+def timeline_overview(request: Request, world_id: int):
+    """Every arc in the world next to the others, most recently touched first.
+
+    The standalone twin of the overlay panel: reached by middle-click, by ctrl-click, by a
+    reload while the sheet is up, or with JS off. It carries a link back into the overlay.
+    """
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        timelines = world_timelines(conn, world_id)
     return page(request, "timelines.html", world=world, timelines=timelines)
 
 
