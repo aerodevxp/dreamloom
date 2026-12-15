@@ -71,6 +71,14 @@ a.button {
   border-radius: 6px;
   padding: 0.45rem 1rem;
 }
+/* .ghost was only ever written for <button>, so the "Cancel" and "crunch" links — which are
+   anchors — came out as solid accent buttons. Same shape for the anchor. */
+a.button.ghost {
+  background: #1a1226;
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+a.button.ghost:hover { border-color: var(--accent); }
 label { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
 label.inline { display: flex; }
 input, textarea, select, button {
@@ -96,6 +104,83 @@ button.danger { background: var(--danger); color: #0b0710; }
 .list li form { margin-left: auto; }
 .list li form + form { margin-left: 0; }
 .list li.summary-row { display: block; font-size: 0.82rem; color: var(--muted); padding-top: 0; }
+
+/* ---------- world list ---------- */
+
+/* One card per world, two-up. A list of worlds is something you scan, so the cards are equal
+   weight and sit side by side; align-items:start keeps a tall one from stretching its row. */
+.world-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  gap: 0.9rem;
+  align-items: start;
+  margin-bottom: 1rem;
+}
+.world-card {
+  display: grid;
+  gap: 0.45rem;
+  align-content: start;
+  margin-bottom: 0;
+  border-top: 2px solid var(--line);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.world-card:hover, .world-card:focus-within {
+  border-top-color: var(--accent);
+  transform: translateY(-2px);
+}
+.world-card h2 { margin: 0; font-size: 1.05rem; }
+.world-card h2 a { text-decoration: none; color: var(--text); }
+.world-card h2 a:hover { color: var(--accent); }
+
+/* Three lines of blurb, clamped — the full text is one click away on the world page, so the
+   clamp only exists to keep the cards comparable in height. pre-wrap keeps the paragraph
+   breaks someone typed into the description. */
+.world-blurb {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #d5cbe6;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.world-blurb.blank { color: var(--muted); font-style: italic; }
+
+/* Tone is a mood, not prose — a chip sits better under the title than a sentence does. */
+.world-tone {
+  justify-self: start;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: #1a1226;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+}
+
+.world-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.world-meta .dot-sep { opacity: 0.5; }
+
+.world-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.2rem;
+}
+.world-actions .push { margin-left: auto; }
+.world-actions button.link { font-size: 0.82rem; color: var(--muted); }
+.world-actions button.link:hover { color: var(--danger); }
 
 /* Inline rename disclosure. The summary stays a compact link beside the title it renames and
    opening it drops the form as a popover, so a row in a long list never changes height. The
@@ -406,6 +491,10 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 }
 
 @media (max-width: 560px) {
+  /* One world per row on a phone: a 19rem minimum column would otherwise overflow or squash. */
+  .world-grid { grid-template-columns: 1fr; }
+  .world-card:hover { transform: none; }
+
   /* Re-anchor the POV panel to the dock. Static on the wrapper makes the fixed dock the
      containing block, so the panel gets the full width with even gutters and opens upward
      from the dock's top edge — no arithmetic against a mid-row trigger, and no panel over

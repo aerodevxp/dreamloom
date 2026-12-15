@@ -3,6 +3,42 @@
 {% block body %}
 <section class="card">
   <h1>Worlds</h1>
+  <p class="muted">Settings, casts and arcs, each one its own place. Open a world to work on it.</p>
+</section>
+
+<div class="world-grid">
+{% for w in worlds %}
+  <article class="card world-card">
+    <h2><a href="/worlds/{{ w.id }}">{{ w.name }}</a></h2>
+    {% if w.tone %}<span class="world-tone">{{ w.tone|truncate(48) }}</span>{% endif %}
+    {% if w.description %}
+      <p class="world-blurb">{{ w.description }}</p>
+    {% else %}
+      <p class="world-blurb blank">No description yet — open the world to give it one.</p>
+    {% endif %}
+    <p class="world-meta">
+      <span>{{ w.entity_count }} entit{{ 'y' if w.entity_count == 1 else 'ies' }}</span>
+      <span class="dot-sep">·</span>
+      <span>created {{ w.created }}</span>
+    </p>
+    <div class="world-actions">
+      <a class="button" href="/worlds/{{ w.id }}">Open</a>
+      {% if w.entity_count %}<a class="button ghost" href="/worlds/{{ w.id }}/crunch" title="Find duplicate and dead entries">crunch</a>{% endif %}
+      <form method="post" action="/worlds/{{ w.id }}/delete" class="push"
+            onsubmit="return confirm('Delete this world and all its entities and timelines?')">
+        <button class="link">delete</button>
+      </form>
+    </div>
+  </article>
+{% else %}
+  <article class="card">
+    <p class="muted">No worlds yet — create one below, or import one.</p>
+  </article>
+{% endfor %}
+</div>
+
+<section class="card">
+  <h2>Create world</h2>
   <form method="post" action="/worlds" class="grid">
     <label>Name<input name="name" required></label>
     <label>Description<textarea name="description" rows="3"></textarea></label>
@@ -11,21 +47,6 @@
     <button>Create world</button>
   </form>
 </section>
-<ul class="list">
-{% for w in worlds %}
-  <li>
-    <a href="/worlds/{{ w.id }}">{{ w.name }}</a>
-    <span class="muted">{{ w.entity_count }} entities · {{ w.created }}</span>
-    {% if w.entity_count %}<a href="/worlds/{{ w.id }}/crunch" title="Find duplicate and dead entries">crunch</a>{% endif %}
-    <form method="post" action="/worlds/{{ w.id }}/delete"
-          onsubmit="return confirm('Delete this world and all its entities and timelines?')">
-      <button class="link">delete</button>
-    </form>
-  </li>
-{% else %}
-  <li class="muted">No worlds yet — create one above, or import below.</li>
-{% endfor %}
-</ul>
 
 {% if recent %}
 <section class="card">
