@@ -4,7 +4,7 @@
 <p class="crumbs"><a href="/">← All worlds</a> · <a href="/worlds/{{ world.id }}">{{ world.name }}</a></p>
 <h1>All timelines</h1>
 <p class="muted">Every arc in this world, its scenes laid out in order. You continue in a scene, not in a timeline on its own — branching a scene forks a new timeline from that point, so a divergence sits next to the arc it came from instead of hiding inside it.</p>
-<p class="muted tiny">This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place.</p>
+<p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place.</p>
 
 {% for t in timelines %}
 <section class="card tl-card">

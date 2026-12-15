@@ -25,7 +25,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-scene-draft"
+BUILD = "2026-12-15-scene-state"
 
 KINDS = db.KINDS
 
@@ -342,8 +342,10 @@ def world_timelines(conn, world_id):
     The list is a chronology, not a set of "resume" buttons: a timeline opens onto its scenes
     and a scene is what you enter, so the shape of the arc is legible before anything is
     clicked and continuing is a choice rather than a jump past the map. `latest_id` marks the
-    newest scene, the one place a shortcut is earned, and its `when_at` is what the new-scene
-    form pre-fills from.
+    newest scene, which the list tags as the place to continue.
+
+    `location`/`time`/`agenda` on the timeline row are the mirror of the last state written in
+    any of its scenes; they are shown as a summary only, and the scene is what the prompt reads.
 
     Shared by the overlay panel and the standalone page so the two can never show different
     things.
@@ -361,7 +363,7 @@ def world_timelines(conn, world_id):
         t["scenes"] = db.rows(
             conn.execute(
                 "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.brief, "
-                "s.when_at, s.created, "
+                "s.when_at, s.location, s.time, s.agenda, s.created, "
                 "(SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
                 "FROM scene s WHERE s.timeline_id = ? ORDER BY s.position, s.id",
                 (t["id"],),
@@ -411,21 +413,21 @@ def make_lookup(world_id):
     return lookup
 
 
-def make_state(timeline_id, scene_id):
-    """Apply the model's world-state updates.
+def make_state(scene_id):
+    """Apply the model's state updates to this scene.
 
-    Like make_lookup this runs mid-generation, so it opens its own connection. The timeline
-    write is stamped by db.set_state, which is what the update cadence is measured against;
-    the scene's timeframe rides along on the same call, because it is part of that state and
-    a scene the model has moved in time has to say so. `stamp=False` there — set_state has
-    just stamped the turn, so restamping would be redundant.
+    Like make_lookup this runs mid-generation, so it opens its own connection. db.set_state
+    stamps the scene, which is what the update cadence is measured against; the scene's
+    timeframe rides along on the same call, because it is part of that state and a scene the
+    model has moved in time has to say so. `stamp=False` there — set_state has just stamped
+    the turn, so restamping would be redundant.
     """
 
     def apply(args):
         with db.session() as conn:
             db.set_state(
                 conn,
-                timeline_id,
+                scene_id,
                 args.get("location"),
                 args.get("time"),
                 args.get("agenda"),
@@ -433,7 +435,7 @@ def make_state(timeline_id, scene_id):
             when = (args.get("when") or "").strip()
             if when:
                 db.set_scene_when(conn, scene_id, when, stamp=False)
-        return "World state recorded."
+        return "Scene state recorded."
 
     return apply
 
@@ -605,9 +607,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             )
             # Counted before the assistant stub is written, so the empty row does not count
             # as a turn that has already had its chance to update the state.
-            since_state = db.turns_since_state(
-                conn, scene_id, timeline.get("state_at") or ""
-            )
+            since_state = db.turns_since_state(conn, scene_id, scene.get("state_at") or "")
             messages = assemble(
                 world, timeline, scenes, scene, sections, history, cast,
                 turns_since_state=since_state,
@@ -625,7 +625,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
                 db.set_message_content(message_id, "".join(buf))
 
         lookup = make_lookup(world_id)
-        state = make_state(timeline_id, scene_id)
+        state = make_state(scene_id)
         reply = await llm.generate_stream(messages, lookup, state, on_delta)
         db.set_message_content(message_id, speech.normalize_reply(reply or "".join(buf), cast))
         log.info("chat job %s wrote %d chars into message %s", job_id, len(reply or ""), message_id)
@@ -1255,6 +1255,9 @@ def world_detail(
     missed and the panel is re-rendered open with the reason on it, `typed` carried along so
     the box keeps what was actually entered.
 
+    A timeline link here opens the arc, not its newest scene: the arcs are the map, and
+    resuming is a choice made from the arc rather than one made for you.
+
     Read-only apart from cast_colors(), which stamps a colour onto an NPC that has none. No
     code path here can delete an entity, so a refresh is always non-destructive.
     """
@@ -1267,9 +1270,7 @@ def world_detail(
             conn.execute(
                 "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
                 "(SELECT COUNT(*) FROM message m JOIN scene s ON s.id = m.scene_id "
-                " WHERE s.timeline_id = t.id) AS turn_count, "
-                "(SELECT s.id FROM scene s WHERE s.timeline_id = t.id "
-                " ORDER BY s.position DESC, s.id DESC LIMIT 1) AS latest_scene "
+                " WHERE s.timeline_id = t.id) AS turn_count "
                 "FROM timeline t WHERE t.world_id = ? ORDER BY t.created DESC",
                 (world_id,),
             )
@@ -1456,8 +1457,8 @@ def update_when(
     """Hand-edit the scene's timeframe.
 
     The agent keeps it current by itself; this is the overrule, for a date it got wrong or a
-    scene created before the field existed. db.set_scene_when restamps the timeline so the
-    turn after a manual fix is not immediately told the whole state is overdue.
+    scene created before the field existed. db.set_scene_when restamps the scene so the turn
+    after a manual fix is not immediately told its state is overdue.
     """
     when = when.strip()
     with db.session() as conn:
@@ -1485,20 +1486,28 @@ def update_brief(
     )
 
 
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/state")
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/state")
 def update_state(
     world_id: int,
     timeline_id: int,
+    scene_id: int,
     location: str = Form(""),
     time: str = Form(""),
     agenda: str = Form(""),
 ):
-    """Hand-edit the state. Goes through db.set_state, so the stamp resets and the model is
-    not immediately told the state is overdue after you have just written it yourself."""
+    """Hand-edit this scene's state.
+
+    The state hangs off the scene, not the timeline, because it depends on when the scene
+    happens: two scenes days apart cannot share a location or a clock. Goes through
+    db.set_state, so the stamp resets and the model is not immediately told the state is
+    overdue after you have just written it yourself.
+    """
     with db.session() as conn:
-        timeline_or_404(conn, world_id, timeline_id)
-        db.set_state(conn, timeline_id, location, time, agenda)
-    return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        db.set_state(conn, scene["id"], location, time, agenda)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
 
 
 @app.get("/worlds/{world_id}/timelines-panel")
@@ -1598,7 +1607,7 @@ def create_scene(
     Three fields drive a scene and any of them may arrive empty. A blank timeframe used to be
     filled with a stock phrase and a blank title with a number, which read as filler even when
     the world was rich enough to do better; now a blank title, timeframe or brief is the
-    model's to invent, out of the world, the timeline's state and the scene it follows. With
+    model's to invent, out of the world, the scene it follows and that scene's state. With
     all three typed the call is skipped and the scene is written at once.
 
     Drafting runs as a job because it is a round-trip: the POST lands on a waiting page that
@@ -1631,11 +1640,26 @@ def create_scene(
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/delete")
 def delete_scene(world_id: int, timeline_id: int, scene_id: int):
+    """Delete one scene, its transcript, and the jobs that point at it.
+
+    The dependants are cleared by hand rather than left to the cascade: a database migrated
+    from the pre-timeline layout carries a `job.scene_id` that was only bolted on with ALTER
+    TABLE, and a bolted-on column has no foreign key, so nothing cascades from it. Messages go
+    for the same reason and because a transcript with no scene can never be read again.
+
+    Nothing is created in its place. A timeline is allowed to stand empty — the page then says
+    so and offers the New scene form — because a replacement scene appearing the instant you
+    deleted one reads exactly like the delete having failed, which is what it used to do.
+    """
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
         scene_or_404(conn, timeline_id, scene_id)
-        conn.execute("DELETE FROM scene WHERE id = ? AND timeline_id = ?", (scene_id, timeline_id))
-        db.ensure_scene(conn, timeline_id)
+        conn.execute("DELETE FROM job WHERE scene_id = ?", (scene_id,))
+        conn.execute("DELETE FROM message WHERE scene_id = ?", (scene_id,))
+        conn.execute(
+            "DELETE FROM scene WHERE id = ? AND timeline_id = ?", (scene_id, timeline_id)
+        )
+    log.info("scene %s deleted from timeline %s", scene_id, timeline_id)
     return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
 
 

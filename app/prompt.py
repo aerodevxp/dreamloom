@@ -10,7 +10,7 @@ LIMIT = int(os.environ.get("CONTEXT_MESSAGES", "40"))
 # long any single recap can run.
 SUMMARY_CHARS = int(os.environ.get("SCENE_SUMMARY_CHARS", "400"))
 
-# How long the world state may go unwritten before the directive stops asking and starts
+# How long the scene state may go unwritten before the directive stops asking and starts
 # telling. DUE is a suggestion, EVERY is the hard nudge.
 STATE_DUE = 2
 STATE_EVERY = 3
@@ -95,11 +95,12 @@ def context(world, timeline, scene):
         "world_tone": world["tone"],
         "world_rules": world["rules"],
         "scene_title": scene["title"],
-        "scene_location": timeline["location"],
-        "scene_time": timeline["time"],
+        # State is read off the scene, never the timeline: it belongs to the moment.
+        "scene_location": scene.get("location") or "",
+        "scene_time": scene.get("time") or "",
+        "scene_agenda": scene.get("agenda") or "",
         "scene_when": scene.get("when_at") or "",
         "scene_brief": scene.get("brief") or "",
-        "scene_agenda": timeline["agenda"],
         "scene_mode": normalize_mode(scene.get("mode")),
         "scene_player": scene.get("player") or "",
     }
@@ -154,50 +155,51 @@ def brief_directive(scene):
     )
 
 
-def has_state(timeline):
+def has_state(scene):
     return any(
-        (timeline.get(key) or "").strip() for key in ("location", "time", "agenda")
+        (scene.get(key) or "").strip() for key in ("location", "time", "agenda")
     )
 
 
-def state_directive(turns_since, timeline_filled=False):
-    """Keep `set_state` on a two-to-three turn cadence.
+def state_directive(turns_since, scene_filled=False):
+    """Keep `set_state` on a two-to-three turn cadence, per scene.
 
     Appended rather than left to a prompt section, so it survives a raw prompt override and
-    any section the author deleted. `turns_since` is measured from the stored stamp, not
-    guessed from the transcript length, so it stays honest across long scenes.
+    any section the author deleted. `turns_since` is measured from the scene's stored stamp,
+    not guessed from the transcript length, so it stays honest across long scenes. The state
+    is the scene's own: rewriting it here must not touch any other scene in the arc.
     """
     try:
         since = int(turns_since)
     except (TypeError, ValueError):
         since = 0
 
-    if not timeline_filled:
+    if not scene_filled:
         return (
-            "World state: none is recorded for this timeline. On this turn call set_state with "
+            "Scene state: none is recorded for this scene. On this turn call set_state with "
             "the location, the time of day, the active agenda and the scene's `when` as they "
             "stand, then keep them current."
         )
     if since >= STATE_EVERY:
         return (
-            f"World state: {since} of your turns have gone by without writing it. Call "
+            f"Scene state: {since} of your turns have gone by without writing it. Call "
             "set_state before the prose this turn and restate every field as it now stands — "
             "the location, the clock, the agenda and the scene's `when` — even if only the "
             "timeframe has moved."
         )
     if since >= STATE_DUE:
         return (
-            "World state: two turns have passed. Call set_state this turn and correct whatever "
+            "Scene state: two turns have passed. Call set_state this turn and correct whatever "
             "is now stale, including the scene's `when` if time has passed in the fiction, "
             "rather than waiting for something bigger to happen."
         )
     if since <= 0:
         return (
-            "World state is freshly written. Leave it alone unless the scene actually moves "
+            "Scene state is freshly written. Leave it alone unless the scene actually moves "
             "this turn."
         )
     return (
-        "World state: keep it honest — if the scene moves or the clock advances, call "
+        "Scene state: keep it honest — if the scene moves or the clock advances, call "
         "set_state as part of this turn."
     )
 
@@ -287,7 +289,7 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     brief = brief_directive(current or {})
     if brief:
         extras.append(brief)
-    extras.append(state_directive(turns_since_state, has_state(timeline)))
+    extras.append(state_directive(turns_since_state, has_state(current or {})))
     speaker = speaker_directive(cast, current or {})
     if speaker:
         extras.append(speaker)

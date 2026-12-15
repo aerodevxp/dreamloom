@@ -35,8 +35,8 @@ TOOLS = [
         "function": {
             "name": "set_state",
             "description": (
-                "Record the scene's timeframe and the current location, time and active "
-                "agenda after they change."
+                "Record this scene's timeframe, location, time of day and active agenda after "
+                "they change. The state belongs to this scene alone, not to the timeline."
             ),
             "parameters": {
                 "type": "object",
@@ -191,9 +191,9 @@ MERGE_SYSTEM = (
 )
 
 SCENE_SYSTEM = (
-    "You are planning the next scene of an ongoing roleplay. You get the world, the "
-    "timeline's current state and the scene this one follows, and you invent only the parts "
-    "of the new scene that were left blank.\n"
+    "You are planning the next scene of an ongoing roleplay. You get the world, the previous "
+    "scene's state and the scene this one follows, and you invent only the parts of the new "
+    "scene that were left blank.\n"
     "The timeframe must sit at or after the previous one — later the same day, the next "
     "morning, days on — expressed in the world's own terms: a date, a time of day, an elapsed "
     "mark. Never earlier, and never a copy of the one before it. The title is two to five "
@@ -431,11 +431,6 @@ async def plan_scene(world, timeline, previous, cast, want):
         f"Description: {world['description'] or '—'}",
         f"Tone: {world['tone'] or '—'}",
         f"Rules: {world['rules'] or '—'}",
-        "",
-        f"Timeline: {timeline['title']}",
-        f"Location now: {timeline['location'] or '—'}",
-        f"Clock now: {timeline['time'] or '—'}",
-        f"Agenda now: {timeline['agenda'] or '—'}",
     ]
     if previous:
         lines += [
@@ -443,6 +438,9 @@ async def plan_scene(world, timeline, previous, cast, want):
             "The scene it follows:",
             f"Title: {previous['title']}",
             f"When: {previous['when_at'] or '—'}",
+            f"Where: {previous.get('location') or '—'}",
+            f"Clock: {previous.get('time') or '—'}",
+            f"Agenda: {previous.get('agenda') or '—'}",
             f"What happens: {previous.get('brief') or '—'}",
         ]
     if cast:

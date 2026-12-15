@@ -11,8 +11,8 @@
     <h1>{{ scene.title }}</h1>
     <p class="muted state-line">
       <span class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</span> ·
-      {{ timeline.location or 'Nowhere yet' }} · {{ timeline.time or 'no time set' }} ·
-      {{ timeline.agenda or 'no agenda' }} ·
+      {{ scene.location or 'Nowhere yet' }} · {{ scene.time or 'no time set' }} ·
+      {{ scene.agenda or 'no agenda' }} ·
       <span id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</span>
     </p>
   </div>
@@ -162,14 +162,14 @@
   </section>
 
   <section>
-    <h2>World state</h2>
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/state" class="grid">
-      <label>Location<input name="location" value="{{ timeline.location }}"></label>
-      <label>Time<input name="time" value="{{ timeline.time }}"></label>
-      <label>Agenda<textarea name="agenda" rows="2">{{ timeline.agenda }}</textarea></label>
+    <h2>Scene state</h2>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/state" class="grid">
+      <label>Location<input name="location" value="{{ scene.location }}"></label>
+      <label>Time<input name="time" value="{{ scene.time }}"></label>
+      <label>Agenda<textarea name="agenda" rows="2">{{ scene.agenda }}</textarea></label>
       <button>Update state</button>
     </form>
-    <p class="muted tiny">Shared by every scene in this timeline. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model. <code>Time</code> is the coarse clock; the scene's own timeframe above is the moment it happens.</p>
+    <p class="muted tiny">This scene's own state, not the timeline's: two scenes at different moments keep different places, clocks and agendas, and editing one never touches the other. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model. <code>Time</code> is the coarse clock; the scene's own timeframe above is the moment it happens.</p>
   </section>
 
   <section>

@@ -20,7 +20,7 @@
 
 <section class="card">
   <h1>{{ world.name }}</h1>
-  <p class="muted">Timelines are the arcs. Each holds scenes, and a scene is a chat that can run as long as you like.</p>
+  <p class="muted">Timelines are the arcs. Each holds scenes, and a scene is a chat that can run as long as you like. Opening a timeline shows its scenes in order, and you pick the one to continue in.</p>
   <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline">
     <input name="title" placeholder="Timeline title" required>
     <button>New timeline</button>
@@ -29,11 +29,7 @@
   <ul class="list">
   {% for t in timelines %}
     <li>
-      {% if t.latest_scene %}
-        <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ t.latest_scene }}">{{ t.title }}</a>
-      {% else %}
-        <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
-      {% endif %}
+      <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
       <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}{% if t.parent_id %} · branch{% endif %}</span>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
             onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
