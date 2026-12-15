@@ -34,15 +34,26 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "set_state",
-            "description": "Record the current location, time and active agenda after they change.",
+            "description": (
+                "Record the scene's timeframe and the current location, time and active "
+                "agenda after they change."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "when": {
+                        "type": "string",
+                        "description": (
+                            "The moment this scene happens, in the world's own terms: a date, "
+                            "a time of day, an elapsed mark. Advance it whenever the prose "
+                            "moves the scene in time."
+                        ),
+                    },
                     "location": {"type": "string", "description": "Where the scene now is."},
                     "time": {"type": "string", "description": "Time of day or elapsed time."},
                     "agenda": {"type": "string", "description": "What is currently being pursued."},
                 },
-                "required": ["location", "time", "agenda"],
+                "required": ["when", "location", "time", "agenda"],
             },
         },
     },

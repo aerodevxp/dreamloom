@@ -19,7 +19,7 @@ from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-timeline-scenes"
+BUILD = "2026-12-15-scene-timeframe"
 
 KINDS = db.KINDS
 
@@ -336,7 +336,8 @@ def world_timelines(conn, world_id):
     The list is a chronology, not a set of "resume" buttons: a timeline opens onto its scenes
     and a scene is what you enter, so the shape of the arc is legible before anything is
     clicked and continuing is a choice rather than a jump past the map. `latest_id` marks the
-    newest scene, the one place a shortcut is earned.
+    newest scene, the one place a shortcut is earned, and its `when_at` is what the new-scene
+    form pre-fills from.
 
     Shared by the overlay panel and the standalone page so the two can never show different
     things.
@@ -353,7 +354,8 @@ def world_timelines(conn, world_id):
     for t in found:
         t["scenes"] = db.rows(
             conn.execute(
-                "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.created, "
+                "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.when_at, "
+                "s.created, "
                 "(SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
                 "FROM scene s WHERE s.timeline_id = ? ORDER BY s.position, s.id",
                 (t["id"],),
@@ -403,11 +405,14 @@ def make_lookup(world_id):
     return lookup
 
 
-def make_state(timeline_id):
+def make_state(timeline_id, scene_id):
     """Apply the model's world-state updates.
 
-    Like make_lookup this runs mid-generation, so it opens its own connection. The write is
-    stamped by db.set_state, which is what the update cadence is measured against.
+    Like make_lookup this runs mid-generation, so it opens its own connection. The timeline
+    write is stamped by db.set_state, which is what the update cadence is measured against;
+    the scene's timeframe rides along on the same call, because it is part of that state and
+    a scene the model has moved in time has to say so. `stamp=False` there — set_state has
+    just stamped the turn, so restamping would be redundant.
     """
 
     def apply(args):
@@ -419,6 +424,9 @@ def make_state(timeline_id):
                 args.get("time"),
                 args.get("agenda"),
             )
+            when = (args.get("when") or "").strip()
+            if when:
+                db.set_scene_when(conn, scene_id, when, stamp=False)
         return "World state recorded."
 
     return apply
@@ -569,7 +577,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
                 db.set_message_content(message_id, "".join(buf))
 
         lookup = make_lookup(world_id)
-        state = make_state(timeline_id)
+        state = make_state(timeline_id, scene_id)
         reply = await llm.generate_stream(messages, lookup, state, on_delta)
         db.set_message_content(message_id, speech.normalize_reply(reply or "".join(buf), cast))
         log.info("chat job %s wrote %d chars into message %s", job_id, len(reply or ""), message_id)
@@ -1357,6 +1365,29 @@ def update_mode(
     )
 
 
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/when")
+def update_when(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    when: str = Form(""),
+):
+    """Hand-edit the scene's timeframe.
+
+    The agent keeps it current by itself; this is the overrule, for a date it got wrong or a
+    scene created before the field existed. db.set_scene_when restamps the timeline so the
+    turn after a manual fix is not immediately told the whole state is overdue.
+    """
+    when = when.strip()
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        if when:
+            db.set_scene_when(conn, scene["id"], when)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
+
+
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/state")
 def update_state(
     world_id: int,
@@ -1431,10 +1462,22 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes")
-def create_scene(world_id: int, timeline_id: int, title: str = Form("")):
+def create_scene(
+    world_id: int,
+    timeline_id: int,
+    title: str = Form(""),
+    when: str = Form(""),
+):
+    """Append a scene. `when` is required by both forms; a blank one still inherits.
+
+    See update_when for why the timeframe is asked for at all: a scene without one is a scene
+    whose chronology you cannot read later.
+    """
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
-        scene = db.add_scene(conn, timeline_id, title.strip() or None)
+        scene = db.add_scene(
+            conn, timeline_id, title.strip() or None, when_at=when.strip() or None
+        )
     return RedirectResponse(
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}", status_code=303
     )

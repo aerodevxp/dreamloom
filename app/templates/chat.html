@@ -10,6 +10,7 @@
     </p>
     <h1>{{ scene.title }}</h1>
     <p class="muted state-line">
+      <span class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</span> ·
       {{ timeline.location or 'Nowhere yet' }} · {{ timeline.time or 'no time set' }} ·
       {{ timeline.agenda or 'no agenda' }} ·
       {% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}
@@ -139,6 +140,16 @@
   <button type="button" class="ghost close" id="drawer-close">✕ Close</button>
 
   <section>
+    <h2>Scene timeframe</h2>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/when" class="when-row">
+      <input name="when" value="{{ scene.when_at }}" required
+             placeholder="When does this happen?" aria-label="Scene timeframe" autocomplete="off">
+      <button class="ghost">Set</button>
+    </form>
+    <p class="muted tiny">The moment this scene happens — a date, a time of day, an elapsed mark. The model advances it as the scene moves and is told to keep it current; set it here to overrule that.</p>
+  </section>
+
+  <section>
     <h2>World state</h2>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/state" class="grid">
       <label>Location<input name="location" value="{{ timeline.location }}"></label>
@@ -146,7 +157,7 @@
       <label>Agenda<textarea name="agenda" rows="2">{{ timeline.agenda }}</textarea></label>
       <button>Update state</button>
     </form>
-    <p class="muted tiny">Shared by every scene in this timeline. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model.</p>
+    <p class="muted tiny">Shared by every scene in this timeline. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model. <code>Time</code> is the coarse clock; the scene's own timeframe above is the moment it happens.</p>
   </section>
 
   <section>
@@ -157,7 +168,10 @@
         <input type="hidden" name="message_id" value="0">
         <button class="link">⑃ branch this whole scene into a new timeline</button>
       </form>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="when-row">
+        <input name="title" placeholder="Next scene title (blank = next number)">
+        <input name="when" required value="{{ scene.when_at }}"
+               placeholder="When?" aria-label="Next scene timeframe" autocomplete="off">
         <button class="link">＋ start the next scene</button>
       </form>
       {% endif %}
