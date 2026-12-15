@@ -25,7 +25,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-scene-brief"
+BUILD = "2026-12-15-scene-draft"
 
 KINDS = db.KINDS
 
@@ -530,6 +530,48 @@ async def run_proposal(job_id, world_id):
         db.fail_job(job_id, reason(exc))
 
 
+async def run_scene(job_id, world_id, timeline_id, title, when, brief):
+    """Fill the blanks in a new scene with the model's own answer, then create it.
+
+    Only the fields the caller left empty are asked for, so anything typed by hand comes
+    through untouched. The stock phrases are the floor: if the model errors or answers with
+    nothing usable, the scene is still created with a sensible timeframe and brief rather
+    than the button being dead — the model is an improvement on the seed, not a dependency.
+    """
+    want = [
+        name
+        for name, value in (("title", title), ("when", when), ("brief", brief))
+        if not value
+    ]
+    try:
+        with db.session() as conn:
+            world = world_or_404(conn, world_id)
+            timeline = timeline_or_404(conn, world_id, timeline_id)
+            previous = db.current_scene(conn, timeline_id)
+            cast = db.cast(conn, world_id)
+
+        plan = await llm.plan_scene(world, timeline, previous, cast, want)
+
+        title = (title or plan.get("title") or "").strip()[:80]
+        when = (when or plan.get("when") or "").strip()[:80]
+        brief = (brief or plan.get("brief") or "").strip()[:400]
+        if not when:
+            when = suggest_when(previous["when_at"] if previous else timeline["time"])
+        if not brief:
+            brief = suggest_brief()
+
+        with db.session() as conn:
+            scene = db.add_scene(conn, timeline_id, title or None, when_at=when, brief=brief)
+        db.set_job_scene(job_id, scene["id"])
+        db.finish_job(job_id, {"scene_id": scene["id"], "timeline_id": timeline_id})
+        log.info("scene job %s created scene %s on timeline %s",
+                 job_id, scene["id"], timeline_id)
+    except Exception as exc:
+        log.exception("scene job %s failed (world=%s timeline=%s)",
+                      job_id, world_id, timeline_id)
+        db.fail_job(job_id, reason(exc))
+
+
 async def run_chat(job_id, world_id, timeline_id, scene_id):
     """Stream a reply into a fresh assistant message so the client can watch it land.
 
@@ -885,6 +927,7 @@ def job_status(job_id: int):
             "total": job["total"],
             "message": job["message"],
             "message_id": job["message_id"],
+            "scene_id": job["scene_id"],
             "created": job["created"],
         }
     )
@@ -1515,6 +1558,33 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
     )
 
 
+@app.get("/worlds/{world_id}/scenes-draft/{job_id}")
+def scene_draft_page(request: Request, world_id: int, job_id: int):
+    """The wait while a blank scene is being drafted, and the way through to the result.
+
+    The route sits beside `/scenes/` rather than under it, so it can never be read as a scene
+    id. A job that has already closed bounces straight on — into the scene it made, or back
+    here rendered as a failure — so a reload is never a dead end.
+    """
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        job = job_or_404(conn, job_id)
+        if job["world_id"] != world_id or job["kind"] != "scene" or not job["timeline_id"]:
+            raise HTTPException(404)
+        timeline = timeline_or_404(conn, world_id, job["timeline_id"])
+
+    if job["status"] == "done" and job["scene_id"]:
+        return RedirectResponse(
+            f"/worlds/{world_id}/timelines/{timeline['id']}/scenes/{job['scene_id']}",
+            status_code=303,
+        )
+
+    failed = job["status"] in ("error", "cancelled")
+    return page(
+        request, "scene_draft.html", world=world, timeline=timeline, job=job, failed=failed
+    )
+
+
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes")
 def create_scene(
     world_id: int,
@@ -1523,30 +1593,40 @@ def create_scene(
     when: str = Form(""),
     brief: str = Form(""),
 ):
-    """Append a scene, filling a blank timeframe and brief with something plausible.
+    """Append the next scene, handing every blank field to the model.
 
-    A scene without a timeframe cannot be placed in the arc, so a blank one is derived from
-    the scene before it — pushed forward when it parses as a date, otherwise a stock "later"
-    phrase — which keeps the rail ordered without demanding you retype a date. A blank brief
-    gets a random generic premise; both are only seeds and both are editable afterwards.
+    Three fields drive a scene and any of them may arrive empty. A blank timeframe used to be
+    filled with a stock phrase and a blank title with a number, which read as filler even when
+    the world was rich enough to do better; now a blank title, timeframe or brief is the
+    model's to invent, out of the world, the timeline's state and the scene it follows. With
+    all three typed the call is skipped and the scene is written at once.
+
+    Drafting runs as a job because it is a round-trip: the POST lands on a waiting page that
+    polls it, and the page bounces into the finished scene. One draft per timeline at a time —
+    a second click follows the first job instead of spending another. The stock phrases are
+    still the floor if the model fails, so the button is never dead.
     """
+    title = title.strip()
+    when = when.strip()
+    brief = brief.strip()
+
     with db.session() as conn:
-        timeline = timeline_or_404(conn, world_id, timeline_id)
-        if not when.strip():
-            previous = db.current_scene(conn, timeline_id)
-            when = suggest_when(previous["when_at"] if previous else timeline["time"])
-        if not brief.strip():
-            brief = suggest_brief()
-        scene = db.add_scene(
-            conn,
-            timeline_id,
-            title.strip() or None,
-            when_at=when.strip(),
-            brief=brief.strip(),
-        )
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}", status_code=303
-    )
+        timeline_or_404(conn, world_id, timeline_id)
+        running = db.pending_scene(conn, timeline_id)
+        if running:
+            return RedirectResponse(
+                f"/worlds/{world_id}/scenes-draft/{running['id']}", status_code=303
+            )
+        if title and when and brief:
+            scene = db.add_scene(conn, timeline_id, title, when_at=when, brief=brief)
+            return RedirectResponse(
+                f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}",
+                status_code=303,
+            )
+        job_id = db.create_job(conn, world_id, "scene", 1, timeline_id=timeline_id)
+
+    spawn(run_scene(job_id, world_id, timeline_id, title, when, brief))
+    return RedirectResponse(f"/worlds/{world_id}/scenes-draft/{job_id}", status_code=303)
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/delete")

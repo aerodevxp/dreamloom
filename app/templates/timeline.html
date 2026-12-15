@@ -8,13 +8,12 @@
 <section class="card">
   <h2>Scenes</h2>
   <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="grid">
-    <input name="title" placeholder="Scene title (blank = next number)">
-    <input name="when" placeholder="When does it happen? (blank = a plausible later point)"
-           value="{{ scenes[-1].when_at if scenes else '' }}" aria-label="Scene timeframe">
-    <input name="brief" placeholder="What do you want to happen? (blank = random)"
-           aria-label="Scene brief">
+    <input name="title" placeholder="Scene title (blank = the AI names it)">
+    <input name="when" placeholder="When does it happen? (blank = the AI decides)" aria-label="Scene timeframe">
+    <input name="brief" placeholder="What do you want to happen? (blank = the AI decides)" aria-label="Scene brief">
     <button>New scene</button>
   </form>
+  <p class="muted tiny">Leave any of the three blank and the model fills it in from the world and the scene before — the timeframe lands after the last one. A long wait while it thinks is normal; the form posts to a progress page.</p>
   <ul class="list">
   {% for s in scenes %}
     <li>

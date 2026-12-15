@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}New scene · {{ timeline.title }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a> · <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a></p>
+
+{% if failed %}
+<section class="card">
+  <h1>No scene was made</h1>
+  <p class="error">{{ job.message or 'Unknown error.' }}</p>
+  <p class="muted">Nothing was written and nothing changed. Try again, or type the title and the timeframe yourself and it goes through without the model.</p>
+  <p><a class="button ghost" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">Back to the timeline</a></p>
+</section>
+{% else %}
+<section class="card pending">
+  <h1>Setting the scene</h1>
+  <p class="muted">Working out where this one falls, what it is called and what it is for. The job runs on the server — closing this page loses nothing, and the scene opens the moment it is ready.</p>
+  <div class="bar"><div class="bar-fill pulse"></div></div>
+  <p class="muted state-line" id="line">…</p>
+  <p class="muted tiny">Job #{{ job.id }}</p>
+</section>
+
+<script>
+const jobId = {{ job.id }};
+
+/* Flavour text on a timer, deliberately unrelated to the scene being drafted: it reads as
+   "something is happening" without pretending to preview a result that is not ready yet. The
+   pick is random and never repeats the previous line, so a slow model does not tick through
+   the list in a visible loop. */
+const lines = [
+  "Sharpening a pencil to a point.",
+  "Measuring twice.",
+  "Dusting off the props.",
+  "Arguing with a calendar.",
+  "Counting the forks in the road.",
+  "Reading the map upside down.",
+  "Somewhere a door is being chosen.",
+  "The kettle is on.",
+  "A coin is in the air.",
+  "Checking the seams of the world.",
+  "Shuffling the deck, not dealing it.",
+  "Waiting for the ink to dry.",
+  "Lining the props up in the dark.",
+  "A page is turned somewhere."
+];
+const lineEl = document.getElementById("line");
+let last = -1;
+
+function next() {
+  let i = last;
+  while (i === last && lines.length > 1) i = Math.floor(Math.random() * lines.length);
+  last = i;
+  lineEl.textContent = lines[i];
+}
+
+next();
+const cycle = setInterval(next, 2400);
+
+/* Poll the job. On any close the page reloads itself and the server decides: into the new
+   scene if it worked, back here with the error if it did not. Nothing is settled client-side. */
+async function poll() {
+  let d;
+  try {
+    const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
+    d = await r.json();
+  } catch (e) {
+    setTimeout(poll, 1200);
+    return;
+  }
+  if (d.status === "running") {
+    setTimeout(poll, 900);
+    return;
+  }
+  clearInterval(cycle);
+  location.replace(location.pathname);
+}
+
+poll();
+</script>
+{% endif %}
+{% endblock %}

@@ -644,6 +644,21 @@ def pending_chat(conn, scene_id):
     )
 
 
+def pending_scene(conn, timeline_id):
+    """The timeline's running scene-drafting job, if one is in flight.
+
+    Drafting costs a model round-trip, so a second click on "new scene" has to follow the job
+    already running rather than spend another.
+    """
+    return one(
+        conn.execute(
+            "SELECT * FROM job WHERE timeline_id = ? AND kind = 'scene' AND status = 'running' "
+            "ORDER BY id DESC LIMIT 1",
+            (timeline_id,),
+        )
+    )
+
+
 def bump_job(job_id, done, total):
     with session() as conn:
         conn.execute("UPDATE job SET done = ?, total = ? WHERE id = ?", (done, total, job_id))
@@ -652,6 +667,12 @@ def bump_job(job_id, done, total):
 def set_job_message(job_id, message_id):
     with session() as conn:
         conn.execute("UPDATE job SET message_id = ? WHERE id = ?", (message_id, job_id))
+
+
+def set_job_scene(job_id, scene_id):
+    """Point a job at the scene it made, so the waiting page can bounce into it."""
+    with session() as conn:
+        conn.execute("UPDATE job SET scene_id = ? WHERE id = ?", (scene_id, job_id))
 
 
 def finish_job(job_id, payload):

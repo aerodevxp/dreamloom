@@ -127,6 +127,34 @@ MERGE_TOOL = {
     },
 }
 
+SCENE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "save_scene",
+        "description": "Report the planned scene's title, timeframe and/or brief.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {
+                    "type": "string",
+                    "description": "Two to five concrete words, in the world's register, unnumbered.",
+                },
+                "when": {
+                    "type": "string",
+                    "description": (
+                        "When the scene happens, at or after the previous scene: a date, a "
+                        "time of day, an elapsed mark — in the world's own terms."
+                    ),
+                },
+                "brief": {
+                    "type": "string",
+                    "description": "One sentence: what this scene is for.",
+                },
+            },
+        },
+    },
+}
+
 EXTRACT_SYSTEM = (
     "You are a world-building analyst. Read the passage and turn it into a world bible.\n"
     "For every distinct place, faction, character, item, rule of the world and lore fact, "
@@ -160,6 +188,19 @@ MERGE_SYSTEM = (
     "same person. Group only what a careful editor would fold together without asking. Return "
     "an empty list when nothing is clearly the same subject, and do not repeat a group that "
     "is already a single subject."
+)
+
+SCENE_SYSTEM = (
+    "You are planning the next scene of an ongoing roleplay. You get the world, the "
+    "timeline's current state and the scene this one follows, and you invent only the parts "
+    "of the new scene that were left blank.\n"
+    "The timeframe must sit at or after the previous one — later the same day, the next "
+    "morning, days on — expressed in the world's own terms: a date, a time of day, an elapsed "
+    "mark. Never earlier, and never a copy of the one before it. The title is two to five "
+    "concrete words in the world's register, never numbered and never a synopsis. The brief "
+    "is one sentence naming what the scene is for: a situation with a decision or a pressure "
+    "in it, not a recap of what already happened. Do not invent proper nouns the world does "
+    "not already own. Report only the fields asked for, through save_scene."
 )
 
 HEADERS = {
@@ -375,6 +416,66 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
                 return json.loads(raw)
             except json.JSONDecodeError:
                 continue
+    return {}
+
+
+async def plan_scene(world, timeline, previous, cast, want):
+    """Invent the values a caller left blank for a new scene.
+
+    `want` is the list of blank field names; only those keys are read back out, so anything
+    already typed by hand survives untouched. Any failure is the caller's to absorb — it
+    falls back to the stock phrases — so this returns {} rather than raising on a bad answer.
+    """
+    lines = [
+        f"World: {world['name']}",
+        f"Description: {world['description'] or '—'}",
+        f"Tone: {world['tone'] or '—'}",
+        f"Rules: {world['rules'] or '—'}",
+        "",
+        f"Timeline: {timeline['title']}",
+        f"Location now: {timeline['location'] or '—'}",
+        f"Clock now: {timeline['time'] or '—'}",
+        f"Agenda now: {timeline['agenda'] or '—'}",
+    ]
+    if previous:
+        lines += [
+            "",
+            "The scene it follows:",
+            f"Title: {previous['title']}",
+            f"When: {previous['when_at'] or '—'}",
+            f"What happens: {previous.get('brief') or '—'}",
+        ]
+    if cast:
+        lines += ["", "Cast: " + ", ".join(cast)]
+    lines += ["", "Fill in only these fields: " + ", ".join(want)]
+    prompt = "\n".join(lines)
+
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.post(
+            f"{BASE_URL}/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": MODEL,
+                "messages": [
+                    {"role": "system", "content": SCENE_SYSTEM},
+                    {"role": "user", "content": prompt},
+                ],
+                "tools": [SCENE_TOOL],
+                "tool_choice": {"type": "function", "function": {"name": "save_scene"}},
+            },
+        )
+        resp.raise_for_status()
+        msg = resp.json()["choices"][0]["message"]
+        for call in msg.get("tool_calls") or []:
+            try:
+                data = json.loads(call["function"].get("arguments") or "{}")
+            except json.JSONDecodeError:
+                continue
+            return {
+                key: str(data.get(key) or "").strip()
+                for key in want
+                if str(data.get(key) or "").strip()
+            }
     return {}
 
 

@@ -181,10 +181,10 @@
         <button class="link">⑃ branch this whole scene into a new timeline</button>
       </form>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="grid">
-        <input name="title" placeholder="Next scene title (blank = next number)">
-        <input name="when" placeholder="When? (blank = a plausible later point)"
+        <input name="title" placeholder="Next scene title (blank = the AI names it)">
+        <input name="when" placeholder="When? (blank = the AI decides)"
                aria-label="Next scene timeframe" autocomplete="off">
-        <input name="brief" placeholder="What do you want to happen? (blank = random)"
+        <input name="brief" placeholder="What do you want to happen? (blank = the AI decides)"
                aria-label="Next scene brief" autocomplete="off">
         <button class="link">＋ start the next scene</button>
       </form>

@@ -35,10 +35,9 @@
   </ol>
 
   <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes" class="inline tl-new-scene">
-    <input name="title" placeholder="New scene title (blank = next number)">
-    <input name="when" placeholder="When? (blank = a plausible later point)"
-           value="{{ t.scenes[-1].when_at if t.scenes else '' }}" aria-label="When does it happen?">
-    <input name="brief" placeholder="What happens? (blank = random)" aria-label="Scene brief">
+    <input name="title" placeholder="New scene title (blank = the AI names it)">
+    <input name="when" placeholder="When? (blank = the AI decides)" aria-label="When does it happen?">
+    <input name="brief" placeholder="What happens? (blank = the AI decides)" aria-label="Scene brief">
     <button class="ghost">New scene</button>
   </form>
 </section>
