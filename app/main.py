@@ -26,7 +26,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-llm-retries"
+BUILD = "2026-12-15-repair-route-order"
 
 KINDS = db.KINDS
 
@@ -830,6 +830,11 @@ def create_world(
     tone: str = Form(""),
     rules: str = Form(""),
 ):
+    """Create a world.
+
+    The first timeline's title goes through db.clean_title(), so the value bound to the
+    column is text even if somebody hands in a method by mistake.
+    """
     with db.session() as conn:
         cur = conn.execute(
             "INSERT INTO world (name, description, tone, rules) VALUES (?, ?, ?, ?)",
@@ -838,7 +843,8 @@ def create_world(
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
         cur = conn.execute(
-            "INSERT INTO timeline (world_id, title) VALUES (?, ?)", (world_id, db.FIRST_TIMELINE)
+            "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
+            (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
         )
         timeline_id = cur.lastrowid
         scene = db.add_scene(conn, timeline_id, "Scene 1")
@@ -899,7 +905,8 @@ async def import_card(request: Request, data: bytes, name: str):
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
         cur = conn.execute(
-            "INSERT INTO timeline (world_id, title) VALUES (?, ?)", (world_id, db.FIRST_TIMELINE)
+            "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
+            (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
         )
         db.add_scene(conn, cur.lastrowid, "Scene 1")
         _, used = llm.plan_chunks(payload["source_text"])
@@ -938,7 +945,8 @@ async def import_world(
         world_id = cur.lastrowid
         db.seed_sections(conn, world_id)
         cur = conn.execute(
-            "INSERT INTO timeline (world_id, title) VALUES (?, ?)", (world_id, db.FIRST_TIMELINE)
+            "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
+            (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
         )
         db.add_scene(conn, cur.lastrowid, "Scene 1")
     return RedirectResponse(f"/worlds/{world_id}/import", status_code=303)
@@ -1334,6 +1342,10 @@ def world_detail(
     missed and the panel is re-rendered open with the reason on it, `typed` carried along so
     the box keeps what was actually entered.
 
+    The timeline-title repair lives on the timeline views now and reports nothing here; it
+    lands the caller on this page because this is where the titles are listed and where the
+    delete buttons are.
+
     A timeline link here opens the arc, not its newest scene: the arcs are the map, and
     resuming is a choice made from the arc rather than one made for you.
 
@@ -1433,11 +1445,17 @@ def delete_entity(world_id: int, entity_id: int):
 
 
 @app.post("/worlds/{world_id}/timelines")
-def create_timeline(world_id: int, title: str = Form("New timeline")):
+def create_timeline(world_id: int, title: str = Form("")):
+    """Create an arc.
+
+    The title comes through db.clean_title(), so an empty submit gets a name instead of a
+    blank row and a method that slipped in as the value is normalised before it is bound.
+    """
     with db.session() as conn:
         world_or_404(conn, world_id)
         cur = conn.execute(
-            "INSERT INTO timeline (world_id, title) VALUES (?, ?)", (world_id, title)
+            "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
+            (world_id, db.clean_title(title, "New timeline")),
         )
         timeline_id = cur.lastrowid
         scene = db.add_scene(conn, timeline_id, "Scene 1")
@@ -1645,6 +1663,41 @@ def timeline_overview(request: Request, world_id: int):
     return page(request, "timelines.html", world=world, timelines=timelines)
 
 
+@app.get("/worlds/{world_id}/timelines/repair")
+def repair_titles(world_id: int):
+    """Rewrite titles stored as a broken repr and collapse empty duplicate arcs.
+
+    **Declaration order matters.** `timeline_id` is typed `int`, so a route registered after
+    `/worlds/{world_id}/timelines/{timeline_id}` never sees the request: "repair" goes to the
+    int converter and comes back as
+    `int_parsing — Input should be a valid integer, unable to parse string as an integer`
+    without ever reaching a handler. That — not a missing route — is why the link looked
+    dead. This one is declared first, so it wins.
+
+    A plain GET, because the pass is idempotent and cannot cost prose: it only drops timelines
+    holding zero messages and only rewrites titles that are already a repr. Two clicks, a
+    refresh or a prefetch all land on the same result. No confirmation gate either; it is
+    cheap and it puts the titles back on the page.
+
+    Scoped to one world so repairing what is on screen cannot change anything under you
+    elsewhere. `strict=True` makes a failure raise instead of being logged and swallowed, so
+    the except below can notice; because the pass is one transaction, a failure rolls back
+    whole and leaves the world exactly as it was.
+    """
+    try:
+        with db.session() as conn:
+            world_or_404(conn, world_id)
+            collapsed, renamed = db.repair_titles(conn, world_id, strict=True)
+    except HTTPException:
+        raise
+    except Exception:
+        log.exception("repair failed on world %s", world_id)
+        return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+    log.info("repaired titles on world %s: collapsed %d, renamed %d",
+             world_id, collapsed, renamed)
+    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+
 @app.get("/worlds/{world_id}/timelines/{timeline_id}")
 def timeline_view(request: Request, world_id: int, timeline_id: int):
     with db.session() as conn:
@@ -1770,7 +1823,7 @@ def create_scene(
             spawn(refresh_summary(previous_id))
         return RedirectResponse(
             f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
+        )
 
     spawn(run_scene(job_id, world_id, timeline_id, title, when, brief))
     return RedirectResponse(f"/worlds/{world_id}/scenes-draft/{job_id}", status_code=303)

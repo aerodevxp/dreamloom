@@ -6,30 +6,6 @@
   <p class="muted">Settings, casts and arcs, each one its own place. Pick a world to open its arcs.</p>
 </section>
 
-<section class="card" id="repair">
-  <h2>Repair timeline titles</h2>
-  {% if repaired %}
-    <p class="ok">Repair finished — collapsed {{ collapsed }} empty duplicate(s) and renamed {{ renamed }} title(s).</p>
-  {% elif repair == "mismatch" %}
-    <p class="error tiny">Nothing repaired — the word did not match. It has to be exactly <strong>{{ repair_word }}</strong>.</p>
-  {% elif repair_error %}
-    <p class="error tiny">Repair failed: {{ repair_error }}</p>
-    <p class="muted tiny">The pass rolls back whole, so nothing was half-changed.</p>
-  {% endif %}
-  <p class="muted">Collapses empty duplicate timelines and rewrites titles that were stored as a broken repr. An arc with even one message in it is never touched, so no prose is lost.</p>
-  <details class="danger-zone"{% if repair %} open{% endif %}>
-    <summary>fix the timeline database…</summary>
-    <form method="post" action="/repair"
-          onsubmit='return confirm("Repair timeline titles and collapse empty duplicates?")'>
-      <label>Type <strong>{{ repair_word }}</strong> to confirm
-        <input name="confirm" data-name="{{ repair_word }}" autocomplete="off"
-               autocapitalize="off" spellcheck="false">
-      </label>
-      <button class="danger">Repair</button>
-    </form>
-  </details>
-</section>
-
 <div class="world-grid">
 {% for w in worlds %}
   <article class="card world-card">

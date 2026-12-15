@@ -22,7 +22,19 @@ FIRST_TIMELINE = "Timeline1"
 # Fragments that only ever appear in a `repr`, never in a name a person typed. A stored title
 # carrying one of these was written as an attribute (`str.title`) instead of a value, and has
 # to be replaced rather than displayed.
-BROKEN_TITLE = ("<built-in method", "<bound method", "object at 0x")
+#
+# Both shapes have to be listed. A *bound* method reprs as
+# `<built-in method title of str object at 0x…>`; the unbound descriptor that reaches an
+# insert when the column name and the attribute get crossed reprs as
+# `<method 'title' of 'str' objects>` — no "built-in", no address. Matching only the first
+# shape let the second through untouched, which is how it kept surviving its own repair.
+BROKEN_TITLE = (
+    "<built-in method",
+    "<bound method",
+    "<method '",
+    " of 'str' objects",
+    "object at 0x",
+)
 
 # Stands in for a broken title when grouping duplicates, so every broken row in a world is
 # seen as the same name instead of each becoming unique. NUL cannot appear in a typed title.
@@ -227,14 +239,40 @@ def normalize_mode(mode):
     return mode if mode in MODES else "narrator"
 
 
+def is_title_method(value):
+    """True for a bound method, an unbound method descriptor, or any callable that is not text.
+
+    `hasattr(value, "__self__")` catches only the *bound* form. `str.title` — the descriptor
+    that actually reaches an insert when the column name and the attribute get crossed — is a
+    plain `method_descriptor` with no `__self__` at all, so the old check waved it through.
+    Anything callable and not text is a method for our purposes; only text can be a title.
+    """
+    if value is None or isinstance(value, (str, bytes)):
+        return False
+    return hasattr(value, "__self__") or hasattr(value, "__func__") or callable(value)
+
+
+def is_broken_title(value):
+    """True when a stored title is a repr rather than a name somebody could have typed."""
+    if value is None:
+        return False
+    if not isinstance(value, str):
+        return True
+    return any(mark in value for mark in BROKEN_TITLE)
+
+
 def clean_title(value, fallback="Timeline", limit=80):
     """Always a plain, usable title string — never a method, never a repr, never empty.
 
     `title` is both a column name and a `str` method, and the two got crossed: values reached
-    the insert as the bound attribute rather than the text, so rows were stored as
-    "<built-in method title of str object at 0x…>" and rendered like that everywhere. A
-    non-string (a dict row, a method, None) is folded away here before it can reach SQLite,
-    which would otherwise refuse to bind it at all.
+    the insert as the bound attribute or the bare descriptor rather than the text, so rows
+    were stored as "<built-in method title of str object at 0x…>" and rendered like that
+    everywhere. A non-string (a dict row, a method, None) is folded away here before it can
+    reach SQLite, which would otherwise refuse to bind it at all.
+
+    This is the choke point: every path that writes a title goes through it, so a method that
+    reaches an insert is normalised on the way in and never stored. The repair pass exists for
+    rows written before that was true.
 
     A broken value keeps the branch marker if it carried one, because the marker is the only
     part of it that meant anything. `fallback` is the caller's name for the row, so the
@@ -242,13 +280,13 @@ def clean_title(value, fallback="Timeline", limit=80):
     """
     if isinstance(value, dict):
         value = value.get("title")
-    if value is not None and hasattr(value, "__self__"):
+    if is_title_method(value):
         value = ""
     if not isinstance(value, str):
         value = "" if value is None else str(value)
 
     value = " ".join(value.split()).strip()
-    if not value or any(mark in value for mark in BROKEN_TITLE):
+    if not value or is_broken_title(value):
         branched = value.endswith("(branch)")
         value = str(fallback)
         if branched and "(branch)" not in value:
@@ -266,10 +304,10 @@ def title_key(value):
     """
     if value is None:
         return ""
-    if hasattr(value, "__self__"):
+    if is_title_method(value):
         return BROKEN_KEY
     key = " ".join(str(value).split()).strip().casefold()
-    if not key or any(mark in key for mark in BROKEN_TITLE):
+    if not key or is_broken_title(key):
         return BROKEN_KEY
     return key
 
@@ -416,61 +454,103 @@ def drop_timeline(conn, timeline_id):
     conn.execute("DELETE FROM timeline WHERE id = ?", (timeline_id,))
 
 
-def repair_titles(conn):
+def _repair_titles(conn, world_id=None):
+    """The sweep itself: collapse empty duplicates, then rename broken titles.
+
+    Scoped to one world when `world_id` is given, and to everything when it is not. Returns
+    (collapsed, renamed).
+    """
+    scope = "WHERE world_id = ?" if world_id is not None else ""
+    args = (world_id,) if world_id is not None else ()
+
+    kept = {}
+    doomed = []
+    for row in conn.execute(
+        f"SELECT id, world_id, title FROM timeline {scope} ORDER BY id", args
+    ).fetchall():
+        group = (row["world_id"], title_key(row["title"]))
+        if group in kept:
+            if not _timeline_turns(conn, row["id"]):
+                doomed.append(row["id"])
+                continue
+        else:
+            kept[group] = row["id"]
+
+    for timeline_id in doomed:
+        drop_timeline(conn, timeline_id)
+    if doomed:
+        log.info("collapsed %d empty duplicate timeline(s): %s",
+                 len(doomed), ", ".join(str(i) for i in doomed))
+
+    renamed = 0
+    for row in conn.execute(f"SELECT id, title FROM timeline {scope}", args).fetchall():
+        fixed = clean_title(row["title"], f"Timeline {row['id']}")
+        if fixed != row["title"]:
+            conn.execute("UPDATE timeline SET title = ? WHERE id = ?", (fixed, row["id"]))
+            renamed += 1
+
+    if world_id is None:
+        scene_rows = conn.execute("SELECT id, title, position FROM scene").fetchall()
+    else:
+        scene_rows = conn.execute(
+            "SELECT s.id, s.title, s.position FROM scene s JOIN timeline t "
+            "ON t.id = s.timeline_id WHERE t.world_id = ?",
+            args,
+        ).fetchall()
+    for row in scene_rows:
+        fixed = clean_title(row["title"], f"Scene {row['position'] + 1}")
+        if fixed != row["title"]:
+            conn.execute("UPDATE scene SET title = ? WHERE id = ?", (fixed, row["id"]))
+            renamed += 1
+
+    return len(doomed), renamed
+
+
+def repair_titles(conn, world_id=None, strict=False):
     """Fold away repeated empty arcs, then rename anything stored as a repr.
 
     The list view broke before it could render a working link or form, so the buttons around
     a card stopped doing what they said and the obvious response — click the thing again —
     made more arcs. The clicks were real, the rows are real, and what is left is a world with
     four copies of nothing in it. Startup is the place to deal with that: it needs no action
-    from the page that was broken, and it happens before anything can be rendered wrong a
-    second time.
+    from the page that was broken.
+
+    **Scoping.** The startup pass is world-wide, but it is only a safety net — repairing a
+    whole install to fix the world you are standing in means every other world changes under
+    you, and the counts describe work you never asked for. `world_id` narrows the pass to one
+    world so the manual call repairs what is on screen and nothing else.
 
     **Collapsing** works per world, on name, treating every broken title as the same name —
     otherwise each broken row would look unique and none of them would ever group. A row is
-    only dropped when it holds zero messages, and the oldest of a group always survives, so a
-    pile of junk reduces to the one arc you actually meant to have. An arc with even a single
-    message in it is never touched, so no prose can be lost to this.
+    only dropped when it holds zero messages, and the oldest of a group always survives. An
+    arc with even a single message in it is never touched, so no prose can be lost to this.
 
     **Renaming** then rewrites whatever still reads as a repr, with the row's own id as the
     fallback — stable, unique inside the world, and a name a person could have typed. Ids are
     never changed, so every link, branch pointer and job that refers to a surviving row keeps
-    working. Only rows that need it are written to, so the pass is idempotent and a healthy
-    database is not rewritten on every boot.
+    working. Only rows that need it are written to, so the pass is idempotent.
 
-    Nothing in here is allowed to block startup: it runs in its own try, because a database
-    that boots without the repair is far better than one that does not boot at all.
+    Nothing in here is allowed to block startup: it swallows its error by default, because a
+    database that boots without the repair is far better than one that does not boot at all.
+    `strict=True` is for the manual route, where there is somebody waiting and an exception is
+    the only way to notice. Returns (collapsed, renamed).
     """
     try:
-        kept = {}
-        doomed = []
-        for row in conn.execute(
-            "SELECT id, world_id, title FROM timeline ORDER BY id"
-        ).fetchall():
-            group = (row["world_id"], title_key(row["title"]))
-            if group in kept:
-                if not _timeline_turns(conn, row["id"]):
-                    doomed.append(row["id"])
-                    continue
-            else:
-                kept[group] = row["id"]
-
-        for timeline_id in doomed:
-            drop_timeline(conn, timeline_id)
-        if doomed:
-            log.info("collapsed %d empty duplicate timeline(s): %s",
-                     len(doomed), ", ".join(str(i) for i in doomed))
-
-        for row in conn.execute("SELECT id, title FROM timeline").fetchall():
-            fixed = clean_title(row["title"], f"Timeline {row['id']}")
-            if fixed != row["title"]:
-                conn.execute("UPDATE timeline SET title = ? WHERE id = ?", (fixed, row["id"]))
-        for row in conn.execute("SELECT id, title, position FROM scene").fetchall():
-            fixed = clean_title(row["title"], f"Scene {row['position'] + 1}")
-            if fixed != row["title"]:
-                conn.execute("UPDATE scene SET title = ? WHERE id = ?", (fixed, row["id"]))
+        collapsed, renamed = _repair_titles(conn, world_id)
     except Exception:
+        if strict:
+            raise
         log.exception("timeline title repair failed — carrying on with what is stored")
+        return 0, 0
+
+    if collapsed or renamed:
+        log.info(
+            "title repair%s collapsed %d, renamed %d",
+            "" if world_id is None else f" on world {world_id}",
+            collapsed,
+            renamed,
+        )
+    return collapsed, renamed
 
 
 def init_db():
