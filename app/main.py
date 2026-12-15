@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import hmac
 import json
 import logging
 import os
@@ -11,17 +13,38 @@ from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
-from starlette.middleware.sessions import SessionMiddleware
 
 from . import cards, crunch, db, llm, speech
 from .prompt import MODE_LABELS, assemble, normalize_mode
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-14-timeline-default"
+BUILD = "2026-12-15-basic-auth-logout"
 
 KINDS = db.KINDS
 
 log = logging.getLogger("uvicorn.error")
+
+# Credentials live in the environment. Basic auth is the whole gate, so there is no user
+# table and no cookie: every request carries the pair or is challenged.
+APP_USER = os.environ.get("APP_USER", "admin")
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "changeme")
+
+REALM = "Dreamloom"
+
+# Bumped by /logout and rendered into the realm. A browser happily replays cached Basic
+# credentials on its own, so the only way to make it ask again is to move to a realm it has
+# no stored pair for. Static on a fresh process, so the very first visitor is not stranded.
+_realm_serial = 0
+
+# When the last logout challenge went out, on the monotonic clock. A challenge alone never
+# terminates: the retry the prompt produces is byte-identical to the request that caused it,
+# so it would be challenged again, with a new realm, forever. This stamp is what tells the
+# two apart. It is a de-duplicator, not a session — it says nothing about who is logged in.
+_logout_at = 0.0
+
+# Long enough to cover typing a password, short enough that a much later visit to /logout is
+# not mistaken for the answer to an old challenge.
+LOGOUT_WINDOW = 60.0
 
 # The server's event loop, captured at startup, plus strong references to the jobs we
 # scheduled on it. Handler threads have no running loop of their own, so nothing here may
@@ -77,6 +100,9 @@ async def lifespan(app):
     # should hit the DB error, not a None loop.
     global _loop
     _loop = asyncio.get_running_loop()
+
+    if APP_PASSWORD == "changeme":
+        log.warning("APP_PASSWORD is still the default 'changeme' — set it in .env")
 
     try:
         db.init_db()
@@ -136,20 +162,85 @@ templates.env.filters["speech"] = speech.parse_message
 templates.env.globals["build"] = BUILD
 
 
-class AuthGate:
+def _realm():
+    """Current protection space. Changes on logout so cached credentials stop applying."""
+    return REALM if not _realm_serial else f"{REALM}-{_realm_serial}"
+
+
+def _credentials(scope):
+    """(user, password) decoded from the Authorization header, or (None, None)."""
+    raw = b""
+    for key, value in scope["headers"]:
+        if key.lower() == b"authorization":
+            raw = value
+            break
+    if not raw:
+        return None, None
+    try:
+        scheme, _, encoded = raw.partition(b" ")
+        if scheme.lower() != b"basic":
+            return None, None
+        decoded = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None, None
+    user, sep, password = decoded.partition(":")
+    if not sep:
+        return None, None
+    return user, password
+
+
+def _matches(user, password):
+    """Constant-time check of both halves. A missing header never matches."""
+    if user is None or password is None:
+        return False
+    user_ok = hmac.compare_digest(user.encode("utf-8"), APP_USER.encode("utf-8"))
+    pass_ok = hmac.compare_digest(password.encode("utf-8"), APP_PASSWORD.encode("utf-8"))
+    return user_ok and pass_ok
+
+
+def _challenge_headers():
+    return {
+        "WWW-Authenticate": f'Basic realm="{_realm()}", charset="UTF-8"',
+        "Cache-Control": "no-store",
+    }
+
+
+class BasicAuth:
+    """HTTP Basic in front of everything but the static files.
+
+    A wrong or missing pair is answered with 401 rather than a redirect, so the browser's own
+    credential prompt does the work and no page needs to render a login form.
+    """
+
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        path = scope["path"]
-        if path.startswith("/login") or path.startswith("/static"):
+        if scope["path"].startswith("/static"):
             return await self.app(scope, receive, send)
-        if not Request(scope).session.get("auth"):
-            response = RedirectResponse("/login", status_code=303)
-            return await response(scope, receive, send)
-        await self.app(scope, receive, send)
+
+        user, password = _credentials(scope)
+        if _matches(user, password):
+            return await self.app(scope, receive, send)
+
+        body = b"Authentication required.\n"
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 401,
+                "headers": [
+                    (k.lower().encode("ascii"), v.encode("ascii"))
+                    for k, v in _challenge_headers().items()
+                ]
+                + [
+                    (b"content-type", b"text/plain; charset=utf-8"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
 
 
 class NoCache:
@@ -168,12 +259,8 @@ class NoCache:
         await self.app(scope, receive, send_wrapper)
 
 
-app.add_middleware(AuthGate)
+app.add_middleware(BasicAuth)
 app.add_middleware(NoCache)
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=os.environ.get("SECRET_KEY", "dev-secret-change-me"),
-)
 
 
 def page(request, name, **ctx):
@@ -494,22 +581,38 @@ def scene_url(world_id, timeline_id, scene_id, job_id=None):
 
 
 @app.get("/login")
-def login_form(request: Request):
-    return page(request, "login.html", error=None)
-
-
-@app.post("/login")
-def login(request: Request, password: str = Form("")):
-    if password != os.environ.get("APP_PASSWORD", "changeme"):
-        return page(request, "login.html", error="Wrong password.")
-    request.session["auth"] = True
+def login_alias():
+    """The login page is gone; old bookmarks land on the world list after the challenge."""
     return RedirectResponse("/", status_code=303)
 
 
-@app.post("/logout")
+@app.get("/logout")
 def logout(request: Request):
-    request.session.clear()
-    return RedirectResponse("/login", status_code=303)
+    """Drop the browser's cached credentials by moving to a new realm.
+
+    Browsers replay Basic credentials for as long as they match the realm, so there is no
+    server-side session to destroy — the challenge has to be reissued under a realm the
+    browser has no stored pair for, and it prompts again.
+
+    A challenge on its own never terminates, though: the retry the prompt produces is the same
+    request, so it is challenged again, with a newer realm, forever. The window is what makes
+    it stop. Inside it the arriving credentials are treated as the answer to the challenge we
+    just issued and the caller is sent back to the world list; outside it, the challenge is
+    (re)issued. Cancelling the prompt leaves the "logged out" page up instead, which is the
+    closest thing to staying logged out that Basic has.
+    """
+    global _realm_serial, _logout_at
+    now = time.monotonic()
+
+    if _logout_at and now - _logout_at < LOGOUT_WINDOW:
+        _logout_at = 0.0
+        return RedirectResponse("/", status_code=303)
+
+    _realm_serial += 1
+    _logout_at = now
+    return templates.TemplateResponse(
+        request, "logout.html", {}, status_code=401, headers=_challenge_headers()
+    )
 
 
 @app.get("/import")

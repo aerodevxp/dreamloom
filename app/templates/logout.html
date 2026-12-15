@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Logged out{% endblock %}
+{% block body %}
+<section class="card narrow">
+  <h1>Logged out</h1>
+  <p class="muted">
+    Your browser has been told to forget the credentials it was replaying. It may ask for them
+    again straight away — cancel that prompt to stay logged out, or fill it in and you land
+    back on the world list.
+  </p>
+  <p><a class="button" href="/">Log back in</a></p>
+  <p class="muted tiny">
+    Tabs that were already open keep their cached pair until they next load a page, so close
+    them if you are stepping away. Nothing is lost: the database is untouched by logging out.
+  </p>
+</section>
+{% endblock %}
