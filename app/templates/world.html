@@ -26,6 +26,10 @@
     <button>New timeline</button>
   </form>
   <p><a href="/worlds/{{ world.id }}/timelines">All timelines, side by side</a></p>
+  <p class="muted tiny">
+    {% if broken %}<strong>{{ broken }} timeline{{ '' if broken == 1 else 's' }} below still read as a broken repr.</strong> {% endif %}
+    <a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a> renames them and collapses empty duplicates in this world — an arc with even one message is renamed, never dropped.
+  </p>
   <ul class="list">
   {% for t in timelines %}
     <li>

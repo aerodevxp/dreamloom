@@ -3,6 +3,7 @@ import logging
 import os
 import sqlite3
 import zlib
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -261,25 +262,43 @@ def is_broken_title(value):
     return any(mark in value for mark in BROKEN_TITLE)
 
 
+def title_of(value):
+    """The title inside a row or mapping, or the value itself for anything else.
+
+    A `sqlite3.Row` is the shape that actually arrives here and it is *not* a dict, so the old
+    `isinstance(value, dict)` never matched it. A Row is also not text and not callable, which
+    means it slipped past both guards and was stringified — and `str(Row)` is the whole tuple
+    repr, not the column. Every other read path went through that same fork, so the fallback
+    "worked" by accident of the repr containing a marker, and lost the branch suffix and any
+    usable name on the way. Unwrapping here is what makes the rest of the function see text.
+    """
+    if isinstance(value, sqlite3.Row):
+        return value["title"] if "title" in value.keys() else ""
+    if isinstance(value, Mapping):
+        return value.get("title")
+    return value
+
+
 def clean_title(value, fallback="Timeline", limit=80):
     """Always a plain, usable title string — never a method, never a repr, never empty.
 
     `title` is both a column name and a `str` method, and the two got crossed: values reached
     the insert as the bound attribute or the bare descriptor rather than the text, so rows
     were stored as "<built-in method title of str object at 0x…>" and rendered like that
-    everywhere. A non-string (a dict row, a method, None) is folded away here before it can
-    reach SQLite, which would otherwise refuse to bind it at all.
+    everywhere. A non-string (a dict row, a Row, a method, None) is folded away here before it
+    can reach SQLite, which would otherwise refuse to bind it at all.
 
-    This is the choke point: every path that writes a title goes through it, so a method that
-    reaches an insert is normalised on the way in and never stored. The repair pass exists for
-    rows written before that was true.
+    This is the choke point: every path that writes a title goes through it, and — because
+    every list view also runs stored titles back through it — every path that *renders* one
+    does too. A row the repair has not reached yet cannot show a repr on a page, which is what
+    makes the repair a tidy-up of the database rather than the only thing standing between a
+    broken row and the screen.
 
     A broken value keeps the branch marker if it carried one, because the marker is the only
     part of it that meant anything. `fallback` is the caller's name for the row, so the
-    replacement is specific ("Timeline 4") rather than a generic word.
+    replacement is specific ("Timeline 47") rather than a generic word.
     """
-    if isinstance(value, dict):
-        value = value.get("title")
+    value = title_of(value)
     if is_title_method(value):
         value = ""
     if not isinstance(value, str):
@@ -310,6 +329,21 @@ def title_key(value):
     if not key or is_broken_title(key):
         return BROKEN_KEY
     return key
+
+
+def broken_titles(conn, world_id):
+    """How many timelines in this world still read as a repr. Zero means the repair held.
+
+    Read back after the pass and put on the page. The repair is a write transaction competing
+    with whatever else is writing — a streaming reply, an import, a cleanup — so it can lose
+    the lock and roll back whole. Without this count that failure is indistinguishable from
+    success, because the titles simply stay as they were and the page no longer says anything
+    either way.
+    """
+    found = conn.execute(
+        "SELECT title FROM timeline WHERE world_id = ?", (world_id,)
+    ).fetchall()
+    return sum(1 for row in found if is_broken_title(row["title"]))
 
 
 def connect():
@@ -512,13 +546,12 @@ def repair_titles(conn, world_id=None, strict=False):
     The list view broke before it could render a working link or form, so the buttons around
     a card stopped doing what they said and the obvious response — click the thing again —
     made more arcs. The clicks were real, the rows are real, and what is left is a world with
-    four copies of nothing in it. Startup is the place to deal with that: it needs no action
-    from the page that was broken.
+    four copies of nothing in it.
 
     **Scoping.** The startup pass is world-wide, but it is only a safety net — repairing a
     whole install to fix the world you are standing in means every other world changes under
-    you, and the counts describe work you never asked for. `world_id` narrows the pass to one
-    world so the manual call repairs what is on screen and nothing else.
+    you. `world_id` narrows the pass to one world so the manual call repairs what is on screen
+    and nothing else.
 
     **Collapsing** works per world, on name, treating every broken title as the same name —
     otherwise each broken row would look unique and none of them would ever group. A row is
@@ -528,7 +561,14 @@ def repair_titles(conn, world_id=None, strict=False):
     **Renaming** then rewrites whatever still reads as a repr, with the row's own id as the
     fallback — stable, unique inside the world, and a name a person could have typed. Ids are
     never changed, so every link, branch pointer and job that refers to a surviving row keeps
-    working. Only rows that need it are written to, so the pass is idempotent.
+    working.
+
+    **This is one transaction, and it can lose the lock.** The pass competes with whatever
+    else is writing — a reply still streaming into a scene, an import, a cleanup sweep — so it
+    can exhaust `busy_timeout` and roll back whole. That is safe but invisible: the titles sit
+    there unchanged and the caller has nothing to report. `broken_titles()` run after it is
+    what turns that into a fact on the page, and it stays idempotent so simply running it
+    again is the remedy.
 
     Nothing in here is allowed to block startup: it swallows its error by default, because a
     database that boots without the repair is far better than one that does not boot at all.
@@ -1173,10 +1213,15 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
     the branch point. Later scenes stay behind with the original. Each scene carries its own
     point of view, timeframe, brief, opening, state and agenda provenance, so the fork reads
     as the same arc that took a different turn.
+
+    The two names fall back to the rows' own **ids**, not to the words "Timeline" and "Scene".
+    A broken parent title used to become the bare word for every branch off it, so a fork of
+    one was indistinguishable by name from a fork of any other — and the suffix can only
+    disambiguate what precedes it if that part differs.
     """
     title = (
-        f"{clean_title(timeline['title'], 'Timeline')} → "
-        f"{clean_title(scene['title'], 'Scene')} (branch)"
+        f"{clean_title(timeline['title'], f'Timeline {timeline["id"]}')} → "
+        f"{clean_title(scene['title'], f'Scene {scene["id"]}')} (branch)"
     )[:120]
     cur = conn.execute(
         "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, agenda_ai, "
@@ -1225,8 +1270,12 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
 
 
 def branch_timeline(conn, world_id, timeline):
-    """Fork a whole timeline: every transcript, point of view, opening and scene state copied."""
-    title = (clean_title(timeline["title"], "Timeline") + " (branch)")[:100]
+    """Fork a whole timeline: every transcript, point of view, opening and scene state copied.
+
+    The "(branch)" suffix is appended after the base name, and the base name falls back to the
+    timeline's id so two forks of two broken parents stay distinguishable.
+    """
+    title = (clean_title(timeline["title"], f"Timeline {timeline['id']}") + " (branch)")[:100]
     cur = conn.execute(
         "INSERT INTO timeline (world_id, parent_id, title, location, time, agenda, agenda_ai, "
         "mode, player, state_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

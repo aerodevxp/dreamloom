@@ -26,7 +26,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-repair-route-order"
+BUILD = "2026-12-15-repair-visible"
 
 KINDS = db.KINDS
 
@@ -342,6 +342,26 @@ def job_or_404(conn, job_id):
     return job
 
 
+def label_timeline(timeline):
+    """Give a timeline dict a title safe to print. Mutates and returns it.
+
+    Every view that renders a title runs it through here, so a row the repair has not reached
+    yet still draws as "Timeline 47" instead of its stored repr. That is what makes the repair
+    a database tidy-up rather than the only thing between a broken row and the screen — and it
+    is why a failed pass no longer *looks* like the feature being broken.
+    """
+    timeline["title"] = db.clean_title(timeline["title"], f"Timeline {timeline['id']}")
+    return timeline
+
+
+def label_scene(scene):
+    """Give a scene dict a title safe to print, by the same rule as label_timeline()."""
+    scene["title"] = db.clean_title(
+        scene["title"], f"Scene {scene.get('position', 0) + 1}"
+    )
+    return scene
+
+
 def world_timelines(conn, world_id):
     """Every timeline of a world, each carrying its scenes in story order.
 
@@ -353,6 +373,9 @@ def world_timelines(conn, world_id):
     `location`/`time`/`agenda` on the timeline row are the mirror of the last state written in
     any of its scenes; they are shown as a summary only, and the scene is what the prompt reads.
     `agenda_ai` rides along so the card can blur an agenda the model invented.
+
+    Titles are normalised on the way out — see label_timeline() — so this view cannot show a
+    stored repr on either a card or a scene line, whether or not the repair has run.
 
     Shared by the overlay panel and the standalone page so the two can never show different
     things.
@@ -367,6 +390,7 @@ def world_timelines(conn, world_id):
         )
     )
     for t in found:
+        label_timeline(t)
         t["scenes"] = db.rows(
             conn.execute(
                 "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.brief, "
@@ -376,8 +400,10 @@ def world_timelines(conn, world_id):
                 (t["id"],),
             )
         )
+        for s in t["scenes"]:
+            label_scene(s)
         t["latest_id"] = t["scenes"][-1]["id"] if t["scenes"] else None
-    return t
+    return found
 
 
 def running_import(conn, world_id):
@@ -820,6 +846,9 @@ def index(request: Request):
                 "ORDER BY s.created DESC LIMIT 5"
             )
         )
+    for s in recent:
+        label_scene(s)
+        s["timeline_title"] = db.clean_title(s["timeline_title"], f"Timeline {s['timeline_id']}")
     return page(request, "worlds.html", worlds=worlds, recent=recent, error=None)
 
 
@@ -1342,9 +1371,9 @@ def world_detail(
     missed and the panel is re-rendered open with the reason on it, `typed` carried along so
     the box keeps what was actually entered.
 
-    The timeline-title repair lives on the timeline views now and reports nothing here; it
-    lands the caller on this page because this is where the titles are listed and where the
-    delete buttons are.
+    The timeline list is labelled on the way out and reports how many titles here still read
+    as a repr, with the fix beside it: this is the page the repair lands back on, so a pass
+    that could not get the lock is visible here rather than silent.
 
     A timeline link here opens the arc, not its newest scene: the arcs are the map, and
     resuming is a choice made from the arc rather than one made for you.
@@ -1357,6 +1386,7 @@ def world_detail(
         world = world_or_404(conn, world_id)
         entities = db.entities(conn, world_id)
         colors = db.cast_colors(conn, world_id)
+        broken = db.broken_titles(conn, world_id)
         timelines = db.rows(
             conn.execute(
                 "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
@@ -1379,6 +1409,9 @@ def world_detail(
                     merged = int(answered.get("merged") or 0)
                     dropped = int(answered.get("dropped") or 0)
 
+    for t in timelines:
+        label_timeline(t)
+
     return page(
         request,
         "world.html",
@@ -1386,6 +1419,7 @@ def world_detail(
         entities=entities,
         colors=colors,
         timelines=timelines,
+        broken=broken,
         merged=merged,
         dropped=dropped,
         failure=failure,
@@ -1642,7 +1676,7 @@ def timeline_panel(request: Request, world_id: int):
     Every timeline opens onto its scenes here rather than onto a resume link, so picking a
     world shows the arcs and picking an arc shows the order of its scenes. The standalone page
     and this share world_timelines(), so the sheet is never a different set of facts than the
-    page it stands in for.
+    page it stands in for — including the labelled titles.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -1651,16 +1685,41 @@ def timeline_panel(request: Request, world_id: int):
 
 
 @app.get("/worlds/{world_id}/timelines")
-def timeline_overview(request: Request, world_id: int):
+def timeline_overview(
+    request: Request,
+    world_id: int,
+    collapsed: int = 0,
+    renamed: int = 0,
+    broken: int = 0,
+    repair_error: str = "",
+):
     """Every arc in the world with its scenes laid out in order, newest arc first.
 
     The standalone twin of the overlay panel: reached by middle-click, by ctrl-click, by a
     reload while the sheet is up, or with JS off. It carries a link back into the overlay.
+
+    It is also where the title repair lands and where its result is read back, because this is
+    the page that shows the titles: `collapsed` and `renamed` are the pass's counts, `broken`
+    is how many titles still read as a repr after it (non-zero means it lost the write lock or
+    missed a row) and `repair_error` is why it failed outright.
+
+    The redirect used to come back to the world page, which by then had no repair section on
+    it, so every outcome — success, partial, failure — was indistinguishable from nothing
+    having happened.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timelines = world_timelines(conn, world_id)
-    return page(request, "timelines.html", world=world, timelines=timelines)
+    return page(
+        request,
+        "timelines.html",
+        world=world,
+        timelines=timelines,
+        collapsed=collapsed,
+        renamed=renamed,
+        broken=broken,
+        repair_error=repair_error[:300],
+    )
 
 
 @app.get("/worlds/{world_id}/timelines/repair")
@@ -1671,31 +1730,41 @@ def repair_titles(world_id: int):
     `/worlds/{world_id}/timelines/{timeline_id}` never sees the request: "repair" goes to the
     int converter and comes back as
     `int_parsing — Input should be a valid integer, unable to parse string as an integer`
-    without ever reaching a handler. That — not a missing route — is why the link looked
-    dead. This one is declared first, so it wins.
+    without ever reaching a handler. This one is declared first, so it wins.
 
     A plain GET, because the pass is idempotent and cannot cost prose: it only drops timelines
     holding zero messages and only rewrites titles that are already a repr. Two clicks, a
-    refresh or a prefetch all land on the same result. No confirmation gate either; it is
-    cheap and it puts the titles back on the page.
+    refresh or a prefetch all land on the same result.
+
+    **It is a write, and writes lose.** A reply streaming into a scene, an import or a cleanup
+    sweep all hold the SQLite write lock; once `busy_timeout` expires the whole pass rolls back
+    and the titles are untouched. That always looked like success, because the redirect went to
+    a page with no repair section on it. So the count of titles still broken is read back
+    inside the same session and carried to the page, and a raised pass carries its reason
+    there too — a failure now says so, with the remedy, instead of quietly doing nothing.
 
     Scoped to one world so repairing what is on screen cannot change anything under you
-    elsewhere. `strict=True` makes a failure raise instead of being logged and swallowed, so
-    the except below can notice; because the pass is one transaction, a failure rolls back
-    whole and leaves the world exactly as it was.
+    elsewhere. `strict=True` makes the failure raise so it can be caught; because the pass is
+    one transaction, the rollback also means a failed pass changes nothing at all.
     """
     try:
         with db.session() as conn:
             world_or_404(conn, world_id)
             collapsed, renamed = db.repair_titles(conn, world_id, strict=True)
+            broken = db.broken_titles(conn, world_id)
     except HTTPException:
         raise
-    except Exception:
+    except Exception as exc:
         log.exception("repair failed on world %s", world_id)
-        return RedirectResponse(f"/worlds/{world_id}", status_code=303)
-    log.info("repaired titles on world %s: collapsed %d, renamed %d",
-             world_id, collapsed, renamed)
-    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+        return RedirectResponse(
+            f"/worlds/{world_id}/timelines?repair_error={quote(reason(exc))}", status_code=303
+        )
+    log.info("repaired titles on world %s: collapsed %d, renamed %d, %d still broken",
+             world_id, collapsed, renamed, broken)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines?collapsed={collapsed}&renamed={renamed}&broken={broken}",
+        status_code=303,
+    )
 
 
 @app.get("/worlds/{world_id}/timelines/{timeline_id}")
@@ -1712,6 +1781,9 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
                 (timeline_id,),
             )
         )
+    label_timeline(timeline)
+    for s in scenes:
+        label_scene(s)
     return page(
         request,
         "timeline.html",
@@ -1742,6 +1814,7 @@ def scene_draft_page(request: Request, world_id: int, job_id: int):
         if job["world_id"] != world_id or job["kind"] != "scene" or not job["timeline_id"]:
             raise HTTPException(404)
         timeline = timeline_or_404(conn, world_id, job["timeline_id"])
+    label_timeline(timeline)
 
     if job["status"] == "done" and job["scene_id"]:
         return RedirectResponse(
@@ -1883,6 +1956,8 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, trip:
         cast = db.cast(conn, world_id)
         if scene["player"] and scene["player"] not in cast:
             cast.insert(0, scene["player"])
+    label_timeline(timeline)
+    label_scene(scene)
     return page(
         request,
         "chat.html",

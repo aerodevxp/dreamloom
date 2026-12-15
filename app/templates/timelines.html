@@ -3,6 +3,24 @@
 {% block body %}
 <p class="crumbs"><a href="/">← All worlds</a> · <a href="/worlds/{{ world.id }}">{{ world.name }}</a></p>
 <h1>All timelines</h1>
+
+<section class="card" id="repair">
+  <h2>Fix timeline titles</h2>
+  {% if repair_error %}
+    <p class="error">Nothing was changed — {{ repair_error }}</p>
+    <p class="muted tiny">The pass runs as one transaction, so a failure rolls back whole and the world is exactly as it was. It loses the database's write lock if something else is writing at the same moment: a reply still streaming in a scene, an import, a cleanup sweep. Wait for that to finish and run it again.</p>
+  {% elif collapsed or renamed %}
+    <p class="ok">Renamed {{ renamed }} title{{ '' if renamed == 1 else 's' }} and collapsed {{ collapsed }} empty duplicate{{ '' if collapsed == 1 else 's' }}.</p>
+    {% if broken %}
+      <p class="error">{{ broken }} timeline{{ '' if broken == 1 else 's' }} here still read as a broken repr — something took the write lock mid-pass. Nothing was half-done, so just run it again.</p>
+    {% else %}
+      <p class="muted tiny">Nothing in this world still reads as a repr.</p>
+    {% endif %}
+  {% endif %}
+  <p class="muted tiny">Collapses duplicate timelines that hold no messages and rewrites titles stored as a broken repr, in this world only. A timeline with even one message in it is renamed, never dropped, so no prose is lost. Safe to run twice.</p>
+  <p><a class="button ghost" href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a></p>
+</section>
+
 <p class="muted">Every arc in this world, its scenes laid out in order. You continue in a scene, not in a timeline on its own — branching a scene forks a new timeline from that point, so a divergence sits next to the arc it came from instead of hiding inside it.</p>
 <p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. An agenda the model invented is blurred until you open it. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place.</p>
 
@@ -47,6 +65,13 @@
     <input name="brief" placeholder="What happens? (blank = the AI decides)" aria-label="Scene brief">
     <button class="ghost">New scene</button>
   </form>
+
+  <div class="inline row-tools">
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
+          onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
+      <button class="link">delete timeline</button>
+    </form>
+  </div>
 </section>
 {% else %}
 <p class="muted">This world has no timelines yet. <a href="/worlds/{{ world.id }}">Start one from the world page</a>.</p>
