@@ -84,7 +84,7 @@
 <div class="dock">
   <div class="dock-inner">
     <form class="composer" id="composer" method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/message">
-      <textarea name="content" rows="2" placeholder="Write… (empty box + Send asks for a reply)" {% if not pending %}autofocus{% endif %}></textarea>
+      <textarea name="content" rows="1" placeholder="Write… (empty box + Send asks for a reply)" {% if not pending %}autofocus{% endif %}></textarea>
     </form>
 
     <details class="pov{% if playing %} playing{% endif %}">
@@ -145,11 +145,14 @@
   </div>
 </div>
 
-<aside class="drawer" id="drawer">
-  <button type="button" class="ghost close" id="drawer-close">✕ Close</button>
+<aside class="drawer" id="drawer" aria-label="Scene settings">
+  <div class="drawer-head">
+    <h2>Scene settings</h2>
+    <button type="button" class="ghost close" id="drawer-close" aria-label="Close settings">✕</button>
+  </div>
 
-  <section>
-    <h2>Scene timeframe</h2>
+  <section class="drawer-block">
+    <h3>Timeframe</h3>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/when" class="when-row">
       <input name="when" value="{{ scene.when_at }}" required
              placeholder="When does this happen?" aria-label="Scene timeframe" autocomplete="off">
@@ -158,8 +161,8 @@
     <p class="muted tiny">The moment this scene happens — a date, a time of day, an elapsed mark. The model advances it as the scene moves and is told to keep it current; set it here to overrule that.</p>
   </section>
 
-  <section>
-    <h2>Clock</h2>
+  <section class="drawer-block">
+    <h3>Clock</h3>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/opened" class="when-row">
       <input name="opened" value="{{ scene.opened_at }}" required
              placeholder="Weekday, date and time it opened" aria-label="Scene opening stamp" autocomplete="off">
@@ -168,8 +171,8 @@
     <p class="muted tiny">The moment the scene opened, as a weekday, a date and a clock time. It is fixed — the current clock <strong>{{ scene.time or 'unset' }}</strong> started here and moves on from it. The model advances the current clock and never rewrites this.</p>
   </section>
 
-  <section>
-    <h2>Scene brief</h2>
+  <section class="drawer-block">
+    <h3>Scene brief</h3>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/brief" class="grid">
       <textarea name="brief" rows="3" placeholder="What do you want to happen here?">{{ scene.brief }}</textarea>
       <button class="ghost">Save brief</button>
@@ -177,8 +180,8 @@
     <p class="muted tiny">The point of this scene. The model is steered by it every turn without being held to it as a script. Clear it to let the scene drift.</p>
   </section>
 
-  <section>
-    <h2>Scene state</h2>
+  <section class="drawer-block">
+    <h3>Scene state</h3>
     {% if scene.agenda and scene.agenda_ai %}
       <details class="spoiler">
         <summary>Generated agenda — reveal</summary>
@@ -195,8 +198,8 @@
     <p class="muted tiny">This scene's own state, not the timeline's: two scenes at different moments keep different places, clocks and agendas, and editing one never touches the other. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model. <code>Time</code> is the live clock — weekday, date and hour, narrowing to a span once the scene runs long; the opening stamp above is the fixed start.</p>
   </section>
 
-  <section>
-    <h2>Scene</h2>
+  <section class="drawer-block">
+    <h3>Scene</h3>
     <div class="grid">
       {% if not pending %}
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
@@ -217,8 +220,8 @@
     </div>
   </section>
 
-  <section>
-    <h2>Cast</h2>
+  <section class="drawer-block">
+    <h3>Cast</h3>
     {% if cast %}
       <p class="muted tiny">Each of these has a fixed colour of its own, set once for this world; their quoted lines use it. The model narrates as <code>[narrator]</code> around them.</p>
       <ul class="list">
@@ -234,8 +237,8 @@
     {% endif %}
   </section>
 
-  <section>
-    <h2>World entities ({{ entities|length }})</h2>
+  <section class="drawer-block">
+    <h3>World entities ({{ entities|length }})</h3>
     <ul class="list">
     {% for e in entities %}
       <li><span class="muted">{{ e.kind }}</span> <strong>{{ e.name }}</strong> — {{ e.content }}</li>
