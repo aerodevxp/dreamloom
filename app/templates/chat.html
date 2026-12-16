@@ -193,7 +193,7 @@
              placeholder="When does this happen?" aria-label="Scene timeframe" autocomplete="off">
       <button class="ghost">Set</button>
     </form>
-    <p class="muted tiny">The moment this scene happens — a date, a time of day, an elapsed mark. The model advances it as the scene moves and is told to keep it current; set it here to overrule that.</p>
+    <p class="muted tiny">The moment this scene happens — a date, a time of day, an elapsed mark. The model advances it as the scene moves and is told to keep it current; set it here to overrule that. The clock follows: a day typed here is the day the scene's clock and opening stamp move to, so the two never disagree.</p>
   </section>
 
   <section class="drawer-block">
@@ -203,7 +203,7 @@
              placeholder="Weekday, date and time it opened" aria-label="Scene opening stamp" autocomplete="off">
       <button class="ghost">Set</button>
     </form>
-    <p class="muted tiny">The moment the scene opened, as a weekday, a date and a clock time. It is fixed — the current clock <strong>{{ scene.time or 'unset' }}</strong> started here and moves on from it. The model advances the current clock and never rewrites this.</p>
+    <p class="muted tiny">The moment the scene opened, as a weekday, a date and a clock time. It is fixed — the current clock <strong>{{ scene.time or 'unset' }}</strong> started here and moves on from it. The model advances the current clock and never rewrites this. Correcting the date here takes the timeframe's day with it.</p>
   </section>
 
   <section class="drawer-block">
@@ -229,7 +229,7 @@
       </details>
       <button>Update state</button>
     </form>
-    <p class="muted tiny">This scene's own state, not the timeline's: two scenes at different moments keep different places, clocks and agendas, and editing one never touches the other. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model. <code>Time</code> is the live clock — weekday, date and hour, narrowing to a span once the scene runs long; the opening stamp above is the fixed start.</p>
+    <p class="muted tiny">This scene's own state, not the timeline's: two scenes at different moments keep different places, clocks and agendas, and editing one never touches the other. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model. <code>Time</code> is the live clock — weekday, date and hour, narrowing to a span once the scene runs long; the opening stamp above is the fixed start, and a time put in a new year pulls the timeframe onto that day.</p>
   </section>
 
   <section class="drawer-block">

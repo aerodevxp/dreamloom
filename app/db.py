@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import sqlite3
 import zlib
 from collections.abc import Mapping
@@ -41,6 +42,10 @@ BROKEN_TITLE = (
 # Stands in for a broken title when grouping duplicates, so every broken row in a world is
 # seen as the same name instead of each becoming unique. NUL cannot appear in a typed title.
 BROKEN_KEY = "\x00broken"
+
+# A four-digit year, used only to tell whether a timeframe and a clock are talking about the
+# same era. Anything narrower is not a contract worth enforcing.
+YEAR = re.compile(r"\b\d{4}\b")
 
 KIND_ALIASES = {
     "place": "location",
@@ -362,6 +367,40 @@ def broken_titles(conn, world_id):
         "SELECT title FROM timeline WHERE world_id = ?", (world_id,)
     ).fetchall()
     return sum(1 for row in found if is_broken_title(row["title"]))
+
+
+def same_year(a, b):
+    """Whether two stamps agree about the year, or whether either is silent on it.
+
+    A silence is not a disagreement: "mid-afternoon" and "later that same day" carry no year
+    and must not be rewritten just for lacking one. Only two stated years that differ are a
+    contradiction, and that is the contradiction worth repairing — a scene listed years away
+    from its own clock reads as two different scenes.
+    """
+    first = YEAR.search(str(a or ""))
+    second = YEAR.search(str(b or ""))
+    if first is None or second is None:
+        return True
+    return first.group(0) == second.group(0)
+
+
+def day_of(value):
+    """The calendar part of a stamp: everything before the clock, trimmed and capped.
+
+    A timeframe and a clock are one moment at two grains, so the timeframe *is* the clock's
+    own day. The stamps put the clock after a comma — "Tuesday 2026-03-12, mid-afternoon" —
+    and a stamp with no comma is already all calendar.
+    """
+    text = " ".join(str(value or "").split())
+    day = text.split(",", 1)[0].strip() or text
+    return day[:80]
+
+
+def move_day(stamp, day):
+    """Put `day` in front of a stamp's own clock part, keeping that part when it has one."""
+    _, _, clock = str(stamp or "").partition(",")
+    clock = clock.strip()
+    return f"{day}, {clock}" if clock else day
 
 
 def connect():
@@ -934,7 +973,7 @@ def pending_thumb(conn, world_id, target, row_id):
     return None
 
 
-def set_state(conn, scene_id, location, time, agenda, agenda_ai=1):
+def set_state(conn, scene_id, location, time, agenda, agenda_ai=1, when_at=None):
     """Write one scene's state and stamp when it happened.
 
     The state lives on the scene, not the timeline, because it is a function of time: a scene
@@ -943,6 +982,14 @@ def set_state(conn, scene_id, location, time, agenda, agenda_ai=1):
     cadence the model can be held to, because turns_since_state() measures against it. Both
     the model (mid-generation) and the player (by hand) go through here, so a manual override
     resets the clock instead of being immediately overwritten.
+
+    **The timeframe is written here too, and reconciled with the clock.** The two are one
+    moment at two grains, but they arrive as separate arguments and a model contradicts itself
+    across them freely — which is how a scene ends up listed years away from its own clock.
+    The clock is the detailed fact, so it wins: an explicit `when_at` that disagrees about the
+    year is replaced by the clock's own day, and when nothing is passed the stored timeframe
+    is kept unless it has drifted the same way. Anything vaguer than a year is left exactly as
+    written, because "later that afternoon" and "mid-afternoon" are not a contradiction.
 
     `agenda_ai` marks the agenda as the model's guess rather than the player's instruction.
     The agenda is what is *meant* to happen, so a generated one is spoilery and the UI blurs
@@ -956,19 +1003,27 @@ def set_state(conn, scene_id, location, time, agenda, agenda_ai=1):
     mirror for the list views and the seed for the next scene — the prompt reads the scene —
     so a stale mirror costs a misleading line on a card, while a stale scene would cost prose.
     """
-    scene = one(conn.execute("SELECT timeline_id FROM scene WHERE id = ?", (scene_id,)))
+    scene = one(
+        conn.execute("SELECT timeline_id, when_at FROM scene WHERE id = ?", (scene_id,))
+    )
     if scene is None:
         return
+
+    clock = str(time or "").strip()
+    when = str(when_at or "").strip() or (scene.get("when_at") or "")
+    if not same_year(when, clock):
+        when = day_of(clock)
+
     values = (
         str(location or "").strip(),
-        str(time or "").strip(),
+        clock,
         str(agenda or "").strip(),
         1 if agenda_ai else 0,
     )
     conn.execute(
-        "UPDATE scene SET location = ?, time = ?, agenda = ?, agenda_ai = ?, "
+        "UPDATE scene SET location = ?, time = ?, agenda = ?, agenda_ai = ?, when_at = ?, "
         "state_at = datetime('now') WHERE id = ?",
-        values + (scene_id,),
+        values + (when.strip(), scene_id),
     )
     conn.execute(
         "UPDATE timeline SET location = ?, time = ?, agenda = ?, agenda_ai = ? WHERE id = ?",
@@ -981,10 +1036,19 @@ def set_scene_opened(conn, scene_id, opened_at):
 
     The scene's clock begins here and `time` drifts away from it, so this is only ever written
     on creation and by a hand correction — never by the model mid-scene.
+
+    A corrected opening that lands in another year takes the timeframe's day with it, since
+    the two describe the same moment and leaving the timeframe behind would reintroduce the
+    contradiction this is meant to remove. Only the day is touched; the timeframe keeps its
+    own wording.
     """
-    conn.execute(
-        "UPDATE scene SET opened_at = ? WHERE id = ?", (str(opened_at or "").strip(), scene_id)
-    )
+    opened = str(opened_at or "").strip()
+    conn.execute("UPDATE scene SET opened_at = ? WHERE id = ?", (opened, scene_id))
+    row = one(conn.execute("SELECT when_at FROM scene WHERE id = ?", (scene_id,)))
+    if row is not None and not same_year(row.get("when_at"), opened):
+        conn.execute(
+            "UPDATE scene SET when_at = ? WHERE id = ?", (day_of(opened), scene_id)
+        )
 
 
 def set_scene_when(conn, scene_id, when_at, stamp=True):
@@ -994,10 +1058,20 @@ def set_scene_when(conn, scene_id, when_at, stamp=True):
     default this also restamps the scene — otherwise the very turn after you typed a date by
     hand would be told the state is overdue. `stamp=False` is for the model, which is already
     inside a turn that stamped the scene when it moved the rest of the state.
+
+    This is the hand-overrule, so a timeframe in a different year than the scene's clock *is*
+    the correction rather than the mistake: the opening and the clock both move onto the new
+    day, each keeping its own time of day. Nothing is moved for a difference finer than that.
     """
-    conn.execute(
-        "UPDATE scene SET when_at = ? WHERE id = ?", (str(when_at or "").strip(), scene_id)
-    )
+    when = str(when_at or "").strip()
+    row = one(conn.execute("SELECT opened_at, time FROM scene WHERE id = ?", (scene_id,)))
+    if row is not None and not same_year(row.get("time"), when):
+        day = day_of(when)
+        conn.execute(
+            "UPDATE scene SET opened_at = ?, time = ? WHERE id = ?",
+            (move_day(row.get("opened_at"), day), move_day(row.get("time"), day), scene_id),
+        )
+    conn.execute("UPDATE scene SET when_at = ? WHERE id = ?", (when, scene_id))
     if stamp:
         conn.execute("UPDATE scene SET state_at = datetime('now') WHERE id = ?", (scene_id,))
 
@@ -1158,6 +1232,14 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
     one out of the model passes it in and it wins. It is a fixed fact once written; the clock
     in `time` is seeded from it and moves on from there.
 
+    **The timeframe and the opening are reconciled here.** They arrive as separate arguments,
+    which means a model can place a scene in one year and open it in another — and the pair
+    then survives into the row, into every scene copied from it and onto the page, where the
+    two are printed side by side and read as two different scenes. This is the single point
+    every creation path passes through, so the repair happens at the end of this function:
+    when the two disagree about the year, the timeframe is re-derived from the opening's day.
+    Anything vaguer than a year is left alone.
+
     The state is inherited too, from the scene before it and then from the timeline's mirror.
     A new scene starts where the last one left off rather than at "nowhere, no time": it is a
     continuation, and the model refines the copy on its first turn. Callers with a planned
@@ -1231,6 +1313,10 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
         opened_at = f"{date.today().strftime('%A')} {date.today().isoformat()}"
     if not (time or "").strip():
         time = opened_at
+
+    # The clock is the detailed fact, so it is believed over a timeframe that contradicts it.
+    if not same_year(when_at, opened_at):
+        when_at = day_of(opened_at)
 
     cur = conn.execute(
         "INSERT INTO scene (timeline_id, position, title, summary, brief, mode, player, when_at, "

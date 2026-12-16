@@ -26,7 +26,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-16-settings"
+BUILD = "2026-12-16-when"
 
 KINDS = db.KINDS
 
@@ -488,10 +488,10 @@ def make_state(scene_id):
     """Apply the model's state updates to this scene.
 
     Like make_lookup this runs mid-generation, so it opens its own connection. db.set_state
-    stamps the scene, which is what the update cadence is measured against; the scene's
-    timeframe rides along on the same call, because it is part of that state and a scene the
-    model has moved in time has to say so. `stamp=False` there — set_state has just stamped
-    the turn, so restamping would be redundant.
+    stamps the scene, which is what the update cadence is measured against, and takes the
+    scene's timeframe on the same call — the timeframe and the clock are one moment at two
+    grains, so they are written together and reconciled against each other rather than
+    through a second write that could contradict what was just stored.
 
     `agenda_ai` is left at its model default of True: a write from mid-generation means the
     model wrote the agenda, which is exactly the case the UI blurs. The opening stamp is
@@ -509,10 +509,8 @@ def make_state(scene_id):
                 args.get("location"),
                 args.get("time"),
                 args.get("agenda"),
+                when_at=args.get("when"),
             )
-            when = (args.get("when") or "").strip()
-            if when:
-                db.set_scene_when(conn, scene_id, when, stamp=False)
         return "Scene state recorded."
 
     return apply
@@ -1021,6 +1019,10 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
 
     The agenda is planned even though it is spoilery, and flagged as generated so the UI can
     blur it. The clock is seeded from the opening stamp; after that only `time` moves.
+
+    The timeframe and the opening are asked for separately, so the model can place one in a
+    different year than the other. `add_scene` repairs that pair on the way in — the clock is
+    the detailed fact — so a draft cannot store a scene listed years away from its own clock.
 
     The scene it follows is recapped before the model is asked to place this one: the sibling
     line in the prompt is built from that summary, and a new scene opening on "not written up
@@ -2032,6 +2034,11 @@ def update_when(
     The agent keeps it current by itself; this is the overrule, for a date it got wrong or a
     scene created before the field existed. db.set_scene_when restamps the scene so the turn
     after a manual fix is not immediately told its state is overdue.
+
+    This is the one place a different year is a correction rather than a mistake, so the
+    opening and the clock move onto the new day with it — leaving the clock behind would show
+    the scene happening years before its own `now`, which is exactly what is being fixed. Each
+    keeps its own time of day.
     """
     when = when.strip()
     with db.session() as conn:
@@ -2053,7 +2060,9 @@ def update_opened(
     """Hand-correct the scene's opening stamp.
 
     The one state field the model never rewrites, so this is the only way it can be wrong and
-    stay wrong. It is expected to carry a weekday, a date and a clock time.
+    stay wrong. It is expected to carry a weekday, a date and a clock time — and db.
+    set_scene_opened takes the timeframe's day with it when the correction lands in another
+    year, so the pair cannot be left split by the fix meant to repair it.
     """
     opened = opened.strip()
     with db.session() as conn:
@@ -2096,6 +2105,9 @@ def update_state(
     happens: two scenes days apart cannot share a location or a clock. Goes through
     db.set_state, so the stamp resets and the model is not immediately told the state is
     overdue after you have just written it yourself.
+
+    The form carries no timeframe box, so the stored one is passed through untouched unless
+    the new clock lands in another year — db.set_state repairs that itself, from the clock.
 
     `agenda_ai=0` on the way through: an agenda you typed is yours, so it stops being blurred.
     """
@@ -2316,7 +2328,8 @@ def create_scene(
     With all three typed there is nothing to invent and the scene is written at once, but its
     state is still stamped from what it inherited — a new scene is never stateless — and the
     scene before it is recapped in the background so the sibling line is there for the first
-    reply.
+    reply. `suggest_opened` anchors the opening on the typed timeframe, and db.add_scene
+    reconciles the pair, so the two cannot land in different years.
     """
     title = title.strip()
     when = when.strip()

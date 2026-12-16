@@ -29,6 +29,13 @@ MODE_DIRECTIVES = {
     ),
 }
 
+# Where in a stamp to look for the date to anchor on. A leading `YYYY-MM-DD` is the exact
+# shape the fallbacks write themselves, but a stamp that reached here from a model or a hand
+# edit is more likely to carry the date inside prose — "Tuesday 2026-03-12, mid-afternoon" —
+# and only looking at the front made those fall straight through to today's real date. That
+# is a whole wrong era, not a wrong afternoon, so the date is searched for anywhere.
+STAMPED = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+
 # Used only when a scene is created with the timeframe box left blank. The list is about
 # moving the story along without claiming detail the world may not own.
 WHEN_FALLBACKS = [
@@ -86,21 +93,31 @@ def normalize_mode(mode):
     return mode if mode in MODE_DIRECTIVES else "narrator"
 
 
+def _stamped(previous):
+    """The date inside a stamp, or None. Searched for anywhere, not just at the front."""
+    match = STAMPED.search((previous or "").strip())
+    if not match:
+        return None
+    try:
+        return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    except ValueError:
+        return None
+
+
 def suggest_when(previous):
     """A plausible next timeframe, when the scene form was left blank.
 
     A real date is pushed forward by a random one to two weeks so it stays ordered without
     being exact; anything else falls back to a stock phrase. Either way the new scene lands
     *after* the one before it, which is what keeps the rail a chronology.
+
+    The date is looked for anywhere in the previous stamp, because the thing being anchored is
+    an era: a scene that fell back to today's real date when the world was ten years on would
+    be off by a decade rather than by an afternoon.
     """
-    match = re.match(r"(\d{4})-(\d{2})-(\d{2})", (previous or "").strip())
-    if match:
-        try:
-            base = date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
-        except ValueError:
-            base = None
-        if base:
-            return (base + timedelta(days=random.randint(1, 14))).isoformat()
+    base = _stamped(previous)
+    if base:
+        return (base + timedelta(days=random.randint(1, 14))).isoformat()
     return random.choice(WHEN_FALLBACKS)
 
 
@@ -108,16 +125,11 @@ def suggest_opened(previous):
     """A concrete opening stamp — weekday, date, clock — when nothing better is available.
 
     The clock a scene runs on has to start somewhere and has to carry a calendar, so a failed
-    or skipped model call cannot leave the start blank or vague. A date in `previous` is the
-    anchor to move forward from; anything else anchors on today.
+    or skipped model call cannot leave the start blank or vague. A date anywhere in `previous`
+    is the anchor to move forward from; anything else anchors on today, which is only right
+    for a world running on the real calendar.
     """
-    match = re.match(r"(\d{4})-(\d{2})-(\d{2})", (previous or "").strip())
-    base = None
-    if match:
-        try:
-            base = date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
-        except ValueError:
-            base = None
+    base = _stamped(previous)
     if base is None:
         base = date.today()
     stamp = base + timedelta(days=random.randint(0, 2))
@@ -169,18 +181,26 @@ def when_directive(scene):
     section the author deleted. A scene with no timeframe is not an error — the migration
     backfills nothing it can invent and a hand-written scene may predate this — so it asks for
     one instead of asserting a blank.
+
+    The wording ties the timeframe to the clock on purpose. The two are one moment at two
+    grains and the model is asked for both, so without saying so it will happily send a
+    timeframe a few years off its own clock — and the page then prints the pair side by side
+    and reads as two different scenes.
     """
     when = (scene.get("when_at") or "").strip()
     if not when:
         return (
             "Scene timeframe: this scene has no timeframe recorded. Call set_state this turn "
-            "with `when` filled in — a date, a time of day, an elapsed mark, whatever fits the "
-            "world's own calendar — before writing the prose."
+            "with `when` and `time` filled in together — the same moment at two grains, the "
+            "clock carrying a weekday, a date and a time of day, the timeframe its day at most "
+            "— before writing the prose."
         )
     return (
-        f"Scene timeframe: this scene happens at {when}. It is an anchor, not a label: when "
-        "the prose moves the scene in time, call set_state with the advanced `when` on the "
-        "same turn and keep it current. Do not move it for texture alone."
+        f"Scene timeframe: this scene happens at {when}. It is an anchor, not a label, and it "
+        "is the scene clock's own day at a coarser grain — never a date the clock disagrees "
+        "with, and never a different year from it. When the prose moves the scene in time, call "
+        "set_state with the advanced `when` and `time` on the same turn, both on the same day. "
+        "Do not move it for texture alone."
     )
 
 
@@ -191,13 +211,18 @@ def clock_directive(scene):
     The present is what the prose is allowed to advance, and it may widen into a span once a
     scene runs long instead of ticking exact minutes forever. The clock always carries a
     weekday and a date, because "evening" alone stops sorting a week of scenes.
+
+    It is also the authority the timeframe is derived from wherever the two are written, so
+    the directive says so rather than leaving the model to guess which of its own two answers
+    wins.
     """
     opened = (scene.get("opened_at") or "").strip()
     now = (scene.get("time") or "").strip()
     if not opened and not now:
         return (
             "Scene clock: none is recorded. On this turn call set_state with the `time` the "
-            "scene stands at — a weekday, a date and a clock time — before writing the prose."
+            "scene stands at — a weekday, a date and a clock time — and the matching `when` "
+            "before writing the prose."
         )
     lines = []
     if opened:
@@ -208,8 +233,11 @@ def clock_directive(scene):
     lines.append(f"It now stands at {now or opened}.")
     lines.append(
         "Advance `time` through set_state as the prose moves the clock, and always give the "
-        "weekday and the date with it. Once a scene runs long the clock may widen into a span "
-        "— \"late afternoon into early evening\" — rather than snapping between exact minutes."
+        "weekday and the date with it. Send the scene's `when` in the same call, on the same "
+        "day: the timeframe follows this clock, so a timeframe in a different year is a "
+        "contradiction the scene will show. Once a scene runs long the clock may widen into a "
+        "span — \"late afternoon into early evening\" — rather than snapping between exact "
+        "minutes."
     )
     return " ".join(lines)
 
@@ -263,21 +291,21 @@ def state_directive(turns_since, scene_filled=False):
     if not scene_filled:
         return (
             "Scene state: none is recorded for this scene. On this turn call set_state with "
-            "the location, the time of day, the active agenda and the scene's `when` as they "
-            "stand, then keep them current."
+            "the location, the time of day, the active agenda, the scene's `when` and its "
+            "matching `time` as they stand, then keep them current."
         )
     if since >= STATE_EVERY:
         return (
             f"Scene state: {since} of your turns have gone by without writing it. Call "
             "set_state before the prose this turn and restate every field as it now stands — "
-            "the location, the clock, the agenda and the scene's `when` — even if only the "
-            "timeframe has moved."
+            "the location, the clock, the agenda and the scene's `when` on the same day as "
+            "that clock — even if only the timeframe has moved."
         )
     if since >= STATE_DUE:
         return (
             "Scene state: two turns have passed. Call set_state this turn and correct whatever "
-            "is now stale, including the scene's `when` if time has passed in the fiction, "
-            "rather than waiting for something bigger to happen."
+            "is now stale, including the scene's `when` and `time` if time has passed in the "
+            "fiction, rather than waiting for something bigger to happen."
         )
     if since <= 0:
         return (

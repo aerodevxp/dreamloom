@@ -121,8 +121,10 @@ TOOLS = [
             "name": "set_state",
             "description": (
                 "Record this scene's timeframe, location, time of day and active agenda after "
-                "they change. The state belongs to this scene alone, not to the timeline. The "
-                "opening stamp is not written here — it is fixed when the scene is created."
+                "they change. The timeframe and the clock are one moment at two grains, so they "
+                "are always sent together and must carry the same day. The state belongs to "
+                "this scene alone, not to the timeline. The opening stamp is not written here "
+                "— it is fixed when the scene is created."
             ),
             "parameters": {
                 "type": "object",
@@ -130,9 +132,9 @@ TOOLS = [
                     "when": {
                         "type": "string",
                         "description": (
-                            "The moment this scene happens, in the world's own terms: a date, "
-                            "a time of day, an elapsed mark. Advance it whenever the prose "
-                            "moves the scene in time."
+                            "When this scene happens: the same moment as `time` at a coarser "
+                            "grain — that clock's own day, never a different year from it. "
+                            "Advance it whenever the prose moves the scene in time."
                         ),
                     },
                     "location": {"type": "string", "description": "Where the scene now is."},
@@ -141,7 +143,8 @@ TOOLS = [
                         "description": (
                             "The live clock: weekday, date and time of day. Advance it as the "
                             "prose moves time on, and widen it into a span — "
-                            "\"late afternoon into early evening\" — if the scene runs long."
+                            "\"late afternoon into early evening\" — if the scene runs long. "
+                            "`when` must agree with the day in here."
                         ),
                     },
                     "agenda": {"type": "string", "description": "What is currently being pursued."},
@@ -241,7 +244,8 @@ SCENE_TOOL = {
                     "description": (
                         "The moment this scene opens, as weekday, date and clock time in the "
                         "world's own calendar — 'Tuesday 2026-03-12, mid-afternoon'. At or "
-                        "after the scene before it. This stamp is fixed for the scene."
+                        "after the scene before it. This stamp is fixed for the scene, and "
+                        "`when` must carry its day."
                     ),
                 },
                 "agenda": {
@@ -254,9 +258,9 @@ SCENE_TOOL = {
                 "when": {
                     "type": "string",
                     "description": (
-                        "When the scene happens, at or after the previous scene: a date, a "
-                        "time of day, an elapsed mark — in the world's own terms. Coarser than "
-                        "`opened_at` and consistent with it."
+                        "The same moment as `opened_at`, one grain coarser and in the same "
+                        "year: its day at most, plus a part of the day if useful. At or after "
+                        "the previous scene's timeframe."
                     ),
                 },
                 "title": {
@@ -318,8 +322,11 @@ SCENE_SYSTEM = (
     "next. Never invent a place the world cannot already reach.\n"
     "`opened_at` always carries a weekday, a date and a clock time, expressed in the world's "
     "own calendar when it has one, and must sit at or after the previous scene's clock — later "
-    "the same day, the next morning, days on. Never earlier. `when` is the coarser timeframe "
-    "and has to agree with it; never a copy of the one before.\n"
+    "the same day, the next morning, days on. Never earlier.\n"
+    "`when` and `opened_at` are one moment at two grains, so they must carry the same date and "
+    "the same year. `when` is the coarser of the two: the opening's own day at most, plus a "
+    "part of the day — never a different date, never a different era, and never a copy of the "
+    "one before.\n"
     "The agenda is the scene's pressure: one short clause about what is meant to happen and "
     "what somebody wants, not a recap of what already happened and not a full plot. The player "
     "will not necessarily have been shown it. The title is two to five concrete words in the "
@@ -842,6 +849,10 @@ async def plan_scene(world, timeline, previous, cast, want):
     to be in it unconditionally — the new scene is placed, timed and given its intent even
     when its title, timeframe and brief were typed — and an absent answer simply falls through
     to what the scene inherited.
+
+    `when` and `opened_at` are asked for separately, so they can come back in different years;
+    db.add_scene repairs the pair on the way in. Nothing here reconciles them because the
+    saving light is the arbitrary year in the opening stamp, not anything this function knows.
 
     Any failure is the caller's to absorb — it falls back to the inherited state and the stock
     phrases — so this returns {} rather than raising on a bad answer. The POST itself still
