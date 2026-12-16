@@ -31,9 +31,10 @@
                       data-target="{{ 'image' if f.key == 'IMAGE_MODEL' else 'text' }}">Fetch models</button>
             </div>
             <input id="set-{{ f.key }}" name="{{ f.key }}" value="{{ f.shown }}"
-                   list="dl-{{ f.key }}" autocomplete="off" spellcheck="false"
+                   autocomplete="off" spellcheck="false"
                    placeholder="Name of a model on that server">
-            <datalist id="dl-{{ f.key }}"></datalist>
+            <select id="pick-{{ f.key }}" class="model-pick" data-for="set-{{ f.key }}"
+                    aria-label="Models offered by that server" hidden></select>
             <p class="field-note" id="note-{{ f.key }}" hidden></p>
           {% else %}
             <label for="set-{{ f.key }}">{{ f.key }}</label>
@@ -84,26 +85,35 @@
 </section>
 
 <script>
-/* Fill a model field's datalist from the server it points at.
+/* Fill a model field's picker from the server it points at.
+
+   The list lands in a real <select>, not a datalist. A datalist will not open from a script's
+   focus() call in several browsers, and once the box holds a value the browser filters the
+   options down to the ones matching it — so after the auto-fill there was usually a single
+   entry left and clicking looked like nothing happening. A select always opens.
+
+   The input stays the source of truth: picking an option copies its name into the box, so a
+   model the server does not enumerate is still typeable and the field still submits a plain
+   value. The select carries no `name`, so it never posts a second copy of anything.
 
    The address and key are read out of the sibling boxes, so an unsaved server can be listed
    without saving first — that is the whole point, since the right address is usually the thing
    being worked out. A blank or masked key means "the stored one" and is resolved server-side.
 
-   The input keeps its value either way: a model the server does not enumerate is still typeable,
-   and a failed listing only fills the note. Only a blank box is auto-filled, so fetching never
-   overwrites a name already chosen. */
+   Both servers are usually the same host, so the endpoint returns the same list for the text
+   and the image field and filters it server-side by name. Nothing here re-filters, because
+   nothing here knows better than the names do. */
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-models]");
   if (!btn) return;
 
   const key = btn.dataset.models;
   const input = document.getElementById("set-" + key);
-  const list = document.getElementById("dl-" + key);
+  const pick = document.getElementById("pick-" + key);
   const note = document.getElementById("note-" + key);
   const base = document.getElementById("set-" + btn.dataset.base);
   const secret = document.getElementById("set-" + btn.dataset.key);
-  if (!input || !list || !note) return;
+  if (!input || !pick || !note) return;
 
   const url = new URL("/settings/models", location.origin);
   url.searchParams.set("target", btn.dataset.target);
@@ -118,24 +128,34 @@ document.addEventListener("click", async (e) => {
   try {
     const r = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
     const d = await r.json();
-    list.replaceChildren();
+
+    pick.replaceChildren();
+    const head = document.createElement("option");
+    head.value = "";
+    head.textContent = d.models.length
+      ? "— pick one of " + d.models.length + " —"
+      : "— nothing listed —";
+    pick.append(head);
     for (const name of d.models) {
       const option = document.createElement("option");
       option.value = name;
-      list.append(option);
+      option.textContent = name;
+      pick.append(option);
     }
-    if (d.ok) {
-      const n = d.models.length;
+    /* Preselect what is already typed, so the picker reads as the field's current state. */
+    if (d.models.includes(input.value)) pick.value = input.value;
+    pick.hidden = !d.ok || !d.models.length;
+
+    if (d.ok && d.models.length) {
       note.className = "field-note ok";
-      note.textContent = n + " model" + (n === 1 ? "" : "s") +
-        " listed — click the box to pick one, or keep typing.";
-      if (!input.value && n) input.value = d.models[0];
-      /* Focus opens the datalist in browsers that support it, and puts the caret in the
-         field either way so a name can be filtered by typing instead. */
-      input.focus();
+      note.textContent = d.models.length + " model" + (d.models.length === 1 ? "" : "s") +
+        " listed — pick one in the dropdown, or type a name it missed.";
+      if (!input.value) input.value = d.models[0];
+      pick.focus();
     } else {
       note.className = "field-note error";
       note.textContent = d.note || "Could not list models on that server.";
+      input.focus();
     }
   } catch (err) {
     note.className = "field-note error";
@@ -143,6 +163,16 @@ document.addEventListener("click", async (e) => {
   } finally {
     btn.disabled = false;
   }
+});
+
+/* Choosing an option writes the name into the box. The select is a shortcut, not a field. */
+document.addEventListener("change", (e) => {
+  const pick = e.target.closest(".model-pick");
+  if (!pick || !pick.value) return;
+  const input = document.getElementById(pick.dataset.for);
+  if (!input) return;
+  input.value = pick.value;
+  input.focus();
 });
 </script>
 {% endblock %}

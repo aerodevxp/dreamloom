@@ -35,6 +35,25 @@ IMAGE_BASE_URL = ""
 IMAGE_MODEL = ""
 IMAGE_SIZE = "1024x1024"
 
+# The model picker reads one /models route for both fields, and because the image base URL
+# falls back to the text one that route is usually answering for the same server twice. A
+# model list cannot say which entries are generators, so these two patterns guess: an image
+# mark wins outright, and a name is only offered to the text field when it carries no image
+# mark (or carries a text mark beside one, which is how "gpt-image" stays out and
+# "gpt-3.5-turbo" stays in). It is a filter, not a truth — the box is still typeable.
+IMAGE_MARKS = re.compile(
+    r"dall-?e|gpt-image|image|imagen|flux|stable-?diffusion|diffusion|sdxl|sd[-_]?[0-9]|"
+    r"kandinsky|playground|midjourney|ideogram|recraft|seedream|hidream|janus|kolors|"
+    r"pixart|sana|leonardo|turbo",
+    re.I,
+)
+TEXT_MARKS = re.compile(
+    r"gpt-?(oss|[0-9])|o[0-9]\b|chat|instruct|llama|mistral|mixtral|gemma|qwen|phi|deepseek|"
+    r"claude|gemini|codestral|vicuna|falcon|glm|command-r|smollm|granite|nemotron|hermes|"
+    r"orca|wizard|dolphin|airoboros|openchat|zephyr|solar|minicpm|exaone",
+    re.I,
+)
+
 
 def refresh():
     """Re-read every knob from the settings store. Called at startup and after each save."""
@@ -628,12 +647,31 @@ async def _fetch_models(base, key):
     return str(resp.status_code), [], f"{base} answered HTTP {resp.status_code}: {resp.text[:160]}"
 
 
+def _looks_like(name, target):
+    """Whether a model name plausibly belongs to the field being filled.
+
+    A guess, and treated as one: it only ever narrows a list that is already typeable. An
+    image mark disqualifies a name from the text field unless a text mark sits beside it, which
+    is what keeps "gpt-image-1" out and "gpt-3.5-turbo" in.
+    """
+    inspired = bool(IMAGE_MARKS.search(name))
+    if target == "image":
+        return inspired
+    return not inspired or bool(TEXT_MARKS.search(name))
+
+
 async def list_models(base="", key="", target="text"):
     """(ok, names, note) for the settings page's model picker.
 
     `base` and `key` come from the form, so an address you have typed but not saved can be
     listed. A blank base falls back to the live one for `target`, and a blank or masked key to
     the live key — the mask never has to be decoded in the browser.
+
+    The image field falls back to the text server, so in the common single-server install both
+    pickers read the same `/models` route and get the same list back. The endpoint has no way
+    to say which entries draw pictures, so `_looks_like()` separates them and the note admits
+    it. If nothing matches, the whole list is returned rather than an empty box: a misspelled
+    filter must never look like a server with no models.
 
     Only real successes are `ok`. A server that cannot enumerate still leaves the field
     typeable; failing here must not block a save.
@@ -643,8 +681,24 @@ async def list_models(base="", key="", target="text"):
         base = IMAGE_BASE_URL if target == "image" else BASE_URL
     if not key or key == settings.MASK:
         key = API_KEY
+
     status, names, note = await _fetch_models(base, key)
-    return status == "ok", names, note
+    if status != "ok":
+        return False, names, note
+
+    kind = "image" if target == "image" else "text"
+    kept = [n for n in names if _looks_like(n, target)]
+    if not kept:
+        return True, names, (
+            f"{base} lists {len(names)} model(s) and none look like {kind} models, so all "
+            "are shown — pick the right one by hand."
+        )
+    if len(kept) < len(names):
+        return True, kept, (
+            f"{len(kept)} of {len(names)} look like {kind} models; the rest are hidden. "
+            "Type a name it missed."
+        )
+    return True, kept, ""
 
 
 async def probe_text() -> tuple:

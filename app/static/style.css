@@ -200,6 +200,15 @@ h2 { font-size: 1.1rem; }
 .field-note.ok { color: #9fe3b8; }
 .field-note.error { color: var(--danger); }
 
+/* The fetched model list. A select rather than a datalist, because a datalist will not open
+   from a script's focus() call and filters itself down to whatever the box already holds.
+   Hidden until there is something in it, so an empty picker never takes a row. */
+.field .model-pick {
+  margin: 0;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
 a.button {
   display: inline-block;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
