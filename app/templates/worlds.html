@@ -74,12 +74,25 @@
 <section class="card">
   <h1>Import a world</h1>
   <form method="post" action="/worlds/import" enctype="multipart/form-data" class="grid">
-    <label>World name<input name="name" placeholder="Leave blank to use the filename or card name"></label>
-    <label>.txt, .json or .png<input type="file" name="file" accept=".txt,.json,.png,text/plain,application/json,image/png"></label>
+    <label>World name<input name="name" placeholder="Leave blank to use the filename or the first card's name"></label>
+    <label>One text file, or up to 20 cards at once — .txt, .json, .png
+      <input type="file" name="files" multiple
+             accept=".txt,.json,.png,text/plain,application/json,image/png">
+    </label>
     <label>…or paste the text or card JSON<textarea name="text" rows="8"></textarea></label>
     <button>Continue</button>
   </form>
-  <p class="muted">Both paths land on the same editable preview. Text is stored as source and extracted in chunks. A character card is mapped into world fields, then the model breaks its description into separate entries; lorebook entries and the character itself are pre-filled for you. Extraction shows live progress.</p>
+  <p class="muted">
+    Both paths land on the same editable preview. Text is stored as source and extracted in
+    chunks. A character card is mapped into world fields, then the model breaks its description
+    into separate entries; lorebook entries and the character itself are pre-filled for you.
+    Extraction shows live progress.
+  </p>
+  <p class="muted">
+    Select several cards and they merge into one world instead of one world each — the text is
+    extracted together and every card's pre-filled entries arrive in the same preview. A plain
+    <code>.txt</code> in the batch is appended as source rather than refused.
+  </p>
 </section>
 
 <div class="scrim" id="scrim" hidden></div>

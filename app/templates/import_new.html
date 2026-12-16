@@ -5,17 +5,27 @@
   <h1>Import a world</h1>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/worlds/import" enctype="multipart/form-data" class="grid">
-    <label>World name<input name="name" placeholder="Leave blank to use the filename or card name"></label>
-    <label>.txt, .json or .png<input type="file" name="file" accept=".txt,.json,.png,text/plain,application/json,image/png"></label>
-    <label>…or paste the text or card JSON<textarea name="text" rows="16"></textarea></label>
+    <label>World name<input name="name" placeholder="Leave blank to use the filename or the first card's name"></label>
+    <label>One text file, or up to 20 cards at once — .txt, .json, .png
+      <input type="file" name="files" multiple
+             accept=".txt,.json,.png,text/plain,application/json,image/png">
+    </label>
+    <label>…or paste one card's JSON or some text<textarea name="text" rows="16"></textarea></label>
     <button>Continue</button>
   </form>
   <p class="muted">
     Plain text is stored on the world and only extracted when you ask. A character card is
     mapped onto the typed fields first — its description becomes <code>look</code>, its
     personality becomes <code>personality</code>, and the raw block is kept as notes so a split
-    that reads wrong is recoverable — then the model breaks it into separate entries. The
-    character and any lorebook entries are pre-filled for review before you commit.
+    that reads wrong is recoverable — then the model breaks it into separate entries.
+  </p>
+  <p class="muted">
+    Pick several cards and they all land in <strong>one</strong> world: descriptions, tones and
+    rules are folded together without repeats, every card's text is extracted as a single
+    source, and the pre-filled entries from all of them arrive in one preview to review before
+    you commit. A plain <code>.txt</code> in the same batch rides along as extra source text
+    rather than being turned away. Names that collide between cards survive the import and are
+    offered to you on the world's crunch page afterwards.
   </p>
 </section>
 {% endblock %}
