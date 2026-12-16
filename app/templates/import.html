@@ -68,9 +68,11 @@
     <table>
     {% for e in drafts.entries %}
       {% set row_kind = e.kind|kind %}
+      {% set i = loop.index0 %}
+      {% set vals = e['values'] or {} %}
       <tr>
         <td>
-          <select name="kind_{{ loop.index0 }}">
+          <select name="kind_{{ i }}">
           {% for k in kinds %}
             {% if k == row_kind %}
               <option value="{{ k }}" selected>{{ k }}</option>
@@ -84,21 +86,21 @@
           </select>
         </td>
         <td>
-          <input name="name_{{ loop.index0 }}" value="{{ e.name }}">
-          <input name="keywords_{{ loop.index0 }}" value="{{ e.keywords }}" placeholder="keywords">
+          <input name="name_{{ i }}" value="{{ e.name }}">
+          <input name="keywords_{{ i }}" value="{{ e.keywords }}" placeholder="keywords">
         </td>
         <td>
           {% for key in keys_by_kind.get(row_kind, []) %}
             <label class="tiny-label">{{ field_labels[key].label }}
               {% if field_labels[key].kind == 'text' %}
-                <input name="{{ key }}_{{ loop.index0 }}" value="{{ e.values.get(key, '') if e.values }}">
+                <input name="{{ key }}_{{ i }}" value="{{ vals.get(key, '') }}">
               {% else %}
-                <textarea name="{{ key }}_{{ loop.index0 }}" rows="3">{{ e.values.get(key, '') if e.values }}</textarea>
+                <textarea name="{{ key }}_{{ i }}" rows="3">{{ vals.get(key, '') }}</textarea>
               {% endif %}
             </label>
           {% endfor %}
         </td>
-        <td><label class="inline"><input type="checkbox" name="remove_{{ loop.index0 }}"> drop</label></td>
+        <td><label class="inline"><input type="checkbox" name="remove_{{ i }}"> drop</label></td>
       </tr>
     {% endfor %}
     </table>
