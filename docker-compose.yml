@@ -4,6 +4,13 @@ services:
     ports:
       - "2986:2986"
     env_file: .env
+    # Model endpoints and most tuning live in the settings page now, which overrides this file
+    # per install. The environment stays as the fallback layer and the thing a fresh container
+    # starts from, so these pass through as defaults rather than as the only way in.
+    environment:
+      - IMAGE_BASE_URL=${IMAGE_BASE_URL:-}
+      - IMAGE_MODEL=${IMAGE_MODEL:-}
+      - IMAGE_SIZE=${IMAGE_SIZE:-}
     volumes:
       - ./app:/app/app:Z
       - ./worldkeeper_data:/data

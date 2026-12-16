@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block body %}
+<h1>Settings</h1>
+<p class="muted">These override the environment for this install. A blank box falls through to the environment, then to the built-in default — so clearing a field is a reset, not an empty value. Saves apply to the next turn without a restart.</p>
+
+{% if saved %}<p class="ok">Saved {{ saved }} change{{ '' if saved == 1 else 's' }}.</p>{% endif %}
+{% if reset %}<p class="ok">Cleared {{ reset }} override{{ '' if reset == 1 else 's' }}. The environment and the defaults apply again.</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% if probe %}
+  {% if probe_ok %}
+    <p class="ok">Test passed — {{ probe_note }}</p>
+  {% else %}
+    <p class="error">Test failed — {{ probe_note }}</p>
+  {% endif %}
+{% endif %}
+
+<form method="post" action="/settings">
+  {% for group in groups %}
+    <section class="card">
+      <h2>{{ group.title }}</h2>
+      <p class="muted tiny">{{ group.blurb }}</p>
+      {% for f in group.fields %}
+        <div class="field source-{{ f.source }}">
+          <label for="set-{{ f.key }}">{{ f.key }}</label>
+          {% if f.kind == 'secret' %}
+            <input id="set-{{ f.key }}" name="{{ f.key }}" type="password" autocomplete="new-password"
+                   value="{{ f.shown }}" placeholder="{{ 'leave to keep' if f.configured else 'not set' }}">
+          {% else %}
+            <input id="set-{{ f.key }}" name="{{ f.key }}" value="{{ f.shown }}"
+                   {% if f.kind == 'int' %}inputmode="numeric"{% endif %} autocomplete="off" spellcheck="false">
+          {% endif %}
+          <p class="muted tiny">{{ f.help }}</p>
+          <p class="muted tiny">
+            {% if f.source == 'settings' %}override in use
+            {% elif f.source == 'environment' %}from the environment
+            {% else %}default: <code>{{ f.default or 'blank' }}</code>{% endif %}
+          </p>
+        </div>
+      {% endfor %}
+      <div class="inline">
+        <button type="submit" formaction="/settings/test" name="target" value="text" formnovalidate>Test text</button>
+        <button type="submit" formaction="/settings/test" name="target" value="image" formnovalidate>Test image</button>
+      </div>
+    </section>
+  {% endfor %}
+
+  <div class="actions">
+    <button>Save settings</button>
+  </div>
+</form>
+
+<section class="card">
+  <h2>Reset</h2>
+  <p class="muted tiny">Drops every override on this page in one go and returns the install to its environment and built-in defaults. Saved credentials go with it, so the browser is challenged on the way back.</p>
+  <form method="post" action="/settings/reset"
+        onsubmit="return confirm('Clear every override and go back to the environment?')">
+    <button class="ghost">Clear all overrides</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Not here</h2>
+  <p class="muted tiny">
+    <code>DB_PATH</code> stays boot-time — it is where the volume is mounted, so moving it at
+    runtime would point the process at a file it cannot see. Database: <code>{{ db_path }}</code>,
+    thumbnails: <code>{{ thumb_dir }}</code>. The build is <code>{{ build }}</code>.
+  </p>
+</section>
+{% endblock %}

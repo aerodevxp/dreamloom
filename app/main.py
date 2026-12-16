@@ -10,12 +10,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
 
-from . import cards, crunch, db, llm, speech
+from . import cards, crunch, db, llm, prompt, settings, speech, thumbs
 from .prompt import (
     MODE_LABELS,
     assemble,
@@ -26,21 +26,11 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-15-repair-visible"
+BUILD = "2026-12-16-settings"
 
 KINDS = db.KINDS
 
 log = logging.getLogger("uvicorn.error")
-
-# Credentials live in the environment. Basic auth is the whole gate, so there is no user
-# table and no cookie: every request carries the pair or is challenged.
-#
-# Both are read with `or` rather than a get() default, because a compose `env_file` line of
-# `APP_USER=` is present-but-empty and would otherwise be an empty name that matches nothing.
-# The name is stripped as well: a hand-edited .env collects trailing spaces, and those are
-# never visible in a browser prompt. The password keeps its bytes as written.
-APP_USER = (os.environ.get("APP_USER") or "admin").strip() or "admin"
-APP_PASSWORD = os.environ.get("APP_PASSWORD") or "changeme"
 
 REALM = "Dreamloom"
 
@@ -58,11 +48,6 @@ _logout_at = 0.0
 # Long enough to cover typing a password, short enough that a much later visit to /logout is
 # not mistaken for the answer to an old challenge.
 LOGOUT_WINDOW = 60.0
-
-# How many turns of a scene may go by between recaps. A recap is also always written for the
-# scene before a new one is created, so the sibling line the prompt carries is never blank —
-# this is only the checkpoint inside a long scene, where nothing else would refresh it.
-SUMMARY_EVERY = int(os.environ.get("SUMMARY_EVERY_MESSAGES", "15"))
 
 # The server's event loop, captured at startup, plus strong references to the jobs we
 # scheduled on it. Handler threads have no running loop of their own, so nothing here may
@@ -119,13 +104,6 @@ async def lifespan(app):
     global _loop
     _loop = asyncio.get_running_loop()
 
-    if APP_PASSWORD == "changeme":
-        log.warning("APP_PASSWORD is still the default 'changeme' — set it in .env")
-    # Only worth saying when it is non-default: the name is not a secret, but a world left on
-    # "admin" with a real password is one guess away from being wide open.
-    if APP_USER == "admin" and APP_PASSWORD != "changeme":
-        log.info("basic auth user is the default 'admin' — set APP_USER in .env to change it")
-
     try:
         db.init_db()
     except Exception:
@@ -158,6 +136,34 @@ async def lifespan(app):
                 os.getuid() if hasattr(os, "getuid") else "you",
                 os.getgid() if hasattr(os, "getgid") else "you",
             )
+        try:
+            thumbs.THUMB_DIR.mkdir(parents=True, exist_ok=True)
+            probe = thumbs.THUMB_DIR / ".probe"
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError:
+            log.warning("the thumb directory at %s is not writable — uploads will 500",
+                        thumbs.THUMB_DIR)
+
+    # Settings must be loaded before anything reads the model name or runs a turn, and after
+    # the schema exists. The table is read once here and again after every save, so the
+    # module globals in llm and prompt are always the live values.
+    if _loop is not None:
+        try:
+            llm.refresh()
+            prompt.refresh()
+        except Exception:
+            log.exception("could not load settings — running on the environment and defaults")
+
+    if current_password() == "changeme":
+        log.warning("the password is still the default 'changeme' — change it in settings")
+    if current_user() == "admin" and current_password() != "changeme":
+        log.info("the auth user is the default 'admin' — change it in settings")
+    if not llm.can_image():
+        log.info(
+            "no image model is set — thumbnails can be uploaded but not generated. "
+            "Set one in settings to turn generation on."
+        )
 
     try:
         yield
@@ -182,6 +188,22 @@ templates.env.filters["kind"] = db.normalize_kind
 templates.env.filters["mode"] = lambda m: MODE_LABELS[normalize_mode(m)]
 templates.env.filters["speech"] = speech.parse_message
 templates.env.globals["build"] = BUILD
+
+
+def current_user():
+    """Basic auth user: settings override, then environment, then 'admin'.
+
+    Read per request rather than captured at import, so a change on the settings page applies
+    to the next request. Stripped — a hand-edited env collects trailing spaces that are
+    invisible in a browser prompt — and empty falls through to the default rather than
+    matching nothing.
+    """
+    return (settings.value("APP_USER") or "admin").strip() or "admin"
+
+
+def current_password():
+    """Basic auth password, by the same chain. Kept as written, spaces and all."""
+    return settings.value("APP_PASSWORD") or "changeme"
 
 
 def _realm():
@@ -219,8 +241,8 @@ def _matches(user, password):
     """Constant-time check of both halves. A missing header never matches."""
     if user is None or password is None:
         return False
-    user_ok = hmac.compare_digest(user.encode("utf-8"), APP_USER.encode("utf-8"))
-    pass_ok = hmac.compare_digest(password.encode("utf-8"), APP_PASSWORD.encode("utf-8"))
+    user_ok = hmac.compare_digest(user.encode("utf-8"), current_user().encode("utf-8"))
+    pass_ok = hmac.compare_digest(password.encode("utf-8"), current_password().encode("utf-8"))
     return user_ok and pass_ok
 
 
@@ -236,6 +258,11 @@ class BasicAuth:
 
     A wrong or missing pair is answered with 401 rather than a redirect, so the browser's own
     credential prompt does the work and no page needs to render a login form.
+
+    Thumbnails are *not* exempt. They carry world names and scene titles, so they stay behind
+    the gate; only genuinely public assets ride along under /static. The pair comes from
+    current_user()/current_password(), so a change on the settings page takes effect on the
+    next request with no restart.
     """
 
     def __init__(self, app):
@@ -270,11 +297,20 @@ class BasicAuth:
 
 
 class NoCache:
+    """Stamp every page no-store — except thumbnails.
+
+    A thumb filename is random and content-addressed by nothing but its own name, so the one
+    thing it can safely be is immutable. Letting it through un-stamped is what makes a page
+    of cards one request per image instead of one per redraw.
+    """
+
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        if scope["path"].startswith("/thumbs/"):
             return await self.app(scope, receive, send)
 
         async def send_wrapper(message):
@@ -372,7 +408,8 @@ def world_timelines(conn, world_id):
 
     `location`/`time`/`agenda` on the timeline row are the mirror of the last state written in
     any of its scenes; they are shown as a summary only, and the scene is what the prompt reads.
-    `agenda_ai` rides along so the card can blur an agenda the model invented.
+    `agenda_ai` rides along so the card can blur an agenda the model invented. `thumb` rides
+    along on both the arc and each scene so the list can show one at either level.
 
     Titles are normalised on the way out — see label_timeline() — so this view cannot show a
     stored repr on either a card or a scene line, whether or not the repair has run.
@@ -394,7 +431,8 @@ def world_timelines(conn, world_id):
         t["scenes"] = db.rows(
             conn.execute(
                 "SELECT s.id, s.title, s.position, s.mode, s.player, s.summary, s.brief, "
-                "s.when_at, s.opened_at, s.location, s.time, s.agenda, s.agenda_ai, s.created, "
+                "s.when_at, s.opened_at, s.location, s.time, s.agenda, s.agenda_ai, s.thumb, "
+                "s.created, "
                 "(SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
                 "FROM scene s WHERE s.timeline_id = ? ORDER BY s.position, s.id",
                 (t["id"],),
@@ -480,18 +518,371 @@ def make_state(scene_id):
     return apply
 
 
+# ---------- thumbnails ----------
+
+
+def _thumb_row(conn, target, ids):
+    """The row a thumb target names, 404ing on a bad one. `ids` are the path parameters."""
+    if target == "world":
+        return world_or_404(conn, ids[0])
+    if target == "timeline":
+        return timeline_or_404(conn, ids[0], ids[1])
+    return scene_or_404(conn, ids[1], ids[2])
+
+
+def _with(url, key, value):
+    """Append a query parameter to a URL that may already carry one."""
+    joiner = "&" if "?" in url else "?"
+    return f"{url}{joiner}{key}={quote(str(value)[:300])}"
+
+
+async def make_thumb(world_id, target, row_id, prompt_text=""):
+    """Draw and store one thumb for a row. Returns the filename.
+
+    Split out from the job wrapper so the summary checkpoint can call it directly and skip
+    the job row entirely. The world's own thumb, when it has one, is sent as a style
+    reference — a world's look is worth matching, and the picture is already on disk.
+    """
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        row = _thumb_row(conn, target, (world_id, row_id, row_id) if target != "timeline"
+                         else (world_id, row_id))
+    prompt_text = (prompt_text or "").strip() or thumbs.suggest(target, row, world)
+    reference = thumbs.read(world["thumb"]) if target != "world" else None
+    data = await llm.imagine(prompt_text, reference)
+    name = thumbs.store(data)
+    with db.session() as conn:
+        old = db.set_thumb(conn, target, row_id, name, prompt_text)
+    thumbs.drop(old)
+    return name
+
+
+async def run_thumb(job_id, world_id, target, row_id, next_url):
+    """Job wrapper around make_thumb: report the outcome, never raise into the loop."""
+    try:
+        name = await make_thumb(world_id, target, row_id)
+    except Exception as exc:
+        log.exception("thumb job %s failed (world=%s %s=%s)", job_id, world_id, target, row_id)
+        db.fail_job(job_id, reason(exc))
+        return
+    log.info("thumb job %s drew %s for %s %s", job_id, name, target, row_id)
+    db.finish_job(job_id, {"target": target, "id": row_id, "next": next_url})
+
+
+async def queue_thumb(world_id, target, row_id, next_url):
+    """Start a thumb job unless one is already running for this exact row.
+
+    Returns (job id, whether it was already running). A second click follows the first job
+    instead of spending another image; `next_url` is the caller's own page, carried in the
+    payload so a shared wait page knows where to hand back.
+    """
+    with db.session() as conn:
+        running = db.pending_thumb(conn, world_id, target, row_id)
+        if running:
+            return running["id"], True
+        job_id = db.create_job(
+            conn,
+            world_id,
+            "thumb",
+            1,
+            payload={"target": target, "id": row_id, "next": next_url},
+        )
+    spawn(run_thumb(job_id, world_id, target, row_id, next_url))
+    return job_id, False
+
+
+async def _upload_thumb(target, ids, next_url, world_id, file):
+    """Store an uploaded image against a row and send the caller back.
+
+    Uploads are synchronous: the file is already in memory, so a job would only add a
+    redirect. A rejected file comes back as `thumb_error` on the page rather than a bare 400,
+    because the message has to say which of size and format failed.
+    """
+    if file is None or not file.filename:
+        return RedirectResponse(_with(next_url, "thumb_error", "No file was chosen."), 303)
+    data = await file.read()
+    try:
+        name = await asyncio.to_thread(thumbs.store, data)
+    except thumbs.ThumbError as exc:
+        return RedirectResponse(_with(next_url, "thumb_error", str(exc)), 303)
+
+    with db.session() as conn:
+        row = _thumb_row(conn, target, ids)
+        old = db.set_thumb(conn, target, row["id"], name, row.get("thumb_prompt") or "")
+    thumbs.drop(old)
+    return RedirectResponse(next_url, 303)
+
+
+async def _generate_thumb(target, ids, next_url, world_id, prompt_text):
+    """Queue a thumb job and send the caller to the shared wait page."""
+    with db.session() as conn:
+        row = _thumb_row(conn, target, ids)
+    job_id, running = await queue_thumb(world_id, target, row["id"], next_url)
+    if running:
+        return RedirectResponse(_with(next_url, "thumb_job", job_id), 303)
+    return RedirectResponse(f"/thumbs-draft/{job_id}", 303)
+
+
+def _remove_thumb(target, ids, next_url):
+    with db.session() as conn:
+        row = _thumb_row(conn, target, ids)
+        old = db.set_thumb(conn, target, row["id"], "", row.get("thumb_prompt") or "")
+    thumbs.drop(old)
+    return RedirectResponse(next_url, 303)
+
+
+@app.get("/thumbs/{name}")
+def serve_thumb(name: str):
+    """Serve one stored thumbnail.
+
+    Immutable because the name is random and content never changes under it — a regeneration
+    writes a new file. Media type comes from the extension, which was set from magic bytes on
+    the way in, so a lying `.png` still renders.
+    """
+    target = thumbs.path(name)
+    if target is None or not target.is_file():
+        raise HTTPException(404)
+    return FileResponse(
+        target,
+        media_type=thumbs.media(name),
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@app.get("/thumbs-draft/{job_id}")
+def thumb_wait(request: Request, job_id: int):
+    """The wait while an image is drawn.
+
+    Jobs are per-row and short, so this is a single shared page rather than three: it polls
+    the job and replaces itself with the payload's `next`, carrying `thumb_job` so the page
+    can say the image is landing. A job that already closed hands straight back.
+    """
+    with db.session() as conn:
+        job = job_or_404(conn, job_id)
+        world = world_or_404(conn, job["world_id"])
+
+    try:
+        payload = json.loads(job["payload"] or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    next_url = payload.get("next") or f"/worlds/{world['id']}"
+
+    if job["kind"] != "thumb" or not payload.get("target"):
+        raise HTTPException(404)
+
+    if job["status"] == "done":
+        return RedirectResponse(_with(next_url, "thumb_job", job["id"]), 303)
+    if job["status"] in ("error", "cancelled"):
+        return RedirectResponse(
+            _with(next_url, "thumb_error", job["message"] or "The image failed."), 303
+        )
+
+    return page(request, "thumb_wait.html", world=world, job=job, next_url=next_url)
+
+
+@app.post("/worlds/{world_id}/thumb")
+async def upload_world_thumb(world_id: int, file: UploadFile = File(None)):
+    return await _upload_thumb(
+        "world", (world_id,), f"/worlds/{world_id}", world_id, file
+    )
+
+
+@app.post("/worlds/{world_id}/thumb/generate")
+async def generate_world_thumb(world_id: int, prompt_text: str = Form("")):
+    return await _generate_thumb(
+        "world", (world_id,), f"/worlds/{world_id}", world_id, prompt_text
+    )
+
+
+@app.post("/worlds/{world_id}/thumb/remove")
+def remove_world_thumb(world_id: int):
+    return _remove_thumb("world", (world_id,), f"/worlds/{world_id}")
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/thumb")
+async def upload_timeline_thumb(
+    world_id: int, timeline_id: int, file: UploadFile = File(None)
+):
+    return await _upload_thumb(
+        "timeline",
+        (world_id, timeline_id),
+        f"/worlds/{world_id}/timelines/{timeline_id}",
+        world_id,
+        file,
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/thumb/generate")
+async def generate_timeline_thumb(
+    world_id: int, timeline_id: int, prompt_text: str = Form("")
+):
+    return await _generate_thumb(
+        "timeline",
+        (world_id, timeline_id),
+        f"/worlds/{world_id}/timelines/{timeline_id}",
+        world_id,
+        prompt_text,
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/thumb/remove")
+def remove_timeline_thumb(world_id: int, timeline_id: int):
+    return _remove_thumb(
+        "timeline", (world_id, timeline_id), f"/worlds/{world_id}/timelines/{timeline_id}"
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/thumb")
+async def upload_scene_thumb(
+    world_id: int, timeline_id: int, scene_id: int, file: UploadFile = File(None)
+):
+    return await _upload_thumb(
+        "scene",
+        (world_id, timeline_id, scene_id),
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}",
+        world_id,
+        file,
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/thumb/generate")
+async def generate_scene_thumb(
+    world_id: int, timeline_id: int, scene_id: int, prompt_text: str = Form("")
+):
+    return await _generate_thumb(
+        "scene",
+        (world_id, timeline_id, scene_id),
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}",
+        world_id,
+        prompt_text,
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/thumb/remove")
+def remove_scene_thumb(world_id: int, timeline_id: int, scene_id: int):
+    return _remove_thumb(
+        "scene",
+        (world_id, timeline_id, scene_id),
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}",
+    )
+
+
+# ---------- settings ----------
+
+
+@app.get("/settings")
+def settings_page(
+    request: Request,
+    saved: int = 0,
+    reset: int = 0,
+    probe: str = "",
+    probe_ok: int = 0,
+    probe_note: str = "",
+    error: str = "",
+):
+    """Everything that used to need an .env edit and a restart.
+
+    Each field shows its live value, how that value came about, and the default a blank box
+    would fall back to. `probe` is the result of a test the caller ran, not a background job —
+    both probes are short and the answer is only useful on the page that asked.
+    """
+    return page(
+        request,
+        "settings.html",
+        groups=settings.groups(),
+        saved=saved,
+        reset=reset,
+        probe=probe,
+        probe_ok=probe_ok,
+        probe_note=probe_note[:400],
+        error=error[:300],
+        build=BUILD,
+        db_path=db.DB_PATH,
+        thumb_dir=str(thumbs.THUMB_DIR),
+    )
+
+
+@app.post("/settings")
+async def save_settings(request: Request):
+    """Write overrides, reload the modules, and hand back to the page.
+
+    The refresh happens after the transaction commits, so a failed write leaves the running
+    process on the old values rather than a half-applied mix.
+
+    Changing the credentials makes the redirect itself challenge — the browser is being asked
+    for the new pair, which is the point, but it reads like a logout for a second.
+    """
+    form = await request.form()
+    with db.session() as conn:
+        changed = settings.save(conn, form)
+    llm.refresh()
+    prompt.refresh()
+    log.info("settings saved: %d value(s) changed", changed)
+    return RedirectResponse(f"/settings?saved={changed}", status_code=303)
+
+
+@app.post("/settings/reset")
+def reset_settings():
+    """Drop every override, returning the install to its environment and defaults.
+
+    Saved credentials go with it, so a browser that was using an override pair is challenged
+    on the way back and the env/default pair applies again.
+    """
+    with db.session() as conn:
+        count = settings.reset(conn)
+    llm.refresh()
+    prompt.refresh()
+    log.info("settings reset: %d override(s) cleared", count)
+    return RedirectResponse(f"/settings?reset={count}", status_code=303)
+
+
+@app.post("/settings/test")
+async def test_settings(target: str = Form("text")):
+    """Probe one endpoint and report back on the settings page.
+
+    Text asks for the model list, which proves URL, auth and reachability without spending a
+    completion. Images run one real generation, because a base URL that answers a GET proves
+    nothing about /images/generations.
+    """
+    if target == "image":
+        ok, note = await llm.probe_image()
+    else:
+        ok, note = await llm.probe_text()
+    return RedirectResponse(
+        f"/settings?probe={quote(target)}&probe_ok={1 if ok else 0}"
+        f"&probe_note={quote(note[:380])}",
+        status_code=303,
+    )
+
+
+# ---------- background work ----------
+
+
 async def refresh_summary(scene_id):
     """Rewrite one scene's summary. Best effort.
 
     Called before the next scene is created, and on a checkpoint inside a long scene. The
     summary is what the sibling lines in every other scene's prompt are built from, so it is
     the continuity mechanism — not decoration.
+
+    It is also the hook the scene's thumbnail hangs off: the summary is the first prose that
+    describes the scene as a whole, so it is the moment an image prompt can be built from
+    something better than a title. An image is drawn only when the scene has none — a manual
+    or already-generated thumb is left alone — and its failure is swallowed, because a scene
+    with no picture is fine and a scene with no summary is not.
     """
     try:
         with db.session() as conn:
             scene = db.one(conn.execute("SELECT * FROM scene WHERE id = ?", (scene_id,)))
             if scene is None:
                 return
+            world = db.one(
+                conn.execute(
+                    "SELECT w.* FROM world w JOIN timeline t ON t.world_id = w.id "
+                    "WHERE t.id = ?",
+                    (scene["timeline_id"],),
+                )
+            )
             messages = db.scene_messages(conn, scene_id)
         if not messages:
             return
@@ -499,6 +890,12 @@ async def refresh_summary(scene_id):
         if summary:
             with db.session() as conn:
                 db.set_summary(conn, scene_id, summary)
+        if summary and world and not scene["thumb"] and llm.can_image():
+            try:
+                await make_thumb(world["id"], "scene", scene_id)
+                log.info("drew a thumb for scene %s from its summary", scene_id)
+            except Exception:
+                log.exception("thumb for scene %s failed — the summary stands", scene_id)
     except Exception:
         log.exception("summary failed for scene %s", scene_id)
 
@@ -514,7 +911,7 @@ async def summarize_if_due(scene_id):
     try:
         with db.session() as conn:
             count = db.count_messages(conn, scene_id)
-        if count and count % SUMMARY_EVERY == 0:
+        if count and count % settings.number("SUMMARY_EVERY_MESSAGES", 1, 200) == 0:
             await refresh_summary(scene_id)
     except Exception:
         log.exception("due summary failed for scene %s", scene_id)
@@ -609,7 +1006,8 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
 
     The scene it follows is recapped before the model is asked to place this one: the sibling
     line in the prompt is built from that summary, and a new scene opening on "not written up
-    yet" is exactly the continuity gap this is here to close.
+    yet" is exactly the continuity gap this is here to close. That recap is also where the
+    previous scene's thumbnail is drawn, if it has none yet.
 
     Only the fields the caller left empty are asked for otherwise, so anything typed by hand
     comes through untouched. The stock phrases are the floor: if the model errors or answers
@@ -895,6 +1293,9 @@ def delete_world(world_id: int, confirm: str = Form("")):
 
     A hard reload of the POST re-submits it and so reads as the name matching again, which is
     the intended meaning: the world still exists, so nothing surprising happens.
+
+    Thumbs go with it: every file the world, its arcs and its scenes name is unlinked after
+    the delete commits. A cascade removes the rows, not the files.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -903,8 +1304,21 @@ def delete_world(world_id: int, confirm: str = Form("")):
             return RedirectResponse(
                 f"/worlds/{world_id}?delete=mismatch&typed={quote(typed)}", status_code=303
             )
+        doomed = [
+            r["thumb"]
+            for r in conn.execute(
+                "SELECT thumb FROM world WHERE id = ? UNION ALL "
+                "SELECT thumb FROM timeline WHERE world_id = ? UNION ALL "
+                "SELECT s.thumb FROM scene s JOIN timeline t ON t.id = s.timeline_id "
+                "WHERE t.world_id = ?",
+                (world_id, world_id, world_id),
+            ).fetchall()
+            if r["thumb"]
+        ]
         conn.execute("DELETE FROM world WHERE id = ?", (world_id,))
-    log.info("world %s (%s) deleted", world_id, world["name"])
+    for name in doomed:
+        thumbs.drop(name)
+    log.info("world %s (%s) deleted, %d thumb(s) removed", world_id, world["name"], len(doomed))
     return RedirectResponse("/", status_code=303)
 
 
@@ -1360,6 +1774,8 @@ def world_detail(
     cleanup: int = 0,
     delete: str = "",
     typed: str = "",
+    thumb_error: str = "",
+    thumb_job: int = 0,
 ):
     """The world page. `merged`/`dropped` report the cleanup that follows an import.
 
@@ -1370,6 +1786,9 @@ def world_detail(
     `delete` is the outcome of a delete attempt that came back: `mismatch` means the typed name
     missed and the panel is re-rendered open with the reason on it, `typed` carried along so
     the box keeps what was actually entered.
+
+    `thumb_error` is a rejected upload or a failed draw, `thumb_job` a draw that has just
+    landed; both are one-line banners over the thumb block.
 
     The timeline list is labelled on the way out and reports how many titles here still read
     as a repr, with the fix beside it: this is the page the repair lands back on, so a pass
@@ -1425,6 +1844,10 @@ def world_detail(
         failure=failure,
         delete=delete,
         typed=typed[:120],
+        thumb_error=thumb_error[:300],
+        thumb_job=thumb_job,
+        thumb_action=f"/worlds/{world_id}/thumb",
+        thumb_ai=llm.can_image(),
     )
 
 
@@ -1500,9 +1923,10 @@ def create_timeline(world_id: int, title: str = Form("")):
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/delete")
 def delete_timeline(world_id: int, timeline_id: int):
+    """Delete an arc, going through db.drop_timeline so its thumbs come with it."""
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
-        conn.execute("DELETE FROM timeline WHERE id = ? AND world_id = ?", (timeline_id, world_id))
+        db.drop_timeline(conn, timeline_id)
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
@@ -1677,6 +2101,9 @@ def timeline_panel(request: Request, world_id: int):
     world shows the arcs and picking an arc shows the order of its scenes. The standalone page
     and this share world_timelines(), so the sheet is never a different set of facts than the
     page it stands in for — including the labelled titles.
+
+    Thumbs are drawn from the standalone pages, not here: the sheet has no wait surface of its
+    own, so it shows whatever is already stored.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -1692,6 +2119,8 @@ def timeline_overview(
     renamed: int = 0,
     broken: int = 0,
     repair_error: str = "",
+    thumb_error: str = "",
+    thumb_job: int = 0,
 ):
     """Every arc in the world with its scenes laid out in order, newest arc first.
 
@@ -1719,6 +2148,9 @@ def timeline_overview(
         renamed=renamed,
         broken=broken,
         repair_error=repair_error[:300],
+        thumb_error=thumb_error[:300],
+        thumb_job=thumb_job,
+        thumb_ai=llm.can_image(),
     )
 
 
@@ -1768,7 +2200,13 @@ def repair_titles(world_id: int):
 
 
 @app.get("/worlds/{world_id}/timelines/{timeline_id}")
-def timeline_view(request: Request, world_id: int, timeline_id: int):
+def timeline_view(
+    request: Request,
+    world_id: int,
+    timeline_id: int,
+    thumb_error: str = "",
+    thumb_job: int = 0,
+):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
@@ -1792,6 +2230,10 @@ def timeline_view(request: Request, world_id: int, timeline_id: int):
         entities=entities,
         colors=colors,
         scenes=scenes,
+        thumb_error=thumb_error[:300],
+        thumb_job=thumb_job,
+        thumb_ai=llm.can_image(),
+        thumb_action=f"/worlds/{world_id}/timelines/{timeline_id}/thumb",
     )
 
 
@@ -1904,7 +2346,7 @@ def create_scene(
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/delete")
 def delete_scene(world_id: int, timeline_id: int, scene_id: int):
-    """Delete one scene, its transcript, and the jobs that point at it.
+    """Delete one scene, its transcript, the jobs that point at it and its thumb.
 
     The dependants are cleared by hand rather than left to the cascade: a database migrated
     from the pre-timeline layout carries a `job.scene_id` that was only bolted on with ALTER
@@ -1917,23 +2359,37 @@ def delete_scene(world_id: int, timeline_id: int, scene_id: int):
     """
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
-        scene_or_404(conn, timeline_id, scene_id)
+        scene = scene_or_404(conn, timeline_id, scene_id)
         conn.execute("DELETE FROM job WHERE scene_id = ?", (scene_id,))
         conn.execute("DELETE FROM message WHERE scene_id = ?", (scene_id,))
         conn.execute(
             "DELETE FROM scene WHERE id = ? AND timeline_id = ?", (scene_id, timeline_id)
         )
+    thumbs.drop(scene["thumb"])
     log.info("scene %s deleted from timeline %s", scene_id, timeline_id)
     return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
 
 
 @app.get("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}")
-def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, trip: int = 0, job: int = 0):
+def chat(
+    request: Request,
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    trip: int = 0,
+    job: int = 0,
+    thumb_error: str = "",
+    thumb_job: int = 0,
+):
     """The scene surface. `job` is the generation the caller was redirected from, if any.
 
     It is adopted when it belongs to this scene and has not closed cleanly, so a job that
     failed during the redirect still renders its error instead of leaving you on a page that
     looks idle. A job that already finished yields a plain page with the finished reply.
+
+    The scene's thumbnail lives in the settings drawer rather than on the bar: the bar is
+    already the thing that folds away to give the transcript room, so it is the last place that
+    should gain height.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -1970,6 +2426,10 @@ def chat(request: Request, world_id: int, timeline_id: int, scene_id: int, trip:
         pending=pending,
         cast=cast,
         error=None,
+        thumb_error=thumb_error[:300],
+        thumb_job=thumb_job,
+        thumb_ai=llm.can_image(),
+        thumb_action=f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/thumb",
     )
 
 

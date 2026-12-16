@@ -1,17 +1,17 @@
-import os
 import random
 import re
 from datetime import date, timedelta
 
-LIMIT = int(os.environ.get("CONTEXT_MESSAGES", "40"))
+from . import settings
 
-# How much of one sibling scene's summary is carried into the prompt. The ordering itself is
-# never cut — every other scene in the timeline is always listed — so this only bounds how
-# long any single recap can run.
-SUMMARY_CHARS = int(os.environ.get("SCENE_SUMMARY_CHARS", "400"))
+# Both are reassigned by refresh() so a settings change is picked up on the next turn without
+# a restart. The literals are the floor for an app that has not refreshed yet.
+LIMIT = 40
+SUMMARY_CHARS = 400
 
 # How long the scene state may go unwritten before the directive stops asking and starts
-# telling. DUE is a suggestion, EVERY is the hard nudge.
+# telling. DUE is a suggestion, EVERY is the hard nudge. These are prompt cadence, not
+# transport, so they stay here rather than in the settings store.
 STATE_DUE = 2
 STATE_EVERY = 3
 
@@ -72,6 +72,13 @@ BRIEF_FALLBACKS = [
     "Two people who avoid each other are thrown together.",
     "A promise has to be kept in front of witnesses.",
 ]
+
+
+def refresh():
+    """Re-read the two tunables from the settings store."""
+    global LIMIT, SUMMARY_CHARS
+    LIMIT = settings.number("CONTEXT_MESSAGES", 1, 500)
+    SUMMARY_CHARS = settings.number("SCENE_SUMMARY_CHARS", 80, 4000)
 
 
 def normalize_mode(mode):

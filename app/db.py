@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from .speech import cast_of
+from .thumbs import drop as drop_thumb
 
 log = logging.getLogger("uvicorn.error")
 
@@ -76,6 +77,9 @@ KIND_ALIASES = {
 
 MODES = ("narrator", "character")
 
+# Which tables carry a thumb, by the name the routes and job payloads use.
+THUMB_TABLES = {"world": "world", "timeline": "timeline", "scene": "scene"}
+
 # Speaker colours. Legible on the dark surface, distinct from each other, and fixed per
 # world: an entity keeps its colour for the life of the row so a character never changes
 # hue between turns. Assigned on creation, backfilled for anything older.
@@ -111,6 +115,8 @@ CREATE TABLE IF NOT EXISTS scene (
     agenda TEXT NOT NULL DEFAULT '',
     agenda_ai INTEGER NOT NULL DEFAULT 0,
     state_at TEXT NOT NULL DEFAULT '',
+    thumb TEXT NOT NULL DEFAULT '',
+    thumb_prompt TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
@@ -125,6 +131,8 @@ CREATE TABLE IF NOT EXISTS world (
     raw_prompt TEXT NOT NULL DEFAULT '',
     use_raw_prompt INTEGER NOT NULL DEFAULT 0,
     source_text TEXT NOT NULL DEFAULT '',
+    thumb TEXT NOT NULL DEFAULT '',
+    thumb_prompt TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -150,6 +158,8 @@ CREATE TABLE IF NOT EXISTS timeline (
     mode TEXT NOT NULL DEFAULT 'narrator',
     player TEXT NOT NULL DEFAULT '',
     state_at TEXT NOT NULL DEFAULT '',
+    thumb TEXT NOT NULL DEFAULT '',
+    thumb_prompt TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
@@ -185,6 +195,14 @@ CREATE TABLE IF NOT EXISTS job (
     message TEXT NOT NULL DEFAULT '',
     payload TEXT NOT NULL DEFAULT '{}',
     created TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Runtime overrides of the environment. One row per key; a missing row means "not
+-- overridden" and the environment or the built-in default answers instead. The key is the
+-- primary key so a save is an upsert and never a duplicate.
+CREATE TABLE IF NOT EXISTS setting (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -474,7 +492,19 @@ def drop_timeline(conn, timeline_id):
     TABLE on any migrated database and a bolted-on column has no foreign key, so nothing
     cascades from them; scenes follow the same way for the same reason. Messages go too,
     because a transcript with no scene can never be read again.
+
+    Thumbs are files, so they are collected before the delete and unlinked after it: the rows
+    that name them are about to stop existing, and an orphaned file is invisible forever.
     """
+    thumbs = [
+        r["thumb"]
+        for r in conn.execute(
+            "SELECT thumb FROM timeline WHERE id = ? UNION ALL "
+            "SELECT thumb FROM scene WHERE timeline_id = ?",
+            (timeline_id, timeline_id),
+        ).fetchall()
+        if r["thumb"]
+    ]
     conn.execute(
         "DELETE FROM job WHERE timeline_id = ? OR scene_id IN "
         "(SELECT id FROM scene WHERE timeline_id = ?)",
@@ -486,6 +516,8 @@ def drop_timeline(conn, timeline_id):
     )
     conn.execute("DELETE FROM scene WHERE timeline_id = ?", (timeline_id,))
     conn.execute("DELETE FROM timeline WHERE id = ?", (timeline_id,))
+    for name in thumbs:
+        drop_thumb(name)
 
 
 def _repair_titles(conn, world_id=None):
@@ -614,6 +646,13 @@ def init_db():
         _ensure_column(conn, "job", "message_id", "INTEGER")
         _ensure_column(conn, "entity", "color", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "scene", "agenda_ai", "INTEGER NOT NULL DEFAULT 0")
+
+        # Thumbs are three columns of the same shape, on the three levels that can carry one.
+        # The prompt is stored beside the file so a regenerate is reproducible and an
+        # auto-generated image can say what it was asked for.
+        for table in THUMB_TABLES.values():
+            _ensure_column(conn, table, "thumb", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, table, "thumb_prompt", "TEXT NOT NULL DEFAULT ''")
 
         # Point of view moved from the timeline onto the scene. Backfill once, from the
         # timeline each scene belongs to, so existing chats keep the POV they ran under.
@@ -856,6 +895,45 @@ def delete_entities(conn, ids):
     conn.executemany("DELETE FROM entity WHERE id = ?", [(i,) for i in ids])
 
 
+def set_thumb(conn, target, row_id, name, prompt=""):
+    """Point a row at a thumb file and record the prompt. Returns the name it replaced.
+
+    The caller unlinks the old file after the transaction commits: if the update rolls back,
+    the old thumb is still the one on disk and still the one the row names.
+    """
+    table = THUMB_TABLES[target]
+    old = one(conn.execute(f"SELECT thumb FROM {table} WHERE id = ?", (row_id,)))
+    conn.execute(
+        f"UPDATE {table} SET thumb = ?, thumb_prompt = ? WHERE id = ?",
+        (name, (prompt or "")[:1200], row_id),
+    )
+    return (old or {}).get("thumb") or ""
+
+
+def pending_thumb(conn, world_id, target, row_id):
+    """The running thumb job for this exact row, if one is in flight.
+
+    `target`/`id` live in the job payload, and SQLite is not guaranteed to have JSON1, so the
+    world's running thumb jobs are fetched and filtered here rather than by a JSON query. A
+    world has at most a handful of these at once.
+    """
+    found = rows(
+        conn.execute(
+            "SELECT * FROM job WHERE world_id = ? AND kind = 'thumb' AND status = 'running' "
+            "ORDER BY id DESC",
+            (world_id,),
+        )
+    )
+    for job in found:
+        try:
+            payload = json.loads(job["payload"] or "{}")
+        except json.JSONDecodeError:
+            continue
+        if payload.get("target") == target and payload.get("id") == row_id:
+            return job
+    return None
+
+
 def set_state(conn, scene_id, location, time, agenda, agenda_ai=1):
     """Write one scene's state and stamp when it happened.
 
@@ -1091,6 +1169,9 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
 
     `agenda_ai` follows the agenda it describes: inherited or typed means visible, freshly
     planned by the model means spoilered.
+
+    A thumb is *not* inherited. Two rows pointing at one filename would mean deleting either
+    could break the other's image, so a new scene opens bare and its first summary draws one.
     """
     position = conn.execute(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM scene WHERE timeline_id = ?", (timeline_id,)
@@ -1214,6 +1295,9 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
     point of view, timeframe, brief, opening, state and agenda provenance, so the fork reads
     as the same arc that took a different turn.
 
+    Thumbs are left behind: the fork starts bare and its own summary draws new ones, which
+    keeps a shared filename from being unlinked out from under a sibling.
+
     The two names fall back to the rows' own **ids**, not to the words "Timeline" and "Scene".
     A broken parent title used to become the bare word for every branch off it, so a fork of
     one was indistinguishable by name from a fork of any other — and the suffix can only
@@ -1271,6 +1355,8 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
 
 def branch_timeline(conn, world_id, timeline):
     """Fork a whole timeline: every transcript, point of view, opening and scene state copied.
+
+    Thumbs are not copied; see branch_timeline_from_scene.
 
     The "(branch)" suffix is appended after the base name, and the base name falls back to the
     timeline's id so two forks of two broken parents stay distinguishable.

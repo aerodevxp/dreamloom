@@ -1,50 +1,75 @@
 import asyncio
+import base64
 import json
 import logging
-import os
 import re
 
 import httpx
 
-from . import crunch, db
+from . import crunch, db, settings
 
 log = logging.getLogger("uvicorn.error")
 
-BASE_URL = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
-API_KEY = os.environ.get("LLM_API_KEY", "none")
-MODEL = os.environ.get("LLM_MODEL", "local-model")
-MAX_ROUNDS = int(os.environ.get("MAX_TOOL_ROUNDS", "4"))
-CHUNK_SIZE = os.environ.get("IMPORT_CHUNK_CHARS", "4000")
-MAX_CHUNKS = int(os.environ.get("IMPORT_MAX_CHUNKS", "60"))
+# All of these are reassigned by refresh(), which reads the settings store. They are module
+# globals rather than per-call lookups because a turn makes many calls and the values must be
+# consistent within it — a change lands on the next turn, never mid-request.
+#
+# The literals here are the floor: an app that boots and has not yet refreshed (or whose
+# settings table could not be read) still points at the documented defaults instead of at
+# empty strings.
+BASE_URL = "http://localhost:11434/v1"
+API_KEY = "none"
+MODEL = "local-model"
+MAX_ROUNDS = 4
+CHUNK_SIZE = 4000
+MAX_CHUNKS = 60
+RETRIES = 3
+BACKOFF = 1.5
+BACKOFF_CAP = 15.0
+
+# Image generation, kept separate from the text model on purpose: an install can have one
+# without the other, and a text round-trip must never be delayed by a picture. The image base
+# URL falls back to the text one because a single local server usually serves both; the model
+# has no fallback because a guessed name is a 404.
+IMAGE_BASE_URL = ""
+IMAGE_MODEL = ""
+IMAGE_SIZE = "1024x1024"
 
 
-def _env_int(name, default, low=1, high=10):
-    """Env var as an int, clamped. A typo in .env must not stop the process importing."""
-    try:
-        return max(low, min(high, int(os.environ.get(name, default))))
-    except (TypeError, ValueError):
-        return default
+def refresh():
+    """Re-read every knob from the settings store. Called at startup and after each save."""
+    global BASE_URL, API_KEY, MODEL, MAX_ROUNDS, CHUNK_SIZE, MAX_CHUNKS
+    global RETRIES, BACKOFF, BACKOFF_CAP, IMAGE_BASE_URL, IMAGE_MODEL, IMAGE_SIZE
+
+    BASE_URL = (settings.value("LLM_BASE_URL") or "http://localhost:11434/v1").rstrip("/")
+    API_KEY = settings.value("LLM_API_KEY") or "none"
+    MODEL = settings.value("LLM_MODEL") or "local-model"
+
+    # Bounds are the same ones the old _env_int/_env_float clamps used, so a typo in a box
+    # lands on a workable number instead of a request that cannot succeed.
+    MAX_ROUNDS = settings.number("MAX_TOOL_ROUNDS", 1, 10)
+    RETRIES = settings.number("LLM_RETRIES", 1, 10)
+    BACKOFF = settings.decimal("LLM_RETRY_BACKOFF", 0.0, 60.0)
+    BACKOFF_CAP = settings.decimal("LLM_RETRY_BACKOFF_CAP", 0.0, 60.0)
+    CHUNK_SIZE = settings.number("IMPORT_CHUNK_CHARS", 200, 100000)
+    MAX_CHUNKS = settings.number("IMPORT_MAX_CHUNKS", 1, 500)
+
+    IMAGE_MODEL = settings.value("IMAGE_MODEL").strip()
+    # A blank image base is meaningful — it means "same server as the text model" — so it is
+    # resolved here rather than being stored as a copy that would go stale.
+    IMAGE_BASE_URL = (settings.value("IMAGE_BASE_URL") or BASE_URL).rstrip("/")
+    IMAGE_SIZE = settings.value("IMAGE_SIZE").strip()
 
 
-def _env_float(name, default, low=0.0, high=60.0):
-    try:
-        return max(low, min(high, float(os.environ.get(name, default))))
-    except (TypeError, ValueError):
-        return default
+def can_image():
+    """Whether image generation is configured at all.
 
+    One flag, read by the routes and the auto-generate hook. Unset is not an error — plenty of
+    installs are text only — it just means the button says so instead of firing a request
+    that cannot succeed.
+    """
+    return bool(IMAGE_MODEL)
 
-# How many attempts in total, so the default of 3 is "the first try and two retries". The
-# upstream is a local model server that 500s when it runs the context out or a worker dies, and
-# neither is permanent — but a 4xx is, so status decides whether the budget is spent at all.
-RETRIES = _env_int("LLM_RETRIES", 3)
-# Backoff base, doubling per attempt and capped. A local server recovers in a second or two;
-# the cap only stops a long chain of 503s from parking a turn for a minute.
-BACKOFF = _env_float("LLM_RETRY_BACKOFF", 1.5, high=10.0)
-BACKOFF_CAP = _env_float("LLM_RETRY_BACKOFF_CAP", 15.0, high=60.0)
-
-# Worth another attempt: the upstream broke, was briefly unreachable, or asked to be slowed.
-# Everything else — 400, 401, 404, 422 — is a verdict and is raised on the first try.
-RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
 
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
@@ -276,15 +301,18 @@ SCENE_SYSTEM = (
     "world does not already own. Report only the fields asked for, through save_scene."
 )
 
-HEADERS = {
-    "Authorization": f"Bearer {API_KEY}",
-    "Content-Type": "application/json",
-}
-
 # Every field a planned scene can carry. `where`, `opened_at` and `agenda` are asked for on
 # every draft — the scene form has no boxes for them — and the rest only when the caller left
 # them blank.
 SCENE_FIELDS = ("where", "opened_at", "agenda", "title", "when", "brief")
+
+
+def headers():
+    """Auth block for a request, rebuilt per call so a settings change is picked up at once."""
+    return {
+        "Authorization": f"Bearer {API_KEY}",
+        "Content-Type": "application/json",
+    }
 
 
 async def _pause(attempt, response=None):
@@ -356,7 +384,7 @@ def _parse(raw):
 
 async def _plain_round(client, messages):
     resp = await _post(
-        client, f"{BASE_URL}/chat/completions", headers=HEADERS,
+        client, f"{BASE_URL}/chat/completions", headers=headers(),
         json={"model": MODEL, "messages": messages},
     )
     return resp.json()["choices"][0]["message"].get("content") or ""
@@ -379,7 +407,7 @@ async def _stream_once(client, messages, on_delta):
         "stream": True,
     }
     async with client.stream(
-        "POST", f"{BASE_URL}/chat/completions", headers=HEADERS, json=payload
+        "POST", f"{BASE_URL}/chat/completions", headers=headers(), json=payload
     ) as resp:
         if resp.status_code >= 400:
             await resp.aread()
@@ -467,7 +495,7 @@ async def generate(messages, lookup, state):
             resp = await _post(
                 client,
                 f"{BASE_URL}/chat/completions",
-                headers=HEADERS,
+                headers=headers(),
                 json={
                     "model": MODEL,
                     "messages": messages,
@@ -539,7 +567,7 @@ async def summarize(title, previous, messages):
         resp = await _post(
             client,
             f"{BASE_URL}/chat/completions",
-            headers=HEADERS,
+            headers=headers(),
             json={
                 "model": MODEL,
                 "messages": [
@@ -549,6 +577,63 @@ async def summarize(title, previous, messages):
             },
         )
         return (resp.json()["choices"][0]["message"].get("content") or "").strip()
+
+
+async def probe_text() -> tuple:
+    """(ok, note) for the configured text endpoint.
+
+    Asks for the model list rather than spending a completion: it proves the base URL, the
+    auth header and reachability, which is everything a wrong address gets wrong. A server
+    that does not implement /models answers 404, which the note says out loud rather than
+    reporting as a hard failure — it may still be perfectly usable.
+    """
+    if not MODEL:
+        return False, "No model name is set."
+    try:
+        async with httpx.AsyncClient(timeout=12) as client:
+            resp = await client.get(f"{BASE_URL}/models", headers=headers())
+    except httpx.TransportError as exc:
+        return False, f"Could not reach {BASE_URL} ({exc.__class__.__name__})."
+    if resp.status_code == 200:
+        try:
+            listed = resp.json().get("data") or []
+        except (json.JSONDecodeError, ValueError):
+            listed = []
+        if listed:
+            names = ", ".join(str(m.get("id")) for m in listed[:6] if isinstance(m, dict))
+            return True, f"Reached {BASE_URL}. It offers: {names or 'unnamed models'}."
+        return True, f"Reached {BASE_URL} and got a model list back."
+    if resp.status_code in (401, 403):
+        return False, f"{BASE_URL} rejected the key (HTTP {resp.status_code})."
+    if resp.status_code == 404:
+        return True, (
+            f"Reached {BASE_URL}, but it has no /models route (HTTP 404). That can be normal — "
+            "try a turn before assuming it is wrong."
+        )
+    return False, f"{BASE_URL} answered HTTP {resp.status_code}: {resp.text[:160]}"
+
+
+async def probe_image() -> tuple:
+    """(ok, note) from one real generation.
+
+    A base URL that answers a GET proves nothing about /images/generations, so this spends a
+    single small image and checks the bytes are actually an image. It is a click, not a loop.
+    """
+    if not can_image():
+        return False, "No image model is set, so generation is off."
+    from . import thumbs
+
+    try:
+        data = await imagine("a plain colour swatch, flat, no text")
+    except Exception as exc:
+        return False, f"{IMAGE_BASE_URL} failed: {str(exc) or exc.__class__.__name__}"
+    found = thumbs.sniff(data)
+    if found is None:
+        return False, (
+            f"{IMAGE_BASE_URL} answered, but the body is not an image "
+            f"({len(data)} bytes). Check the path and the response format."
+        )
+    return True, f"{IMAGE_BASE_URL} returned a {found[0]} image ({len(data)} bytes)."
 
 
 async def propose_merges(catalogue: str, used: int, total: int) -> dict:
@@ -568,7 +653,7 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
         resp = await _post(
             client,
             f"{BASE_URL}/chat/completions",
-            headers=HEADERS,
+            headers=headers(),
             json={
                 "model": MODEL,
                 "messages": [
@@ -630,7 +715,7 @@ async def plan_scene(world, timeline, previous, cast, want):
         resp = await _post(
             client,
             f"{BASE_URL}/chat/completions",
-            headers=HEADERS,
+            headers=headers(),
             json={
                 "model": MODEL,
                 "messages": [
@@ -653,6 +738,74 @@ async def plan_scene(world, timeline, previous, cast, want):
                 if str(data.get(key) or "").strip()
             }
     return {}
+
+
+def _image_bytes(resp) -> bytes:
+    """Image bytes out of an image response.
+
+    Three shapes are accepted because OpenAI-compatible image servers disagree on all of
+    them: base64 inside `data[0].b64_json`, a URL to fetch from `data[0].url`, and — on a few
+    local forks — the raw image as the whole body. Content type is checked before JSON is
+    attempted, so a PNG body is never parsed as text.
+    """
+    kind = (resp.headers.get("content-type") or "").lower()
+    if kind.startswith("image/"):
+        return resp.content
+
+    try:
+        body = resp.json()
+    except (json.JSONDecodeError, ValueError):
+        return resp.content
+
+    items = body.get("data") if isinstance(body, dict) else None
+    if not items:
+        return resp.content
+    first = items[0] if isinstance(items[0], dict) else {}
+    if first.get("b64_json"):
+        try:
+            return base64.b64decode(first["b64_json"])
+        except (ValueError, TypeError) as exc:
+            raise ValueError("The server returned unreadable image data.") from exc
+    if first.get("url"):
+        url = first["url"]
+        if url.startswith("data:"):
+            _, _, encoded = url.partition(",")
+            return base64.b64decode(encoded)
+        with httpx.Client(timeout=120, headers=headers()) as plain:
+            fetched = plain.get(url)
+            fetched.raise_for_status()
+            return fetched.content
+    return resp.content
+
+
+async def imagine(prompt: str, reference: bytes = None) -> bytes:
+    """Draw one image for `prompt` and return its bytes.
+
+    `reference` is the world's own thumb, sent as a data URL where the API takes one; the
+    style is then whatever the world already looks like rather than a fresh guess. The field
+    is optional here even so — a server that ignores `image` still returns a picture.
+    """
+    if not IMAGE_MODEL:
+        raise ValueError(
+            "Image generation is not configured. Set an image model in settings "
+            "(and an image base URL if it is not the same server as the text model)."
+        )
+
+    payload = {"model": IMAGE_MODEL, "prompt": prompt, "n": 1}
+    if IMAGE_SIZE:
+        payload["size"] = IMAGE_SIZE
+    if reference:
+        payload["response_format"] = "b64_json"
+        payload["image"] = "data:image/png;base64," + base64.b64encode(reference).decode("ascii")
+
+    async with httpx.AsyncClient(timeout=300) as client:
+        resp = await _post(
+            client, f"{IMAGE_BASE_URL}/images/generations", headers=headers(), json=payload
+        )
+    data = _image_bytes(resp)
+    if not data:
+        raise ValueError("The image endpoint returned no image.")
+    return data
 
 
 def _units(text):
@@ -760,7 +913,7 @@ async def _extract_chunk(client, chunk, index, total, hint=""):
     resp = await _post(
         client,
         f"{BASE_URL}/chat/completions",
-        headers=HEADERS,
+        headers=headers(),
         json={
             "model": MODEL,
             "messages": [
