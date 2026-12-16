@@ -15,12 +15,14 @@
       No preset resolves — the built-in sections are used.
     {% endif %}
     Sections are edited on the preset itself; this page only picks one and adds local extras.
+    Every preset is listed, including ones written for another world — a preset's world is
+    where it was written, not a limit on where it can be used.
   </p>
   <form method="post" action="/worlds/{{ world.id }}/preset" class="inline">
     <select name="preset_id">
       <option value="">— follow the app default —</option>
       {% for p in presets %}
-        <option value="{{ p.id }}"{% if world.preset_id == p.id %} selected{% endif %}>{{ p.name }}</option>
+        <option value="{{ p.id }}"{% if world.preset_id == p.id %} selected{% endif %}>{{ p.name }}{% if p.world_id and p.world_id != world.id %} (other world){% endif %}</option>
       {% endfor %}
     </select>
     <button class="ghost">Set</button>

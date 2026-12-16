@@ -7,6 +7,10 @@
   it is used from there down — the nearest assignment wins, then the app default, then the
   built-in sections. Leaving a scope unset is a choice: it follows the level above.
 </p>
+<p class="muted tiny">
+  A preset's world only records where it was written. Any preset can be assigned to any world,
+  arc or scene, and the choice on each is independent of every other.
+</p>
 {% if saved %}<p class="ok">Saved.</p>{% endif %}
 {% if error == 'default' %}<p class="error">The default preset cannot be deleted — make another one the default first.</p>{% endif %}
 
@@ -15,7 +19,7 @@
     <article class="card preset-card{% if preset and p.id == preset.id %} on{% endif %}">
       <h2><a href="/presets/{{ p.id }}">{{ p.name }}</a></h2>
       {% if p.is_default %}<span class="world-tone">app default</span>{% endif %}
-      {% if p.world_id %}<span class="world-tone">private to one world</span>{% endif %}
+      {% if p.world_id %}<span class="world-tone">written for one world</span>{% endif %}
       <p class="world-meta">{{ p.section_count }} section{{ '' if p.section_count == 1 else 's' }}</p>
     </article>
   {% endfor %}
@@ -76,7 +80,7 @@
 
 <section class="card">
   <h2>Worlds using this preset</h2>
-  <p class="muted tiny">Assigning here is the same as the picker on the world page.</p>
+  <p class="muted tiny">Assigning here is the same as the picker on the world page, and any world can take any preset. Unassigning only clears the world — arcs and scenes below it that point here keep their own choice.</p>
   <ul class="list">
   {% for w in worlds %}
     <li>
