@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}{{ 'New ' ~ kind if not entity else entity.name }} · {{ world.name }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+<h1>{{ 'New ' ~ kind if not entity else entity.name }}</h1>
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if saved %}<p class="ok">Saved.</p>{% endif %}
+
+<p class="muted tiny">
+  The fields below are the ones a <strong>{{ kind }}</strong> has. <code>Look</code> is what an
+  image would show, so it is the only field a thumbnail reads; <code>Secrets</code> and
+  <code>Notes</code> never reach the prompt unless the model looks the entry up.
+</p>
+
+<form method="post" action="{{ ('/worlds/' ~ world.id ~ '/entities') if not entity else ('/worlds/' ~ world.id ~ '/entities/' ~ entity.id) }}" class="grid">
+  <label>Kind
+    <select name="kind">
+      {% for k in kinds %}
+        <option value="{{ k }}"{% if k == kind %} selected{% endif %}>{{ k }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Name<input name="name" value="{{ entity.name if entity else '' }}" required autocomplete="off"></label>
+  <label>Keywords<input name="keywords" value="{{ entity.keywords if entity else '' }}"
+                        placeholder="comma, separated, alias, terms"></label>
+
+  {% for f in spec %}
+    <label>{{ f.label }}
+      {% if f.kind == 'text' %}
+        <input name="{{ f.key }}" value="{{ (entity or {}).get(f.key) or '' }}"
+               autocomplete="off"{% if f.pick %} data-pick="1"{% endif %}>
+      {% else %}
+        <textarea name="{{ f.key }}" rows="4"
+                  {% if f.pick %}data-pick="1"{% endif %}>{{ (entity or {}).get(f.key) or '' }}</textarea>
+      {% endif %}
+    </label>
+    <p class="muted tiny">{{ f.help }}</p>
+  {% endfor %}
+
+  <div class="actions">
+    <button>{{ 'Create entry' if not entity else 'Save entry' }}</button>
+    <a class="button ghost" href="/worlds/{{ world.id }}">Cancel</a>
+  </div>
+</form>
+
+{% if entity %}
+<section class="card">
+  <h2>Split the prose</h2>
+  {% if split %}
+    <p class="muted">Job #{{ split.id }} is reading this entry. <a href="/worlds/{{ world.id }}/entities/{{ entity.id }}/split/{{ split.id }}">watch it</a>.</p>
+  {% else %}
+    <p class="muted tiny">Asks the model to move this entry's prose into the typed fields and shows you the result before anything is written. Text is moved, not rewritten, so nothing is lost if you like none of it.</p>
+    <form method="post" action="/worlds/{{ world.id }}/entities/{{ entity.id }}/split">
+      <button class="ghost">Propose a split</button>
+    </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Delete</h2>
+  <form method="post" action="/worlds/{{ world.id }}/entities/{{ entity.id }}/delete"
+        onsubmit='return confirm({{ ("Delete " ~ entity.name ~ "?")|tojson }})'>
+    <button class="danger">Delete entry</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Split · {{ entity.name }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/worlds/{{ world.id }}/entities/{{ entity.id }}">← {{ entity.name }}</a></p>
+<h1>Split <em>{{ entity.name }}</em></h1>
+
+{% if failed %}
+  {% if job.status == 'running' %}
+    <p class="muted">Reading the entry… the page reloads when the model answers.</p>
+    <div class="bar"><div class="bar-fill pulse"></div></div>
+    <p class="muted tiny">Job #{{ job.id }}.</p>
+    <script>
+    /* Poll the split job, then reload once it closes. The page it reloads into is the same
+       URL with the job now done, so the proposal is rendered server-side, not assembled here. */
+    const splitJob = {{ job.id }};
+    const splitTimer = setInterval(checkSplit, 1200);
+    async function checkSplit() {
+      try {
+        const r = await fetch("/jobs/" + splitJob + "/status", { cache: "no-store" });
+        const d = await r.json();
+        if (d.status === "running") return;
+        clearInterval(splitTimer);
+        location.reload();
+      } catch (e) { console.warn("[dreamloom] split poll failed", e); }
+    }
+    </script>
+  {% else %}
+    <p class="error">{{ job.message or 'The split failed.' }}</p>
+    <p class="muted tiny">Nothing was changed. You can try again from the entry page.</p>
+  {% endif %}
+{% else %}
+  <p class="muted">Review below. Nothing is written until you save, and the fields are editable — the proposal is a starting point, not a verdict.</p>
+
+  <form method="post" action="/worlds/{{ world.id }}/entities/{{ entity.id }}/split" class="grid">
+    <label>Keywords<input name="keywords" value="{{ entity.keywords }}" autocomplete="off"></label>
+    {% for f in spec %}
+      <label>{{ f.label }}
+        {% if f.kind == 'text' %}
+          <input name="{{ f.key }}" value="{{ values.get(f.key, '') }}" autocomplete="off">
+        {% else %}
+          <textarea name="{{ f.key }}" rows="4">{{ values.get(f.key, '') }}</textarea>
+        {% endif %}
+      </label>
+      <p class="muted tiny">{{ f.help }}</p>
+    {% endfor %}
+    <div class="actions">
+      <button>Apply split</button>
+      <a class="button ghost" href="/worlds/{{ world.id }}/entities/{{ entity.id }}">Cancel</a>
+    </div>
+  </form>
+{% endif %}
+{% endblock %}

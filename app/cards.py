@@ -1,4 +1,11 @@
-"""Read SillyTavern character cards (JSON or PNG) and map them onto a world card."""
+"""Read SillyTavern character cards (JSON or PNG) and map them onto a world card.
+
+A card is prose in named boxes, and the entity schema is now typed. So the mapping is explicit
+rather than a blob: the character's `description` becomes `look` (it is overwhelmingly
+appearance and bearing in practice), `personality` becomes `personality`, and the whole raw
+block is kept in `content` as notes so nothing is lost if the split reads wrong. Greetings,
+example dialogue and the scenario become lore entries of their own.
+"""
 
 import base64
 import json
@@ -15,10 +22,10 @@ DESCRIPTION_LIMIT = 600
 
 CARD_HINT = (
     "\n\nThe passage is a character card, not prose. The named character is one entry of kind "
-    "npc: fold their description and personality into it and keep the voice detail. Split the "
-    "scenario, every greeting, the example dialogue and any lorebook residue into separate "
-    "entries of their own. Give every named person, place, faction and item its own entry "
-    "rather than leaving them inside one blob."
+    "npc: put their appearance in `look`, their manner in `personality`, their speech in "
+    "`voice`. Split the scenario, every greeting, the example dialogue and any lorebook "
+    "residue into separate entries of their own. Give every named person, place, faction and "
+    "item its own entry rather than leaving them inside one blob."
 )
 
 SOURCE_FIELDS = (
@@ -158,6 +165,12 @@ def _render_source(name: str, core: dict) -> str:
 
 
 def build_world(card: dict, fallback_name: str = "") -> dict:
+    """Map a card onto world fields and typed seed entries.
+
+    `seed_entries` are full entities — kind, name, keywords and a value map — so the preview
+    and the extractor's fold-in both work on typed fields from the first second, before any
+    model call. `content` keeps the original prose as notes so a bad split is recoverable.
+    """
     core = card["data"] if isinstance(card.get("data"), dict) else card
 
     name = _text(core.get("name")) or fallback_name.strip() or "Imported card"
@@ -169,9 +182,17 @@ def build_world(card: dict, fallback_name: str = "") -> dict:
 
     seeds = []
 
-    body = "\n\n".join(p for p in (description, personality) if p)
-    if body:
-        seeds.append({"kind": "npc", "name": name, "keywords": keywords, "content": body})
+    if description or personality:
+        seeds.append({
+            "kind": "npc",
+            "name": name,
+            "keywords": keywords,
+            "values": {
+                "look": description,
+                "personality": personality,
+                "content": "\n\n".join(p for p in (description, personality) if p),
+            },
+        })
 
     book = core.get("character_book")
     if isinstance(book, dict):
@@ -189,7 +210,7 @@ def build_world(card: dict, fallback_name: str = "") -> dict:
                 "kind": normalize_kind(entry.get("type") or entry.get("kind")),
                 "name": label,
                 "keywords": ", ".join(keys),
-                "content": content,
+                "values": {"content": content},
             })
 
     return {

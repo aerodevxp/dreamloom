@@ -26,11 +26,6 @@ from pathlib import Path
 
 log = logging.getLogger("uvicorn.error")
 
-# The same variable and the same default db.DB_PATH uses, read here instead of imported.
-# Importing db would close a cycle — db imports thumbs for drop_thumb(), so thumbs importing
-# db means db is still half-built when this module executes and db.DB_PATH does not exist
-# yet. thumbs is a leaf utility on the filesystem; it should not need the database module at
-# all. The default must stay in step with db.DB_PATH.
 DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
 
 DATA_DIR = Path(DB_PATH).parent
@@ -38,8 +33,6 @@ THUMB_DIR = DATA_DIR / "thumbs"
 
 MAX_BYTES = 8 * 1024 * 1024
 
-# Magic bytes → extension and media type. Only formats every browser renders natively, and
-# only ones an image endpoint or a file picker actually produces.
 PNG = (b"\x89PNG\r\n\x1a\n", ".png", "image/png")
 JPEG = (b"\xff\xd8\xff", ".jpg", "image/jpeg")
 GIF = (b"GIF87a", ".gif", "image/gif")
@@ -50,8 +43,6 @@ WEBP = (WEBP_HEAD, ".webp", "image/webp")
 
 MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
-# A stored filename is always one we made, but it is still normalised on the way back out so
-# a hand-edited column can never walk out of the directory.
 SAFE = re.compile(r"[A-Za-z0-9_-]+\.[a-z]{3,4}")
 
 
@@ -60,11 +51,6 @@ class ThumbError(ValueError):
 
 
 def sniff(data: bytes):
-    """(extension, media type) for the image magic in `data`, or None.
-
-    WEBP is two markers with a length between them, so it cannot be a plain prefix test: the
-    RIFF header is checked, then the WEBP tag at offset 8, where the format puts it.
-    """
     if data.startswith(PNG[0]):
         return PNG[1], PNG[2]
     if data.startswith(JPEG[0]):
@@ -77,7 +63,6 @@ def sniff(data: bytes):
 
 
 def to_bytes(value):
-    """Image bytes from an upload: base64 text, a data URL, or raw bytes."""
     if isinstance(value, (bytes, bytearray)):
         return bytes(value)
     text = (value or "").strip()
@@ -92,7 +77,6 @@ def to_bytes(value):
 
 
 def validate(data: bytes):
-    """Extension for `data`, or raise. Size first: a 40 MB upload need not be sniffed."""
     if not data:
         raise ThumbError("The image was empty.")
     if len(data) > MAX_BYTES:
@@ -104,7 +88,6 @@ def validate(data: bytes):
 
 
 def path(name):
-    """Absolute path for a stored name. Non-conforming names are refused, not followed."""
     base = Path(name or "").name
     if not SAFE.fullmatch(base):
         return None
@@ -116,7 +99,6 @@ def media(name):
 
 
 def read(name):
-    """Bytes of a stored thumb, or None. Used as a style reference, never for serving."""
     target = path(name)
     if target is None:
         return None
@@ -127,7 +109,6 @@ def read(name):
 
 
 def store(data: bytes) -> str:
-    """Write image bytes under a fresh random name and return it."""
     ext = validate(data)
     THUMB_DIR.mkdir(parents=True, exist_ok=True)
     name = secrets.token_hex(16) + ext
@@ -136,7 +117,6 @@ def store(data: bytes) -> str:
 
 
 def drop(name):
-    """Delete a stored thumb. Best effort — a missing file is not an error worth raising."""
     target = path(name)
     if target is None:
         return
@@ -152,21 +132,23 @@ PROMPT_TAIL = (
 )
 
 
-def suggest(target, row, world):
-    """A first-pass image prompt from the row's own text.
+def suggest(target, row, world, looks=()):
+    """A first-pass image prompt built from typed fields, never from prose.
 
-    Deliberately cheap and literal: the point is a usable starting image, not a prompt
-    engineer. The world's tone is carried at every level because it is the one field that
-    decides whether the result reads as the same setting, and the tail keeps the output
-    usable as a thumbnail rather than as a poster with titles on it.
+    `look` is the whole reason the field exists: a description of what is actually visible
+    beats a stitched-together summary of who somebody is. Personality is deliberately excluded
+    — a guarded, funny person is still a person — and only `look`-bearing fields are read.
+
+    `looks` carries the cast's own look lines for a scene, so people in the picture are drawn
+    as written rather than as the model guesses from a title.
     """
     tone = (world.get("tone") or "").strip()
     style = f" Tone: {tone}." if tone else ""
     name = (world.get("name") or "an unnamed world").strip()
 
     if target == "world":
-        body = (world.get("description") or "").strip()
         head = f'An establishing illustration of the world "{name}".'
+        body = (world.get("description") or "").strip()
         scene = ""
     elif target == "timeline":
         head = f'An illustration of a story arc in the world "{name}".'
@@ -174,20 +156,24 @@ def suggest(target, row, world):
         scene = (world.get("description") or "").strip()
     else:
         head = f'An illustration of a scene from the world "{name}".'
-        scene = (row.get("summary") or "").strip()
         body = " ".join(
-            p for p in (
+            part for part in (
                 (row.get("title") or "").strip(),
-                (row.get("brief") or "").strip(),
                 (row.get("location") or "").strip(),
-            ) if p
+                (row.get("look") or "").strip(),
+                (row.get("summary") or "").strip(),
+            ) if part
         )
+        scene = (world.get("description") or "").strip()
 
     parts = [head]
     if body:
         parts.append(body)
     if scene and scene != body:
         parts.append(scene)
+    people = [look.strip() for look in looks if (look or "").strip()]
+    if people and target != "world":
+        parts.append("In frame, described: " + "; ".join(people) + ".")
     parts.append(style.strip())
     parts.append(PROMPT_TAIL)
     return " ".join(p for p in parts if p).strip()[:1200]

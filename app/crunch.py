@@ -3,32 +3,15 @@
 Reviewable by default: nothing is deleted until the review page is committed. `sweep()` is the
 exception — it is the same work minus the asking, for the post-import path.
 
-Duplicates come from two passes over the same catalogue:
-
-  1. Lexical. Names are matched on identity, not on an identical string. A name is exploded
-     into every alias it declares — "Raph (Raphael)" yields both "raph" and "raphael" — and an
-     alias that is a prefix of another counts as the same subject ("Raph"/"Raphael",
-     "Ann"/"Anna"). Descriptors after the first comma ("Kaelen, the smith" → "smith") are
-     held as weak aliases so two entries sharing only a job title do not glue together.
-     Comparison is blocked on the first two characters of each alias, so a large world does
-     not compare every pair with SequenceMatcher.
-  2. Model. The catalogue is handed to the LLM and it names the groups itself. This is the
-     only pass that catches two entries with unrelated names or with nothing lexically in
-     common, which is most real duplication. Its groups are hydrated against the entries and
-     subtracted from whatever the lexical pass already claimed.
-
-Dead entries are a separate sweep: empty bodies, bodies that only restate one of the entry's
-own names, and one-character names.
-
-The survivor keeps its row, kind and colour, defaults to the most complete name, and inherits
-a colour when it has none. Absorbed rows are deleted, their names and keywords always fold
-into the survivor, and their bodies fold in too under union mode.
+Entries are typed now, so sameness is judged on two things: the name, and the joined bodies of
+every field the kind has. A merge unions field by field, so a look from one row and a
+personality from another survive together instead of one blob winning outright.
 """
 
 import re
 from difflib import SequenceMatcher
 
-from . import db
+from . import db, fields
 
 NOISE = re.compile(r"[^a-z0-9 ]+")
 SPACES = re.compile(r"\s+")
@@ -43,21 +26,17 @@ LEADING_THE = re.compile(r"^the\s+", re.I)
 NAME_FLOOR = 0.86
 CONTENT_FLOOR = 0.6
 ALIAS_BODY = 0.3
-CROSS_FLOOR = 0.93
+CROSS_FLOOR = 0.99
 COVER_FLOOR = 0.85
 MAX_GROUP = 12
 MIN_NAME = 2
 MIN_ALIAS = 2
 BLOCK = 2
-BODY_CAP = 600
+BODY_CAP = 900
 
-# What the model is shown per entry, and how many entries it is shown at all.
 SNIPPET = 110
 CATALOGUE_LIMIT = 400
 
-# Debris codes. `sweep()` drops only `empty`; a body that merely restates the name can still
-# be a name worth keeping ("X", "The Vault") and a one-character name is often deliberate, so
-# both wait for a human instead of being auto-removed.
 DEAD_EMPTY = "empty"
 DEAD_RESTATES = "restates"
 DEAD_SHORT = "short"
@@ -68,12 +47,14 @@ def normalize(text) -> str:
 
 
 def headline(text) -> str:
-    """Normalized body, capped. Six hundred characters is plenty to judge sameness."""
     return normalize(text)[:BODY_CAP]
 
 
+def body(entity) -> str:
+    return fields.body_of(entity)
+
+
 def core(name) -> str:
-    """Drop the trailing qualifier so "Kaelen, the smith" meets "Kaelen"."""
     return normalize(name).split(",")[0].strip()
 
 
@@ -86,13 +67,11 @@ def ratio(a, b) -> float:
 
 
 def covers(a, b) -> bool:
-    """True when one text is essentially the other plus extra words."""
     short, long_ = sorted((a, b), key=len)
     return bool(short) and short in long_ and len(short) / len(long_) > 0.6
 
 
 def variants(x, y) -> bool:
-    """True when one alias is a truncation of the other: Raph / Raphael, Ann / Anna."""
     if not x or not y:
         return False
     short, long_ = sorted((x, y), key=len)
@@ -109,7 +88,6 @@ def _split_aliases(text) -> set:
 
 
 def identities(name) -> tuple:
-    """(strong, weak) alias sets for a name. Strong ones identify the subject itself."""
     name = (name or "").strip()
     strong, weak = set(), set()
     if not name:
@@ -132,7 +110,6 @@ def identities(name) -> tuple:
 
 
 def _name_match(a, b) -> tuple:
-    """(score, strong) for two names. Zero score means unrelated."""
     sa, wa = identities(a)
     sb, wb = identities(b)
     best, strong = 0.0, False
@@ -167,7 +144,6 @@ def sentences(text) -> list:
 
 
 def union_text(base, extra, sep="\n") -> str:
-    """base plus the sentences of extra it does not already carry."""
     have = sentences(base)
     keep = []
     for line in sentences(extra):
@@ -192,34 +168,34 @@ def union_keywords(base, extra) -> str:
 
 
 def absorb(held, entry):
-    """Fold a duplicate into the entry already held under the same name."""
-    held["content"] = union_text(held.get("content") or "", entry.get("content") or "")
+    """Fold a duplicate into the entry already held under the same name, field by field."""
+    held_values = held.setdefault("values", {})
+    for key, value in (entry.get("values") or {}).items():
+        held_values[key] = union_text(held_values.get(key) or "", value or "")
     held["keywords"] = union_keywords(held.get("keywords") or "", entry.get("keywords") or "")
 
 
 def compare(a, b):
-    """(score, strong_alias, body) or None when the two entries are not the same thing."""
     name, strong = _name_match(a["name"], b["name"])
     if not name:
         return None
 
-    body = ratio(headline(a["content"]), headline(b["content"]))
-    both = (headline(a["content"]), headline(b["content"]))
+    body_a, body_b = headline(body(a)), headline(body(b))
+    scored_body = ratio(body_a, body_b)
 
     if a["kind"] == b["kind"]:
         floor = ALIAS_BODY if strong else CONTENT_FLOOR
-        if body >= floor or covers(*both):
-            return round((name + body) / 2, 3), strong, body
+        if scored_body >= floor or covers(body_a, body_b):
+            return round((name + scored_body) / 2, 3), strong, scored_body
         return None
 
-    # Different kinds: only near-identical bodies, so kind is the thing being corrected.
-    if body >= CROSS_FLOOR:
-        return round((name + body) / 2, 3), strong, body
+    # Cross-kind only merges on a near-identical body: the kind was a guess, not a subject.
+    if scored_body >= CROSS_FLOOR:
+        return round((name + scored_body) / 2, 3), strong, scored_body
     return None
 
 
 def groups(entities) -> list:
-    """Cluster entries that look like the same thing. Strongest overlap first."""
     items = list(entities)
     by_id = {e["id"]: e for e in items}
 
@@ -265,8 +241,7 @@ def groups(entities) -> list:
     for members in clusters.values():
         if len(members) < 2:
             continue
-        # Most complete name first, then the longest body: "Raph (Raphael)" beats "Raph".
-        members.sort(key=lambda e: (len(e["name"]), len(e["content"])), reverse=True)
+        members.sort(key=lambda e: (len(e["name"]), len(body(e))), reverse=True)
         members = members[:MAX_GROUP]
         ids = {e["id"] for e in members}
         pair = [
@@ -289,29 +264,17 @@ def groups(entities) -> list:
 
 
 def build_catalogue(entities) -> tuple:
-    """The listing the model is asked about: (text, used, total).
-
-    One line per entry, id first so the answer can come back as bare numbers. Entries are
-    sorted by kind then name to keep related material near each other, and the body is cut to
-    a snippet — enough to tell two entries apart, small enough to fit many in one call.
-    """
     items = sorted(entities, key=lambda e: (e["kind"], e["name"].lower()))
     total = len(items)
     used = items[:CATALOGUE_LIMIT]
     lines = []
     for e in used:
-        snippet = " ".join((e["content"] or "").split())[:SNIPPET]
+        snippet = " ".join(body(e).split())[:SNIPPET]
         lines.append(f"{e['id']} | {e['kind']} | {e['name']} | {snippet}")
     return "\n".join(lines), len(used), total
 
 
 def hydrate(groups, entities, taken=()) -> list:
-    """Turn the model's id groups into the same shape the lexical pass returns.
-
-    Ids the model invented, repeated, or already covered by a lexical group are dropped; a
-    group that falls below two members goes with them. Accepted ids are added to `taken` so an
-    entry can only appear in one proposal.
-    """
     by_id = {e["id"]: e for e in entities}
     taken = set(taken)
     out = []
@@ -331,7 +294,7 @@ def hydrate(groups, entities, taken=()) -> list:
             continue
 
         members = [by_id[i] for i in ids]
-        members.sort(key=lambda e: (len(e["name"]), len(e["content"])), reverse=True)
+        members.sort(key=lambda e: (len(e["name"]), len(body(e))), reverse=True)
         members = members[:MAX_GROUP]
         taken.update(e["id"] for e in members)
 
@@ -349,15 +312,14 @@ def hydrate(groups, entities, taken=()) -> list:
 
 
 def dead(entities) -> list:
-    """Entries worth dropping outright: no body, or a body that only restates a name."""
     out = []
     for e in entities:
-        body = normalize(e["content"])
+        stored = normalize(body(e))
         strong, weak = identities(e["name"])
         names = strong | weak
-        if not body:
-            out.append({"entry": e, "code": DEAD_EMPTY, "why": "empty body"})
-        elif body in names:
+        if not stored:
+            out.append({"entry": e, "code": DEAD_EMPTY, "why": "nothing stored"})
+        elif stored in names:
             out.append({
                 "entry": e, "code": DEAD_RESTATES, "why": "body only restates the name",
             })
@@ -368,28 +330,6 @@ def dead(entities) -> list:
 
 
 def sweep(conn, world_id, only=None) -> tuple:
-    """Merge the certain duplicates and drop the certain debris. No review step.
-
-    Called straight after an import commits, so a freshly imported world arrives already
-    tidied instead of needing a detour through the review page.
-
-    Conservative on purpose. A group is only auto-merged when each member's name is a strong
-    alias of the survivor's — one name is a form of the other — because that is the case a
-    careful editor would not hesitate over. Fuzzy-name groups and cross-kind pairs are left
-    for review. Merges union the bodies, so no sentence is lost either way.
-
-    **Deletion is scoped by `only`** — the ids the caller just inserted. Merging can safely
-    run world-wide because it never takes prose away; *dropping* is what an author notices,
-    and a row typed by hand must not vanish because an unrelated import ran a day later.
-    Callers with no fresh rows pass `only=None` to sweep the whole world.
-
-    Only empty bodies are dropped even then. A body that restates the name, or a
-    one-character name, reads as deliberate as often as it reads as debris, and every
-    auto-deletion is a row the author cannot get back — the review page lists both instead.
-
-    Empty bodies are recomputed after the merges, since a survivor can end up empty once its
-    duplicates fold into it. Returns (merged, dropped).
-    """
     merged = 0
     for group in groups(db.entities(conn, world_id)):
         survivor = group["survivor"]
@@ -416,7 +356,15 @@ def sweep(conn, world_id, only=None) -> tuple:
 
 
 def apply(conn, survivor_id, ids, mode="longest") -> bool:
-    """Merge ids into survivor_id. Returns False when there is nothing to do."""
+    """Merge ids into survivor_id. Returns False when there is nothing to do.
+
+    Per column, never per row: the survivor keeps its own text under `mode="longest"` and
+    gains the others' under `mode="union"`, but keywords, the others' names as lookup terms
+    and any colour always fold in, because those are index rather than prose.
+
+    Only the survivor's own kind's columns are written, so a cross-kind merge cannot leave a
+    field the survivor has no space for.
+    """
     survivor = db.entity(conn, survivor_id)
     if survivor is None:
         return False
@@ -426,17 +374,18 @@ def apply(conn, survivor_id, ids, mode="longest") -> bool:
         return False
 
     keywords = survivor["keywords"]
-    content = survivor["content"]
     color = survivor["color"]
+    values = {key: survivor.get(key) or "" for key in fields.keys(survivor["kind"])}
+
     for other in others:
         keywords = union_keywords(keywords, other["keywords"])
-        # Keep the absorbed names as lookup terms so "Raphael" still finds the "Raph" row.
         keywords = union_keywords(keywords, other["name"])
         if not color and other["color"]:
             color = other["color"]
         if mode == "union":
-            content = union_text(content, other["content"])
+            for key in values:
+                values[key] = union_text(values[key], other.get(key) or "")
 
-    db.update_entity(conn, survivor_id, content, keywords, color or None)
+    db.update_entity(conn, survivor_id, values, keywords, color or None)
     db.delete_entities(conn, [o["id"] for o in others])
     return True

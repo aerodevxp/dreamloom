@@ -2,16 +2,11 @@ import random
 import re
 from datetime import date, timedelta
 
-from . import settings
+from . import fields, settings
 
-# Both are reassigned by refresh() so a settings change is picked up on the next turn without
-# a restart. The literals are the floor for an app that has not refreshed yet.
 LIMIT = 40
 SUMMARY_CHARS = 400
 
-# How long the scene state may go unwritten before the directive stops asking and starts
-# telling. DUE is a suggestion, EVERY is the hard nudge. These are prompt cadence, not
-# transport, so they stay here rather than in the settings store.
 STATE_DUE = 2
 STATE_EVERY = 3
 
@@ -29,15 +24,8 @@ MODE_DIRECTIVES = {
     ),
 }
 
-# Where in a stamp to look for the date to anchor on. A leading `YYYY-MM-DD` is the exact
-# shape the fallbacks write themselves, but a stamp that reached here from a model or a hand
-# edit is more likely to carry the date inside prose — "Tuesday 2026-03-12, mid-afternoon" —
-# and only looking at the front made those fall straight through to today's real date. That
-# is a whole wrong era, not a wrong afternoon, so the date is searched for anywhere.
 STAMPED = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
-# Used only when a scene is created with the timeframe box left blank. The list is about
-# moving the story along without claiming detail the world may not own.
 WHEN_FALLBACKS = [
     "later that same day",
     "the next morning",
@@ -50,8 +38,6 @@ WHEN_FALLBACKS = [
     "much later that season",
 ]
 
-# Clock times for a stock opening stamp, when the model gave nothing usable. Broad parts of
-# the day rather than exact minutes, so a fallback never contradicts the prose.
 CLOCK_FALLBACKS = [
     "early morning",
     "late morning",
@@ -63,8 +49,6 @@ CLOCK_FALLBACKS = [
     "night",
 ]
 
-# Likewise for a blank brief. Each is a one-line premise generic enough to fit almost any
-# world, so it seeds the scene without inventing setting detail.
 BRIEF_FALLBACKS = [
     "An arrival nobody expected.",
     "A quiet stretch that does not stay quiet.",
@@ -82,7 +66,6 @@ BRIEF_FALLBACKS = [
 
 
 def refresh():
-    """Re-read the two tunables from the settings store."""
     global LIMIT, SUMMARY_CHARS
     LIMIT = settings.number("CONTEXT_MESSAGES", 1, 500)
     SUMMARY_CHARS = settings.number("SCENE_SUMMARY_CHARS", 80, 4000)
@@ -94,7 +77,6 @@ def normalize_mode(mode):
 
 
 def _stamped(previous):
-    """The date inside a stamp, or None. Searched for anywhere, not just at the front."""
     match = STAMPED.search((previous or "").strip())
     if not match:
         return None
@@ -105,16 +87,6 @@ def _stamped(previous):
 
 
 def suggest_when(previous):
-    """A plausible next timeframe, when the scene form was left blank.
-
-    A real date is pushed forward by a random one to two weeks so it stays ordered without
-    being exact; anything else falls back to a stock phrase. Either way the new scene lands
-    *after* the one before it, which is what keeps the rail a chronology.
-
-    The date is looked for anywhere in the previous stamp, because the thing being anchored is
-    an era: a scene that fell back to today's real date when the world was ten years on would
-    be off by a decade rather than by an afternoon.
-    """
     base = _stamped(previous)
     if base:
         return (base + timedelta(days=random.randint(1, 14))).isoformat()
@@ -122,13 +94,6 @@ def suggest_when(previous):
 
 
 def suggest_opened(previous):
-    """A concrete opening stamp — weekday, date, clock — when nothing better is available.
-
-    The clock a scene runs on has to start somewhere and has to carry a calendar, so a failed
-    or skipped model call cannot leave the start blank or vague. A date anywhere in `previous`
-    is the anchor to move forward from; anything else anchors on today, which is only right
-    for a world running on the real calendar.
-    """
     base = _stamped(previous)
     if base is None:
         base = date.today()
@@ -147,7 +112,6 @@ def context(world, timeline, scene):
         "world_tone": world["tone"],
         "world_rules": world["rules"],
         "scene_title": scene["title"],
-        # State is read off the scene, never the timeline: it belongs to the moment.
         "scene_location": scene.get("location") or "",
         "scene_time": scene.get("time") or "",
         "scene_agenda": scene.get("agenda") or "",
@@ -175,18 +139,6 @@ def point_of_view(scene):
 
 
 def when_directive(scene):
-    """Anchor the scene in time, and keep the anchor honest.
-
-    Appended rather than authored as a section, so it survives a raw prompt override and any
-    section the author deleted. A scene with no timeframe is not an error — the migration
-    backfills nothing it can invent and a hand-written scene may predate this — so it asks for
-    one instead of asserting a blank.
-
-    The wording ties the timeframe to the clock on purpose. The two are one moment at two
-    grains and the model is asked for both, so without saying so it will happily send a
-    timeframe a few years off its own clock — and the page then prints the pair side by side
-    and reads as two different scenes.
-    """
     when = (scene.get("when_at") or "").strip()
     if not when:
         return (
@@ -205,17 +157,6 @@ def when_directive(scene):
 
 
 def clock_directive(scene):
-    """Hold the scene's clock: a fixed opening stamp and a moving present.
-
-    The opening stamp is what makes a scene a moment rather than a mood, and it never moves.
-    The present is what the prose is allowed to advance, and it may widen into a span once a
-    scene runs long instead of ticking exact minutes forever. The clock always carries a
-    weekday and a date, because "evening" alone stops sorting a week of scenes.
-
-    It is also the authority the timeframe is derived from wherever the two are written, so
-    the directive says so rather than leaving the model to guess which of its own two answers
-    wins.
-    """
     opened = (scene.get("opened_at") or "").strip()
     now = (scene.get("time") or "").strip()
     if not opened and not now:
@@ -243,7 +184,6 @@ def clock_directive(scene):
 
 
 def brief_directive(scene):
-    """What the scene is for. Empty when no brief was given."""
     brief = (scene.get("brief") or "").strip()
     if not brief:
         return ""
@@ -255,11 +195,6 @@ def brief_directive(scene):
 
 
 def agenda_directive(scene):
-    """What is meant to happen. Empty when there is no agenda.
-
-    The agenda is the intended shape of the scene, so the model needs it spelled out; the
-    player may not have been shown it yet, which is why the UI can blur it.
-    """
     agenda = (scene.get("agenda") or "").strip()
     if not agenda:
         return ""
@@ -276,13 +211,6 @@ def has_state(scene):
 
 
 def state_directive(turns_since, scene_filled=False):
-    """Keep `set_state` on a two-to-three turn cadence, per scene.
-
-    Appended rather than left to a prompt section, so it survives a raw prompt override and
-    any section the author deleted. `turns_since` is measured from the scene's stored stamp,
-    not guessed from the transcript length, so it stays honest across long scenes. The state
-    is the scene's own: rewriting it here must not touch any other scene in the arc.
-    """
     try:
         since = int(turns_since)
     except (TypeError, ValueError):
@@ -318,18 +246,27 @@ def state_directive(turns_since, scene_filled=False):
     )
 
 
-def speaker_directive(cast, scene):
-    """How to tag speakers, and how to make a quote attributable without a tag.
+def cast_block(cast_rows):
+    """The cast as labelled facts: look, personality and voice, never secrets.
 
-    Empty when the world has no cast to draw from. The tagging rule is spelled out with an
-    example because the failure mode is invisible in the reply — an untagged wall of prose
-    reads fine and only falls apart at render time, where every line is attributed blind.
-
-    The second half matters as much as the first: tags are the model's preference, and a quote
-    buried in a `[narrator]` beat is re-attributed lexically later. Naming the speaker against
-    the quote — `“Get back,” Raph said` — is what makes that lexical pass land, so it is asked
-    for explicitly rather than left to chance.
+    Only `fields.prompt_keys` are rendered, and only from the entity itself. Secrets and notes
+    are reachable through lookup_world, so the block stays a working description rather than a
+    dossier the model has to read past — and `look` is what makes an NPC describable by
+    appearance instead of by adjective.
     """
+    if not cast_rows:
+        return ""
+    blocks = []
+    for row in cast_rows:
+        body = fields.render(row, fields.prompt_keys(row["kind"]))
+        if body:
+            blocks.append(f"**{row['name']}** ({row['kind']})\n{body}")
+    if not blocks:
+        return ""
+    return "The cast:\n\n" + "\n\n".join(blocks)
+
+
+def speaker_directive(cast, scene):
     names = [c.strip() for c in cast or () if c and c.strip()]
     if not names:
         return ""
@@ -359,7 +296,6 @@ def speaker_directive(cast, scene):
 
 
 def _scene_line(scene):
-    """One sibling scene as a single line: order, title, when, recap."""
     when = (scene.get("when_at") or "").strip() or "no timeframe recorded"
     title = (scene.get("title") or "Scene").strip()
     summary = (scene.get("summary") or "").strip()
@@ -384,13 +320,6 @@ LATER = (
 
 
 def story_blocks(scenes, current_id):
-    """Every sibling scene of the current one, earlier and later, with its timeframe.
-
-    There is no count cap any more: an arc only holds together if the model can see all of it,
-    so an earlier scene a week before this one is always in hand and always ordered. Later
-    scenes are supplied for the same reason — they are fixed points the present has to reach.
-    Each summary is length-capped instead, so one sprawling scene cannot crowd out the rest.
-    """
     before, after = [], []
     passed = False
     for s in scenes:
@@ -404,7 +333,18 @@ def story_blocks(scenes, current_id):
 
 
 def assemble(world, timeline, scenes, current, sections, history, cast=(),
-             turns_since_state=0):
+             turns_since_state=0, extras=(), cast_rows=()):
+    """Build the message list.
+
+    `sections` is the resolved preset's section list (or the built-in fallback); `extras` are
+    the local additions from the world/timeline/scene chain, rendered after it. Both go
+    through the same `render`, so a token works in either and an extra can never be a second
+    kind of text.
+
+    The appended directives — point of view, timeframe, clock, brief, agenda, state cadence,
+    cast and tags — are not part of any preset. They survive a preset, a raw override and a
+    deleted section, because they are the contract rather than the house style.
+    """
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
     ctx["story_before"] = before
@@ -414,31 +354,32 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
         system = render(world["raw_prompt"], ctx)
     else:
         parts = [render(s["content"], ctx) for s in sections if s["enabled"]]
+        parts += [render(e["content"], ctx) for e in extras if e["enabled"]]
         system = "\n\n".join(p for p in parts if p.strip())
 
-    extras = [point_of_view(current or {})]
-    extras.append(when_directive(current or {}))
-    extras.append(clock_directive(current or {}))
+    extra_parts = [point_of_view(current or {})]
+    extra_parts.append(when_directive(current or {}))
+    extra_parts.append(clock_directive(current or {}))
     brief = brief_directive(current or {})
     if brief:
-        extras.append(brief)
+        extra_parts.append(brief)
     agenda = agenda_directive(current or {})
     if agenda:
-        extras.append(agenda)
-    extras.append(state_directive(turns_since_state, has_state(current or {})))
+        extra_parts.append(agenda)
+    extra_parts.append(state_directive(turns_since_state, has_state(current or {})))
+    cast_text = cast_block(cast_rows)
+    if cast_text:
+        extra_parts.append(cast_text)
     speaker = speaker_directive(cast, current or {})
     if speaker:
-        extras.append(speaker)
+        extra_parts.append(speaker)
 
-    # The continuity section normally carries these already. Appending them again when it does
-    # not (deleted section, disabled section, raw override without the tokens) is what makes
-    # the sibling scenes a guarantee rather than a default.
     if before and before not in system:
-        extras.append(before)
+        extra_parts.append(before)
     if after and after not in system:
-        extras.append(after)
+        extra_parts.append(after)
 
-    system = "\n\n".join([system] + extras) if system.strip() else "\n\n".join(extras)
+    system = "\n\n".join([system] + extra_parts) if system.strip() else "\n\n".join(extra_parts)
 
     messages = [{"role": "system", "content": system}]
     for m in history[-LIMIT:]:

@@ -6,17 +6,10 @@ import re
 
 import httpx
 
-from . import crunch, db, settings
+from . import crunch, db, fields, settings
 
 log = logging.getLogger("uvicorn.error")
 
-# All of these are reassigned by refresh(), which reads the settings store. They are module
-# globals rather than per-call lookups because a turn makes many calls and the values must be
-# consistent within it — a change lands on the next turn, never mid-request.
-#
-# The literals here are the floor: an app that boots and has not yet refreshed (or whose
-# settings table could not be read) still points at the documented defaults instead of at
-# empty strings.
 BASE_URL = "http://localhost:11434/v1"
 API_KEY = "none"
 MODEL = "local-model"
@@ -27,25 +20,12 @@ RETRIES = 3
 BACKOFF = 1.5
 BACKOFF_CAP = 15.0
 
-# Statuses that mean "the upstream is busy or briefly broken", not "the request is wrong".
-# Only these earn another attempt; anything else is raised on the first try because waiting
-# will not fix a 400, a 404, or a 401.
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
-# Image generation, kept separate from the text model on purpose: an install can have one
-# without the other, and a text round-trip must never be delayed by a picture. The image base
-# URL falls back to the text one because a single local server usually serves both; the model
-# has no fallback because a guessed name is a 404.
 IMAGE_BASE_URL = ""
 IMAGE_MODEL = ""
 IMAGE_SIZE = "1024x1024"
 
-# The model picker reads one /models route for both fields, and because the image base URL
-# falls back to the text one that route is usually answering for the same server twice. A
-# model list cannot say which entries are generators, so these two patterns guess: an image
-# mark wins outright, and a name is only offered to the text field when it carries no image
-# mark (or carries a text mark beside one, which is how "gpt-image" stays out and
-# "gpt-3.5-turbo" stays in). It is a filter, not a truth — the box is still typeable.
 IMAGE_MARKS = re.compile(
     r"dall-?e|gpt-image|image|imagen|flux|stable-?diffusion|diffusion|sdxl|sd[-_]?[0-9]|"
     r"kandinsky|playground|midjourney|ideogram|recraft|seedream|hidream|janus|kolors|"
@@ -59,12 +39,10 @@ TEXT_MARKS = re.compile(
     re.I,
 )
 
-# Markdown fences around a JSON reply, which models add whether or not they are asked not to.
 FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.I)
 
 
 def refresh():
-    """Re-read every knob from the settings store. Called at startup and after each save."""
     global BASE_URL, API_KEY, MODEL, MAX_ROUNDS, CHUNK_SIZE, MAX_CHUNKS
     global RETRIES, BACKOFF, BACKOFF_CAP, IMAGE_BASE_URL, IMAGE_MODEL, IMAGE_SIZE
 
@@ -72,8 +50,6 @@ def refresh():
     API_KEY = settings.value("LLM_API_KEY") or "none"
     MODEL = settings.value("LLM_MODEL") or "local-model"
 
-    # Bounds are the same ones the old _env_int/_env_float clamps used, so a typo in a box
-    # lands on a workable number instead of a request that cannot succeed.
     MAX_ROUNDS = settings.number("MAX_TOOL_ROUNDS", 1, 10)
     RETRIES = settings.number("LLM_RETRIES", 1, 10)
     BACKOFF = settings.decimal("LLM_RETRY_BACKOFF", 0.0, 60.0)
@@ -82,19 +58,11 @@ def refresh():
     MAX_CHUNKS = settings.number("IMPORT_MAX_CHUNKS", 1, 500)
 
     IMAGE_MODEL = settings.value("IMAGE_MODEL").strip()
-    # A blank image base is meaningful — it means "same server as the text model" — so it is
-    # resolved here rather than being stored as a copy that would go stale.
     IMAGE_BASE_URL = (settings.value("IMAGE_BASE_URL") or BASE_URL).rstrip("/")
     IMAGE_SIZE = settings.value("IMAGE_SIZE").strip()
 
 
 def can_image():
-    """Whether image generation is configured at all.
-
-    One flag, read by the routes and the auto-generate hook. Unset is not an error — plenty of
-    installs are text only — it just means the button says so instead of firing a request
-    that cannot succeed.
-    """
     return bool(IMAGE_MODEL)
 
 
@@ -129,24 +97,9 @@ TOOLS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "when": {
-                        "type": "string",
-                        "description": (
-                            "When this scene happens: the same moment as `time` at a coarser "
-                            "grain — that clock's own day, never a different year from it. "
-                            "Advance it whenever the prose moves the scene in time."
-                        ),
-                    },
+                    "when": {"type": "string", "description": "Same day as `time`, coarser."},
                     "location": {"type": "string", "description": "Where the scene now is."},
-                    "time": {
-                        "type": "string",
-                        "description": (
-                            "The live clock: weekday, date and time of day. Advance it as the "
-                            "prose moves time on, and widen it into a span — "
-                            "\"late afternoon into early evening\" — if the scene runs long. "
-                            "`when` must agree with the day in here."
-                        ),
-                    },
+                    "time": {"type": "string", "description": "The live clock with weekday and date."},
                     "agenda": {"type": "string", "description": "What is currently being pursued."},
                 },
                 "required": ["when", "location", "time", "agenda"],
@@ -154,6 +107,20 @@ TOOLS = [
         },
     },
 ]
+
+# Every typed entity column, spelled out so the extractor can fill them. A single `values`
+# object would be tidier in a schema but far worse for a small local model, which fills what
+# it can see and skips what it cannot.
+ENTRY_PROPERTIES = {
+    "kind": {"type": "string", "enum": list(fields.FIELD_SPEC)},
+    "name": {"type": "string"},
+    "keywords": {"type": "string", "description": "Comma-separated lookup terms."},
+}
+for _key in fields.ALL_KEYS:
+    ENTRY_PROPERTIES[_key] = {
+        "type": "string",
+        "description": f"See the field list. `{_key}` for the kinds that have it.",
+    }
 
 EXTRACT_TOOL = {
     "type": "function",
@@ -163,26 +130,15 @@ EXTRACT_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "description": {"type": "string", "description": "Short high-level description of the world."},
-                "tone": {"type": "string", "description": "Tone and mood of the world."},
-                "rules": {"type": "string", "description": "Rules of the world: physics, magic, politics, constraints."},
+                "description": {"type": "string"},
+                "tone": {"type": "string"},
+                "rules": {"type": "string"},
                 "entries": {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": {
-                            "kind": {
-                                "type": "string",
-                                "enum": db.KINDS,
-                            },
-                            "name": {"type": "string"},
-                            "keywords": {
-                                "type": "string",
-                                "description": "Comma-separated lookup terms: aliases, epithets, related topics.",
-                            },
-                            "content": {"type": "string"},
-                        },
-                        "required": ["kind", "name", "content"],
+                        "properties": ENTRY_PROPERTIES,
+                        "required": ["kind", "name"],
                     },
                 },
             },
@@ -204,15 +160,8 @@ MERGE_TOOL = {
                     "items": {
                         "type": "object",
                         "properties": {
-                            "ids": {
-                                "type": "array",
-                                "items": {"type": "integer"},
-                                "description": "Two or more catalogue ids, all describing one subject.",
-                            },
-                            "reason": {
-                                "type": "string",
-                                "description": "One short clause saying why these are one subject.",
-                            },
+                            "ids": {"type": "array", "items": {"type": "integer"}},
+                            "reason": {"type": "string"},
                         },
                         "required": ["ids"],
                     },
@@ -231,61 +180,51 @@ SCENE_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "where": {
-                    "type": "string",
-                    "description": (
-                        "Where this scene opens. A concrete place, consistent with the world "
-                        "and with the scene before it — moved on to somewhere new if that is "
-                        "where the story goes next, not simply the last place again."
-                    ),
-                },
-                "opened_at": {
-                    "type": "string",
-                    "description": (
-                        "The moment this scene opens, as weekday, date and clock time in the "
-                        "world's own calendar — 'Tuesday 2026-03-12, mid-afternoon'. At or "
-                        "after the scene before it. This stamp is fixed for the scene, and "
-                        "`when` must carry its day."
-                    ),
-                },
-                "agenda": {
-                    "type": "string",
-                    "description": (
-                        "What is meant to happen in this scene: the pressure driving it, one "
-                        "short clause. An intention, not a plot summary."
-                    ),
-                },
-                "when": {
-                    "type": "string",
-                    "description": (
-                        "The same moment as `opened_at`, one grain coarser and in the same "
-                        "year: its day at most, plus a part of the day if useful. At or after "
-                        "the previous scene's timeframe."
-                    ),
-                },
-                "title": {
-                    "type": "string",
-                    "description": "Two to five concrete words, in the world's register, unnumbered.",
-                },
-                "brief": {
-                    "type": "string",
-                    "description": "One sentence: what this scene is for.",
-                },
+                "where": {"type": "string", "description": "Where this scene opens."},
+                "opened_at": {"type": "string", "description": "Weekday, date and clock time."},
+                "agenda": {"type": "string", "description": "What is meant to happen."},
+                "when": {"type": "string", "description": "Same day as `opened_at`, coarser."},
+                "title": {"type": "string", "description": "Two to five concrete words."},
+                "brief": {"type": "string", "description": "One sentence: what this scene is for."},
             },
         },
     },
 }
 
+SPLIT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "split_entity",
+        "description": "Split one entity's prose into its typed fields.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                key: {"type": "string", "description": key} for key in fields.ALL_KEYS
+            },
+        },
+    },
+}
+
+_FIELD_GUIDE = "\n".join(
+    f"- {kind}: {', '.join(fields.keys(kind))}"
+    for kind in fields.FIELD_SPEC
+)
+
 EXTRACT_SYSTEM = (
     "You are a world-building analyst. Read the passage and turn it into a world bible.\n"
     "For every distinct place, faction, character, item, rule of the world and lore fact, "
-    "call save_entries with a kind, a short stable name, comma-separated lookup keywords, "
-    "and a content note that keeps the specifics of the text: names, numbers, relationships, "
-    "sensory detail. Split compound passages into separate entries. Write entries in third "
-    "person present tense and keep them self-contained enough to be read alone.\n"
-    "Fill description, tone and rules from the passage when it supports them; leave them "
-    "empty otherwise. Never invent material that is not implied by the text. If the passage "
-    "carries nothing new, call save_entries with an empty entries list."
+    "call save_entries with a kind, a short stable name, comma-separated lookup keywords, and "
+    "the fields that kind has. Fill ONLY the fields listed for the kind you chose:\n"
+    f"{_FIELD_GUIDE}\n"
+    "`look` is what a picture would show — build, face, dress, architecture, material. Give it "
+    "for every person, place and object you can see in the text; it is what keeps later "
+    "illustrations right. `content` is the free body, and for lore and rule it is the whole "
+    "entry. Keep the specifics of the text: names, numbers, relationships, sensory detail. "
+    "Split compound passages into separate entries. Write in third person present tense and "
+    "keep each entry self-contained.\n"
+    "Fill description, tone and rules from the passage when it supports them; leave them empty "
+    "otherwise. Never invent material that is not implied by the text. If the passage carries "
+    "nothing new, call save_entries with an empty entries list."
 )
 
 SUMMARY_SYSTEM = (
@@ -306,9 +245,15 @@ MERGE_SYSTEM = (
     "Rules: a group needs at least two ids, every id must appear in the catalogue, and no id "
     "may appear in two groups. Be conservative — two characters who know each other are not "
     "one character, a faction is not its leader, and two people who share a role are not the "
-    "same person. Group only what a careful editor would fold together without asking. Return "
-    "an empty list when nothing is clearly the same subject, and do not repeat a group that "
-    "is already a single subject."
+    "same person. Group only what a careful editor would fold together without asking."
+)
+
+SPLIT_SYSTEM = (
+    "You are splitting one world-bible entry into typed fields. You get the kind, the name "
+    "and the prose. Return only the fields that kind has, and only those the prose supports. "
+    "Move text, do not rewrite it: appearance goes to `look`, manner to `personality`, speech "
+    "habit to `voice`, and anything that fits nowhere stays in `content`. Never invent detail "
+    "that is not in the prose."
 )
 
 SCENE_SYSTEM = (
@@ -318,38 +263,21 @@ SCENE_SYSTEM = (
     "You always open the scene, even when its title, timeframe and brief were typed by hand: "
     "`where` is the concrete location it opens in, `opened_at` is the moment it opens and "
     "`agenda` is what is meant to happen in it. All three are consistent with the previous "
-    "scene and free to move on from it — another room, a later hour, wherever the arc goes "
-    "next. Never invent a place the world cannot already reach.\n"
-    "`opened_at` always carries a weekday, a date and a clock time, expressed in the world's "
-    "own calendar when it has one, and must sit at or after the previous scene's clock — later "
-    "the same day, the next morning, days on. Never earlier.\n"
-    "`when` and `opened_at` are one moment at two grains, so they must carry the same date and "
-    "the same year. `when` is the coarser of the two: the opening's own day at most, plus a "
-    "part of the day — never a different date, never a different era, and never a copy of the "
-    "one before.\n"
-    "The agenda is the scene's pressure: one short clause about what is meant to happen and "
-    "what somebody wants, not a recap of what already happened and not a full plot. The player "
-    "will not necessarily have been shown it. The title is two to five concrete words in the "
-    "world's register, never numbered and never a synopsis. The brief is one sentence naming "
-    "what the scene is for: a situation with a decision in it. Do not invent proper nouns the "
-    "world does not already own. Report only the fields asked for, through save_scene."
+    "scene and free to move on from it.\n"
+    "`opened_at` always carries a weekday, a date and a clock time, at or after the previous "
+    "scene's clock. `when` and `opened_at` are one moment at two grains and must carry the "
+    "same date and year; `when` is the coarser of the two. The agenda is the scene's pressure, "
+    "not a recap. The title is two to five concrete words. The brief is one sentence naming "
+    "what the scene is for. Do not invent proper nouns the world does not already own."
 )
 
-# Appended to SCENE_SYSTEM on the tool-free retry, where there is no function schema to
-# carry the shape.
 JSON_NOTE = (
     "\n\nAnswer with a single JSON object and nothing else — no prose, no markdown fence. "
     "Use only the keys listed as fields to fill in, and omit any you are unsure about."
 )
 
-# Every field a planned scene can carry. `where`, `opened_at` and `agenda` are asked for on
-# every draft — the scene form has no boxes for them — and the rest only when the caller left
-# them blank.
 SCENE_FIELDS = ("where", "opened_at", "agenda", "title", "when", "brief")
 
-# What a failed plan round raises and that is worth surviving: a bad payload lands as
-# IndexError, KeyError or TypeError; an unparseable body as ValueError; the rest is
-# transport.
 PLAN_ERROR = (
     httpx.HTTPStatusError,
     httpx.TransportError,
@@ -361,7 +289,6 @@ PLAN_ERROR = (
 
 
 def headers():
-    """Auth block for a request, rebuilt per call so a settings change is picked up at once."""
     return {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json",
@@ -369,12 +296,6 @@ def headers():
 
 
 async def _pause(attempt, response=None):
-    """Wait before the next attempt.
-
-    Doubling from BACKOFF and capped, overridden by the upstream's own `Retry-After` when it
-    sends one on a 429 or 503 — obeying theirs beats guessing at ours, and the cap stops a
-    server that says "600" from holding the turn for ten minutes.
-    """
     delay = min(BACKOFF * (2 ** (attempt - 1)), BACKOFF_CAP)
     if response is not None:
         after = (response.headers.get("retry-after") or "").strip()
@@ -388,12 +309,6 @@ async def _pause(attempt, response=None):
 
 
 async def _post(client, url, **kwargs):
-    """POST, retrying transient failures up to RETRIES attempts in total.
-
-    Non-streaming bodies are already read by the time httpx returns, so a 500 here still has
-    its text in hand for the final error message. Only RETRY_STATUS earns another attempt;
-    anything else is raised on the first try because it will not improve by waiting.
-    """
     attempt = 0
     while True:
         attempt += 1
@@ -444,12 +359,6 @@ async def _plain_round(client, messages):
 
 
 async def _stream_once(client, messages, on_delta):
-    """One streamed attempt. Returns (prose written, completed tool calls), or raises.
-
-    A failing status is read out before it is raised so the eventual error carries the
-    server's own body — with a local model server a 500 usually explains itself — and so the
-    retry loop above can see the status it is deciding on.
-    """
     content = ""
     calls = []
     payload = {
@@ -505,13 +414,6 @@ async def _stream_once(client, messages, on_delta):
 
 
 async def _stream_round(client, messages, on_delta):
-    """One streamed model call, retried while nothing has been written yet.
-
-    `on_delta` has already pushed the prose into the transcript and onto the screen, so a
-    failure after the first fragment is not retried: a fresh attempt starts its own `content`
-    and the caller's buffer would end up holding both copies. Up to that first fragment,
-    though, the round is identical to a plain POST and is retried the same way.
-    """
     attempt = 0
     written = False
 
@@ -542,7 +444,6 @@ async def _stream_round(client, messages, on_delta):
 
 
 async def generate(messages, lookup, state):
-    """Non-streaming loop. Kept for callers that want the whole reply at once."""
     async with httpx.AsyncClient(timeout=300) as client:
         for _ in range(MAX_ROUNDS):
             resp = await _post(
@@ -574,11 +475,6 @@ async def generate(messages, lookup, state):
 
 
 async def generate_stream(messages, lookup, state, on_delta):
-    """Same loop as generate(), but prose is handed to on_delta the moment it arrives.
-
-    Tool rounds still run; the fragments written before a tool call stay in the reply. A
-    server that ignores `stream` yields no deltas, so the round is retried without it.
-    """
     async with httpx.AsyncClient(timeout=300) as client:
         for _ in range(MAX_ROUNDS):
             content, calls = await _stream_round(client, messages, on_delta)
@@ -633,16 +529,6 @@ async def summarize(title, previous, messages):
 
 
 async def _fetch_models(base, key):
-    """(status, names, note) for one base URL's model list.
-
-    The single place `/models` is read, shared by the settings picker and the text probe so
-    the two cannot report different things about the same server.
-
-    `status` is "ok" with names, "empty" when the server answered without listing anything,
-    "404" when it has no such route, a string HTTP code when it refused, or "error" when it
-    could not be reached. The note is ready to show. A 404 is deliberately not an "error": a
-    server that cannot enumerate may still serve completions perfectly well.
-    """
     base = (base or "").strip().rstrip("/")
     if not base:
         return "error", [], "No base URL is set."
@@ -667,7 +553,6 @@ async def _fetch_models(base, key):
         for item in listed:
             if not isinstance(item, dict):
                 continue
-            # `id` is the OpenAI field; a couple of local forks say `name` instead.
             name = str(item.get("id") or item.get("name") or "").strip()
             if name and name not in names:
                 names.append(name)
@@ -682,12 +567,6 @@ async def _fetch_models(base, key):
 
 
 def _looks_like(name, target):
-    """Whether a model name plausibly belongs to the field being filled.
-
-    A guess, and treated as one: it only ever narrows a list that is already typeable. An
-    image mark disqualifies a name from the text field unless a text mark sits beside it, which
-    is what keeps "gpt-image-1" out and "gpt-3.5-turbo" in.
-    """
     inspired = bool(IMAGE_MARKS.search(name))
     if target == "image":
         return inspired
@@ -695,21 +574,6 @@ def _looks_like(name, target):
 
 
 async def list_models(base="", key="", target="text"):
-    """(ok, names, note) for the settings page's model picker.
-
-    `base` and `key` come from the form, so an address you have typed but not saved can be
-    listed. A blank base falls back to the live one for `target`, and a blank or masked key to
-    the live key — the mask never has to be decoded in the browser.
-
-    The image field falls back to the text server, so in the common single-server install both
-    pickers read the same `/models` route and get the same list back. The endpoint has no way
-    to say which entries draw pictures, so `_looks_like()` separates them and the note admits
-    it. If nothing matches, the whole list is returned rather than an empty box: a misspelled
-    filter must never look like a server with no models.
-
-    Only real successes are `ok`. A server that cannot enumerate still leaves the field
-    typeable; failing here must not block a save.
-    """
     base = (base or "").strip()
     if not base:
         base = IMAGE_BASE_URL if target == "image" else BASE_URL
@@ -736,13 +600,6 @@ async def list_models(base="", key="", target="text"):
 
 
 async def probe_text() -> tuple:
-    """(ok, note) for the configured text endpoint.
-
-    Asks for the model list rather than spending a completion: it proves the base URL, the
-    auth header and reachability, which is everything a wrong address gets wrong. A server
-    that does not implement /models answers 404, which the note says out loud rather than
-    reporting as a hard failure — it may still be perfectly usable.
-    """
     if not MODEL:
         return False, "No model name is set."
     status, names, note = await _fetch_models(BASE_URL, API_KEY)
@@ -756,11 +613,6 @@ async def probe_text() -> tuple:
 
 
 async def probe_image() -> tuple:
-    """(ok, note) from one real generation.
-
-    A base URL that answers a GET proves nothing about /images/generations, so this spends a
-    single small image and checks the bytes are actually an image. It is a click, not a loop.
-    """
     if not can_image():
         return False, "No image model is set, so generation is off."
     from . import thumbs
@@ -779,11 +631,6 @@ async def probe_image() -> tuple:
 
 
 async def propose_merges(catalogue: str, used: int, total: int) -> dict:
-    """Ask the model which catalogue ids are the same subject.
-
-    Returns the raw tool payload: {"groups": [{"ids": [...], "reason": "..."}]}. Cleaning the
-    ids up is crunch.hydrate's job, not this function's.
-    """
     note = ""
     if total > used:
         note = (
@@ -816,8 +663,64 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
     return {}
 
 
+async def split_entity(entity) -> dict:
+    """Split one entity's prose into its typed fields. Returns a raw field map.
+
+    One forced tool call; a server without tool support gets a plain JSON retry. Failure
+    returns {} and the caller leaves the row alone, because a half-split is worse than none.
+    """
+    kind = entity["kind"]
+    wanted = [key for key in fields.keys(kind) if key != "content"] or ["content"]
+    prompt = (
+        f"Kind: {kind}\nName: {entity['name']}\n"
+        f"Fields to fill: {', '.join(wanted)}\n\nProse:\n{fields.body_of(entity)}"
+    )
+    async with httpx.AsyncClient(timeout=180) as client:
+        try:
+            resp = await _post(
+                client,
+                f"{BASE_URL}/chat/completions",
+                headers=headers(),
+                json={
+                    "model": MODEL,
+                    "messages": [
+                        {"role": "system", "content": SPLIT_SYSTEM},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "tools": [SPLIT_TOOL],
+                    "tool_choice": {"type": "function", "function": {"name": "split_entity"}},
+                },
+            )
+            msg = resp.json()["choices"][0]["message"]
+            for call in msg.get("tool_calls") or []:
+                try:
+                    return json.loads(call["function"].get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    continue
+        except PLAN_ERROR as exc:
+            log.warning("split tool round failed (%s) — trying plain JSON", exc)
+        try:
+            resp = await _post(
+                client,
+                f"{BASE_URL}/chat/completions",
+                headers=headers(),
+                json={
+                    "model": MODEL,
+                    "messages": [
+                        {"role": "system", "content": SPLIT_SYSTEM + JSON_NOTE},
+                        {"role": "user", "content": prompt},
+                    ],
+                },
+            )
+            return _json_object(
+                resp.json()["choices"][0]["message"].get("content") or ""
+            )
+        except PLAN_ERROR as exc:
+            log.warning("split plain round failed (%s)", exc)
+    return {}
+
+
 def _picked(data, want):
-    """Only the wanted keys, non-empty, trimmed. {} when the payload had nothing usable."""
     if not isinstance(data, dict):
         return {}
     got = {}
@@ -829,7 +732,6 @@ def _picked(data, want):
 
 
 def _json_object(text):
-    """The first JSON object in a model reply, fenced or not. {} when there is none."""
     text = FENCE.sub("", text or "").strip()
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
@@ -842,29 +744,6 @@ def _json_object(text):
 
 
 async def plan_scene(world, timeline, previous, cast, want):
-    """Invent the values a caller left blank for a new scene, and always its opening.
-
-    `want` is the list of blank field names; only those keys are read back out, so anything
-    already typed by hand survives untouched. `where`, `opened_at` and `agenda` are expected
-    to be in it unconditionally — the new scene is placed, timed and given its intent even
-    when its title, timeframe and brief were typed — and an absent answer simply falls through
-    to what the scene inherited.
-
-    `when` and `opened_at` are asked for separately, so they can come back in different years;
-    db.add_scene repairs the pair on the way in. Nothing here reconciles them because the
-    saving light is the arbitrary year in the opening stamp, not anything this function knows.
-
-    Any failure is the caller's to absorb — it falls back to the inherited state and the stock
-    phrases — so this returns {} rather than raising on a bad answer. The POST itself still
-    retries, because a transient 500 here costs a whole scene draft.
-
-    Two rounds, each guarded. The forced function call is what most endpoints honour and is
-    tried first; a server that rejects `tools`/`tool_choice`, or a model that answers in prose
-    despite one, would otherwise abort the whole scene. The retry is a plain completion with
-    the shape spelled out and a JSON object parsed out of the reply — fences and stray prose
-    tolerated. Only when both rounds fail does this come back empty, and the draft then opens
-    on its inherited place, clock and brief.
-    """
     lines = [
         f"World: {world['name']}",
         f"Description: {world['description'] or '—'}",
@@ -890,8 +769,6 @@ async def plan_scene(world, timeline, previous, cast, want):
     prompt = "\n".join(lines)
 
     async with httpx.AsyncClient(timeout=120) as client:
-        # The forced function call, which is the shape the endpoint is most likely to honour
-        # and costs one round-trip.
         try:
             resp = await _post(
                 client,
@@ -920,8 +797,6 @@ async def plan_scene(world, timeline, previous, cast, want):
         except PLAN_ERROR as exc:
             log.warning("scene plan tool round failed (%s) — trying plain JSON", exc)
 
-        # Plain JSON with no tools: a server that rejects `tools` or `tool_choice`, or a
-        # model that ignores a forced function, still gets a chance at answering.
         try:
             resp = await _post(
                 client,
@@ -944,13 +819,6 @@ async def plan_scene(world, timeline, previous, cast, want):
 
 
 def _image_bytes(resp) -> bytes:
-    """Image bytes out of an image response.
-
-    Three shapes are accepted because OpenAI-compatible image servers disagree on all of
-    them: base64 inside `data[0].b64_json`, a URL to fetch from `data[0].url`, and — on a few
-    local forks — the raw image as the whole body. Content type is checked before JSON is
-    attempted, so a PNG body is never parsed as text.
-    """
     kind = (resp.headers.get("content-type") or "").lower()
     if kind.startswith("image/"):
         return resp.content
@@ -982,12 +850,6 @@ def _image_bytes(resp) -> bytes:
 
 
 async def imagine(prompt: str, reference: bytes = None) -> bytes:
-    """Draw one image for `prompt` and return its bytes.
-
-    `reference` is the world's own thumb, sent as a data URL where the API takes one; the
-    style is then whatever the world already looks like rather than a fresh guess. The field
-    is optional here even so — a server that ignores `image` still returns a picture.
-    """
     if not IMAGE_MODEL:
         raise ValueError(
             "Image generation is not configured. Set an image model in settings "
@@ -1012,10 +874,6 @@ async def imagine(prompt: str, reference: bytes = None) -> bytes:
 
 
 def _units(text):
-    """Break text into the smallest pieces that still respect a boundary.
-
-    Order of preference: blank line, single newline, sentence end, hard slice.
-    """
     units = []
     for block in text.replace("\r\n", "\n").split("\n\n"):
         for line in block.split("\n"):
@@ -1061,7 +919,6 @@ def chunk_text(text):
 
 
 def plan_chunks(text):
-    """Return (total chunks, chunks that will actually be sent)."""
     total = len(chunk_text(text)) if text.strip() else 0
     return total, min(total, MAX_CHUNKS)
 
@@ -1074,19 +931,17 @@ def _merge(result, data, index):
     for entry in data.get("entries") or []:
         name = (entry.get("name") or "").strip()
         kind = db.normalize_kind(entry.get("kind"))
-        content = (entry.get("content") or "").strip()
-        if not name or not content:
+        values = fields.values_from(kind, entry)
+        if not name or not any(values.values()):
             continue
         fresh = {
             "kind": kind,
             "name": name,
             "keywords": (entry.get("keywords") or "").strip(),
-            "content": content,
+            "values": values,
         }
         held = index.get((kind, name.lower()))
         if held is not None:
-            # Same kind and name is the same thing: fold the new facts in rather than
-            # dropping them, which is how a card ends up as two half characters.
             crunch.absorb(held, fresh)
             continue
         index[(kind, name.lower())] = fresh
@@ -1105,6 +960,7 @@ def seed(result, entries):
         if held is not None:
             crunch.absorb(held, entry)
             continue
+        entry.setdefault("values", {})
         index[key] = entry
         fresh.append(entry)
     result["entries"] = fresh + result["entries"]
