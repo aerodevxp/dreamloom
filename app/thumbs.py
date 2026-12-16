@@ -19,15 +19,22 @@ to render.
 
 import base64
 import logging
+import os
 import re
 import secrets
 from pathlib import Path
 
-from . import db
-
 log = logging.getLogger("uvicorn.error")
 
-THUMB_DIR = Path(db.DB_PATH).parent / "thumbs"
+# The same variable and the same default db.DB_PATH uses, read here instead of imported.
+# Importing db would close a cycle — db imports thumbs for drop_thumb(), so thumbs importing
+# db means db is still half-built when this module executes and db.DB_PATH does not exist
+# yet. thumbs is a leaf utility on the filesystem; it should not need the database module at
+# all. The default must stay in step with db.DB_PATH.
+DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
+
+DATA_DIR = Path(DB_PATH).parent
+THUMB_DIR = DATA_DIR / "thumbs"
 
 MAX_BYTES = 8 * 1024 * 1024
 
