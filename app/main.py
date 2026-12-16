@@ -25,7 +25,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-16-typed"
+BUILD = "2026-12-16-prompt"
 
 KINDS = db.KINDS
 
@@ -435,12 +435,41 @@ def _with(url, key, value):
     return f"{url}{joiner}{key}={quote(str(value)[:300])}"
 
 
+async def _image_prompt(world, target, row, cast_rows, looks, typed):
+    """The prompt an image model is actually given, from whatever the form supplied.
+
+    Settled with no model call when the typed text is already at or over the word floor. An
+    empty box invents a scene the story could hold; anything shorter is expanded. Every
+    drafting branch can fail, so the fallback chain runs drafted → typed → a suggestion built
+    from the entry's typed fields: a dead text endpoint still draws something rather than
+    failing the job.
+
+    `looks` is passed in rather than read here: the caller already holds an open session for
+    the row and the cast, and opening a second one for four strings would be silly.
+    """
+    if typed and not prompt.is_short(typed):
+        return typed
+
+    drafted = ""
+    if llm.can_image():
+        try:
+            drafted = await llm.draft_image_prompt(target, world, row, cast_rows, typed)
+        except Exception:
+            log.exception("prompt draft failed for %s %s", target, row.get("id"))
+
+    return drafted.strip() or typed or thumbs.suggest(target, row, world, looks)
+
+
 async def make_thumb(world_id, target, row_id, prompt_text=""):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         row = _thumb_row(conn, target, (world_id, row_id, row_id), row_id)
         looks = db.looks(conn, world_id)
-    prompt_text = (prompt_text or "").strip() or thumbs.suggest(target, row, world, looks)
+        cast_rows = db.cast_entities(conn, world_id)
+
+    prompt_text = await _image_prompt(
+        world, target, row, cast_rows, looks, (prompt_text or "").strip()
+    )
     reference = thumbs.read(world["thumb"]) if target != "world" else None
     data = await llm.imagine(prompt_text, reference)
     name = thumbs.store(data)
@@ -450,9 +479,9 @@ async def make_thumb(world_id, target, row_id, prompt_text=""):
     return name
 
 
-async def run_thumb(job_id, world_id, target, row_id, next_url):
+async def run_thumb(job_id, world_id, target, row_id, next_url, prompt_text=""):
     try:
-        name = await make_thumb(world_id, target, row_id)
+        name = await make_thumb(world_id, target, row_id, prompt_text)
     except Exception as exc:
         log.exception("thumb job %s failed (world=%s %s=%s)", job_id, world_id, target, row_id)
         db.fail_job(job_id, reason(exc))
@@ -461,7 +490,7 @@ async def run_thumb(job_id, world_id, target, row_id, next_url):
     db.finish_job(job_id, {"target": target, "id": row_id, "next": next_url})
 
 
-async def queue_thumb(world_id, target, row_id, next_url):
+async def queue_thumb(world_id, target, row_id, next_url, prompt_text=""):
     with db.session() as conn:
         running = db.pending_thumb(conn, world_id, target, row_id)
         if running:
@@ -471,9 +500,14 @@ async def queue_thumb(world_id, target, row_id, next_url):
             world_id,
             "thumb",
             1,
-            payload={"target": target, "id": row_id, "next": next_url},
+            payload={
+                "target": target,
+                "id": row_id,
+                "next": next_url,
+                "prompt": prompt_text,
+            },
         )
-    spawn(run_thumb(job_id, world_id, target, row_id, next_url))
+    spawn(run_thumb(job_id, world_id, target, row_id, next_url, prompt_text))
     return job_id, False
 
 
@@ -496,7 +530,7 @@ async def _upload_thumb(target, ids, next_url, world_id, file):
 async def _generate_thumb(target, ids, next_url, world_id, prompt_text):
     with db.session() as conn:
         row = _thumb_row(conn, target, ids)
-    job_id, running = await queue_thumb(world_id, target, row["id"], next_url)
+    job_id, running = await queue_thumb(world_id, target, row["id"], next_url, prompt_text)
     if running:
         return RedirectResponse(_with(next_url, "thumb_job", job_id), 303)
     return RedirectResponse(f"/thumbs-draft/{job_id}", 303)
