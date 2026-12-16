@@ -64,7 +64,7 @@
 
   <section class="card">
     <h2>Entries ({{ drafts.entries|length }})</h2>
-    <p class="muted tiny">Drop anything you would rather never write. Fuzzy-name pairs, name-only bodies, single-character names and cross-kind pairs are left for review on the world page afterwards.</p>
+    <p class="muted tiny">Drop anything you would rather never write. Each row shows only the fields its kind has. Fuzzy-name pairs, name-only bodies, single-character names and cross-kind pairs are left for review on the world page afterwards.</p>
     <table>
     {% for e in drafts.entries %}
       {% set row_kind = e.kind|kind %}
@@ -87,7 +87,17 @@
           <input name="name_{{ loop.index0 }}" value="{{ e.name }}">
           <input name="keywords_{{ loop.index0 }}" value="{{ e.keywords }}" placeholder="keywords">
         </td>
-        <td><textarea name="content_{{ loop.index0 }}" rows="4">{{ e.content }}</textarea></td>
+        <td>
+          {% for key in keys_by_kind.get(row_kind, []) %}
+            <label class="tiny-label">{{ field_labels[key].label }}
+              {% if field_labels[key].kind == 'text' %}
+                <input name="{{ key }}_{{ loop.index0 }}" value="{{ e.values.get(key, '') if e.values }}">
+              {% else %}
+                <textarea name="{{ key }}_{{ loop.index0 }}" rows="3">{{ e.values.get(key, '') if e.values }}</textarea>
+              {% endif %}
+            </label>
+          {% endfor %}
+        </td>
         <td><label class="inline"><input type="checkbox" name="remove_{{ loop.index0 }}"> drop</label></td>
       </tr>
     {% endfor %}

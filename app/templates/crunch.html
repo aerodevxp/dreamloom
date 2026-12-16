@@ -98,11 +98,17 @@
           <span>
             <span class="muted">{{ member.kind }}</span>
             <strong>{{ member.name }}</strong>
-            <span class="muted">({{ member.content|length }} chars{% if member.keywords %} · {{ member.keywords }}{% endif %})</span>
+            {% if member.keywords %}<span class="muted">· {{ member.keywords }}</span>{% endif %}
           </span>
         </label>
         <input type="hidden" name="group_{{ g }}" value="{{ member.id }}">
-        <p class="muted tiny">{{ member.content }}</p>
+        <div class="member-fields">
+          {% for key in keys_by_kind.get(member.kind, []) %}
+            {% if member.get(key) %}
+              <p class="muted tiny"><strong>{{ field_labels[key].label }}:</strong> {{ member.get(key) }}</p>
+            {% endif %}
+          {% endfor %}
+        </div>
       {% endfor %}
       <label class="inline"><input type="checkbox" name="skip_{{ g }}"> leave this group alone</label>
     </fieldset>

@@ -31,7 +31,7 @@
 {% else %}
   <p class="muted">Review below. Nothing is written until you save, and the fields are editable — the proposal is a starting point, not a verdict.</p>
 
-  <form method="post" action="/worlds/{{ world.id }}/entities/{{ entity.id }}/split" class="grid">
+  <form method="post" action="/worlds/{{ world.id }}/entities/{{ entity.id }}/split/{{ job.id }}" class="grid">
     <label>Keywords<input name="keywords" value="{{ entity.keywords }}" autocomplete="off"></label>
     {% for f in spec %}
       <label>{{ f.label }}

@@ -3,7 +3,6 @@ import base64
 import hmac
 import json
 import logging
-import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -385,12 +384,24 @@ def make_state(scene_id):
 # ---------- thumbnails ----------
 
 
-def _thumb_row(conn, target, ids):
-    """The row a thumb target names. `ids` is (world, timeline, scene) filtered by target."""
+def _thumb_row(conn, target, ids, row_id=None):
+    """The row a thumb target names.
+
+    `ids` is (world, timeline, scene), already validated by the route that handed it over.
+    `row_id` is the row actually being written. From a route the two agree, so it is omitted;
+    a background job only carries the row id, and a scene job cannot know its timeline, so the
+    fallback looks the scene up by id alone rather than reading a timeline id that is not
+    there.
+    """
     if target == "world":
         return world_or_404(conn, ids[0])
     if target == "timeline":
         return timeline_or_404(conn, ids[0], ids[1])
+    if row_id is not None:
+        scene = db.one(conn.execute("SELECT * FROM scene WHERE id = ?", (row_id,)))
+        if not scene:
+            raise HTTPException(404)
+        return scene
     return scene_or_404(conn, ids[1], ids[2])
 
 
@@ -402,8 +413,7 @@ def _with(url, key, value):
 async def make_thumb(world_id, target, row_id, prompt_text=""):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-        row = _thumb_row(conn, target, (world_id, row_id, row_id) if target != "timeline"
-                         else (world_id, row_id))
+        row = _thumb_row(conn, target, (world_id, row_id, row_id), row_id)
         looks = db.looks(conn, world_id)
     prompt_text = (prompt_text or "").strip() or thumbs.suggest(target, row, world, looks)
     reference = thumbs.read(world["thumb"]) if target != "world" else None
@@ -699,7 +709,7 @@ def preset_edit(request: Request, preset_id: int, saved: int = 0, error: str = "
         found = presets.all_of(conn)
         active = presets.default(conn)
         rows = presets.sections(conn, preset_id)
-        worlds = db.rows("SELECT id, name, preset_id FROM world ORDER BY name")
+        worlds = db.rows(conn.execute("SELECT id, name, preset_id FROM world ORDER BY name"))
     return page(request, "presets.html", preset=preset, presets=found, active=active,
                 sections=rows, worlds=worlds, error=error, saved=saved)
 
@@ -1658,14 +1668,20 @@ def split_review(request: Request, world_id: int, entity_id: int, job_id: int):
                 values=values, spec=spec, failed=False)
 
 
-@app.post("/worlds/{world_id}/entities/{entity_id}/split")
+@app.post("/worlds/{world_id}/entities/{entity_id}/split/{job_id}")
 async def split_apply(
-    request: Request, world_id: int, entity_id: int, keywords: str = Form("")
+    request: Request, world_id: int, entity_id: int, job_id: int, keywords: str = Form("")
 ):
+    """Apply one reviewed proposal.
+
+    The job id is in the path rather than being implied, so the form can only ever write a
+    proposal that was actually shown — a stale tab cannot apply a split it never rendered.
+    """
     form = await request.form()
     with db.session() as conn:
         world_or_404(conn, world_id)
         entity = entity_or_404(conn, world_id, entity_id)
+        job_or_404(conn, job_id)
         values = fields.values_from(entity["kind"], form)
         values["kind"] = entity["kind"]
         db.update_entity(conn, entity_id, values, keywords.strip())
@@ -2086,8 +2102,7 @@ def chat(
 
     Everything read-only is gathered inside the one session, the scene's own extras included:
     they are needed by the drawer, and fetching them after the `with` closed meant reading a
-    closed connection — which the previous `if False else []` was papering over by never
-    fetching them at all.
+    closed connection.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -2242,7 +2257,17 @@ def timeline_panel(request: Request, world_id: int):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timelines = world_timelines(conn, world_id)
-    return page(request, "_timelines_panel.html", world=world, timelines=timelines)
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
+    return page(
+        request,
+        "_timelines_panel.html",
+        world=world,
+        timelines=timelines,
+        thumb_ai=llm.can_image(),
+        presets=available,
+    )
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/message")

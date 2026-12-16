@@ -94,6 +94,13 @@ nav {
 }
 .navlink-gear:hover { color: var(--accent); border-color: var(--line-strong); }
 .navlink-gear[aria-current="page"] { color: var(--accent); border-color: var(--accent); }
+.navlink-plain {
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+.navlink-plain:hover { color: var(--accent); }
 .brand {
   font-family: var(--serif);
   font-weight: 400;
@@ -122,6 +129,12 @@ h1, h2 {
 }
 h1 { font-size: 1.55rem; text-shadow: 0 0 26px rgba(183, 156, 248, 0.22); }
 h2 { font-size: 1.1rem; }
+h3.sub {
+  font-size: 0.92rem;
+  font-family: var(--serif);
+  font-weight: 400;
+  margin: 1rem 0 0.3rem;
+}
 
 /* Glass. The blur keeps text crisp over the drifting ground, the inner highlight gives the
    panel an edge catching light rather than a hard stroke. margin-bottom is what keeps the
@@ -156,6 +169,20 @@ h2 { font-size: 1.1rem; }
 .crumbs { font-size: 0.85rem; color: var(--muted); letter-spacing: 0.02em; }
 .state-line { font-size: 0.85rem; font-style: italic; }
 .tiny { font-size: 0.78rem; margin: 0; }
+.small-cell { font-size: 0.82rem; }
+.tiny-label { font-size: 0.76rem; color: var(--muted); display: block; margin-bottom: 0.25rem; }
+
+/* A prompt section, verbatim, in a monospace-ish block so its line breaks survive. */
+.prompt-pre {
+  margin: 0.35rem 0 0;
+  padding: 0.6rem;
+  border-radius: 10px;
+  background: rgba(6, 3, 12, 0.55);
+  border: 1px solid var(--line);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 /* ---------- settings ---------- */
 
@@ -303,6 +330,9 @@ button.danger {
   padding-top: 0;
   font-style: italic;
 }
+/* An entity row in the drawer holds a link and a description, stacked. */
+.list li.entity-row { display: grid; gap: 0.1rem; }
+.list li.entity-row form { margin-left: 0; }
 
 /* ---------- thumbs ---------- */
 
@@ -493,6 +523,11 @@ button.danger {
   align-items: center;
   margin-top: 0.2rem;
 }
+
+/* The kind chooser on the world page: six buttons that wrap, because the kind decides the
+   whole editor behind it and the choice deserves one visible click. */
+.kind-picks { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.kind-picks .button { font-size: 0.82rem; padding: 0.3rem 0.85rem; }
 
 /* ---------- delete guards ---------- */
 
@@ -763,6 +798,7 @@ legend { padding: 0 0.35rem; font-size: 0.82rem; color: var(--muted); }
 fieldset.crossed { border-color: rgba(195, 217, 92, 0.5); }
 fieldset.aliased { border-color: rgba(127, 209, 174, 0.5); }
 fieldset.ai { border-color: rgba(111, 182, 242, 0.55); box-shadow: 0 0 26px rgba(111, 182, 242, 0.1); }
+.member-fields { display: grid; gap: 0.15rem; }
 table { width: 100%; border-collapse: collapse; }
 td {
   border-bottom: 1px solid var(--line);
@@ -770,6 +806,16 @@ td {
   vertical-align: top;
 }
 tr:last-child td { border-bottom: none; }
+/* The sticky commit bar on the import preview, so a long table does not hide both buttons. */
+.commit-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: rgba(21, 15, 34, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.commit-btn { flex: none; }
 .pending {
   border-color: var(--accent);
   box-shadow: 0 0 42px rgba(183, 156, 248, 0.18);
@@ -822,6 +868,58 @@ tr:last-child td { border-bottom: none; }
    border already does the same job. */
 .q { font-style: italic; }
 .beat.as-char .q { font-style: normal; color: var(--who, var(--accent)); }
+
+/* ---------- preset editor ---------- */
+
+/* One card per preset, the same weight as a world card: presets are something you pick from,
+   not a dropdown. */
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.9rem;
+  align-items: start;
+  margin-bottom: 1.1rem;
+}
+.preset-card { margin-bottom: 0; border-left: 2px solid var(--line); }
+.preset-card.on { border-left-color: var(--accent); }
+.preset-card h2 { margin: 0 0 0.25rem; font-size: 1.02rem; }
+.preset-card h2 a { text-decoration: none; color: #f6efff; }
+.preset-card h2 a:hover { color: var(--accent-2); }
+
+/* The section list is the prompt, top to bottom. Order is data, so the rows are numbered by
+   position and carry a grip plus a pair of move buttons rather than relying on appearance. */
+.section-list {
+  list-style: none;
+  counter-reset: sec;
+  padding: 0;
+  margin: 0.4rem 0 0.8rem;
+  display: grid;
+  gap: 0.6rem;
+}
+.section-item {
+  counter-increment: sec;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.6rem;
+  background: rgba(255, 255, 255, 0.025);
+  display: grid;
+  gap: 0.4rem;
+}
+.section-item.dragging { opacity: 0.4; border-color: var(--accent); }
+.section-head { display: flex; gap: 0.5rem; align-items: center; }
+.section-head::before {
+  content: counter(sec);
+  flex: none;
+  width: 1.4rem;
+  font-size: 0.7rem;
+  text-align: center;
+  color: var(--muted);
+}
+.grip { flex: none; cursor: grab; color: var(--muted); font-size: 0.9rem; user-select: none; }
+.section-title { flex: 1; font-size: 0.86rem; }
+.section-head label.inline { flex: none; font-size: 0.78rem; white-space: nowrap; }
+.move { flex: none; display: flex; gap: 0.35rem; }
+.section-item textarea { font-size: 0.82rem; }
 
 /* ---------- roleplay surface ---------- */
 
@@ -1370,6 +1468,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   /* One world per row on a phone: a 19rem minimum column would otherwise overflow or squash. */
   .world-grid { grid-template-columns: 1fr; }
   .world-card:hover { transform: none; }
+  .preset-grid { grid-template-columns: 1fr; }
 
   /* A full-bleed sheet on a phone: at 94vw a sliver of list shows through and the close
      button fights the edge. Border-left goes with the sliver. */
@@ -1397,6 +1496,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
      you leave the scene for, so that link goes; the gear is how a phone reaches settings
      without a word taking width, and the bar keeps its height either way. */
   body.rp .navlink-import { display: none; }
+  body.rp .navlink-plain { display: none; }
 
   /* The header folds here, so the bar is tight and the gear becomes a round icon button
      instead of a labelled pill that would stretch the folded line. */
@@ -1440,6 +1540,10 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
     font-size: 0;
   }
   #send-btn::before { content: "➤"; font-size: 1.05rem; line-height: 1; }
+
+  /* The per-row field stack inside an import preview is too wide to sit beside a name on a
+     phone, so the whole row becomes three stacked cells. */
+  td .tiny-label textarea, td .tiny-label input { font-size: 0.8rem; }
 }
 
 /* Everything above moves. Anyone who has asked their OS to calm things down gets the palette,
