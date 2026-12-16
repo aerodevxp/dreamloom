@@ -27,6 +27,11 @@ RETRIES = 3
 BACKOFF = 1.5
 BACKOFF_CAP = 15.0
 
+# Statuses that mean "the upstream is busy or briefly broken", not "the request is wrong".
+# Only these earn another attempt; anything else is raised on the first try because waiting
+# will not fix a 400, a 404, or a 401.
+RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+
 # Image generation, kept separate from the text model on purpose: an install can have one
 # without the other, and a text round-trip must never be delayed by a picture. The image base
 # URL falls back to the text one because a single local server usually serves both; the model
@@ -53,6 +58,9 @@ TEXT_MARKS = re.compile(
     r"orca|wizard|dolphin|airoboros|openchat|zephyr|solar|minicpm|exaone",
     re.I,
 )
+
+# Markdown fences around a JSON reply, which models add whether or not they are asked not to.
+FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.I)
 
 
 def refresh():
@@ -320,10 +328,29 @@ SCENE_SYSTEM = (
     "world does not already own. Report only the fields asked for, through save_scene."
 )
 
+# Appended to SCENE_SYSTEM on the tool-free retry, where there is no function schema to
+# carry the shape.
+JSON_NOTE = (
+    "\n\nAnswer with a single JSON object and nothing else — no prose, no markdown fence. "
+    "Use only the keys listed as fields to fill in, and omit any you are unsure about."
+)
+
 # Every field a planned scene can carry. `where`, `opened_at` and `agenda` are asked for on
 # every draft — the scene form has no boxes for them — and the rest only when the caller left
 # them blank.
 SCENE_FIELDS = ("where", "opened_at", "agenda", "title", "when", "brief")
+
+# What a failed plan round raises and that is worth surviving: a bad payload lands as
+# IndexError, KeyError or TypeError; an unparseable body as ValueError; the rest is
+# transport.
+PLAN_ERROR = (
+    httpx.HTTPStatusError,
+    httpx.TransportError,
+    KeyError,
+    IndexError,
+    TypeError,
+    ValueError,
+)
 
 
 def headers():
@@ -782,6 +809,31 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
     return {}
 
 
+def _picked(data, want):
+    """Only the wanted keys, non-empty, trimmed. {} when the payload had nothing usable."""
+    if not isinstance(data, dict):
+        return {}
+    got = {}
+    for key in want:
+        value = str(data.get(key) or "").strip()
+        if value:
+            got[key] = value
+    return got
+
+
+def _json_object(text):
+    """The first JSON object in a model reply, fenced or not. {} when there is none."""
+    text = FENCE.sub("", text or "").strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        data = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 async def plan_scene(world, timeline, previous, cast, want):
     """Invent the values a caller left blank for a new scene, and always its opening.
 
@@ -794,6 +846,13 @@ async def plan_scene(world, timeline, previous, cast, want):
     Any failure is the caller's to absorb — it falls back to the inherited state and the stock
     phrases — so this returns {} rather than raising on a bad answer. The POST itself still
     retries, because a transient 500 here costs a whole scene draft.
+
+    Two rounds, each guarded. The forced function call is what most endpoints honour and is
+    tried first; a server that rejects `tools`/`tool_choice`, or a model that answers in prose
+    despite one, would otherwise abort the whole scene. The retry is a plain completion with
+    the shape spelled out and a JSON object parsed out of the reply — fences and stray prose
+    tolerated. Only when both rounds fail does this come back empty, and the draft then opens
+    on its inherited place, clock and brief.
     """
     lines = [
         f"World: {world['name']}",
@@ -820,31 +879,56 @@ async def plan_scene(world, timeline, previous, cast, want):
     prompt = "\n".join(lines)
 
     async with httpx.AsyncClient(timeout=120) as client:
-        resp = await _post(
-            client,
-            f"{BASE_URL}/chat/completions",
-            headers=headers(),
-            json={
-                "model": MODEL,
-                "messages": [
-                    {"role": "system", "content": SCENE_SYSTEM},
-                    {"role": "user", "content": prompt},
-                ],
-                "tools": [SCENE_TOOL],
-                "tool_choice": {"type": "function", "function": {"name": "save_scene"}},
-            },
-        )
-        msg = resp.json()["choices"][0]["message"]
-        for call in msg.get("tool_calls") or []:
-            try:
-                data = json.loads(call["function"].get("arguments") or "{}")
-            except json.JSONDecodeError:
-                continue
-            return {
-                key: str(data.get(key) or "").strip()
-                for key in want
-                if str(data.get(key) or "").strip()
-            }
+        # The forced function call, which is the shape the endpoint is most likely to honour
+        # and costs one round-trip.
+        try:
+            resp = await _post(
+                client,
+                f"{BASE_URL}/chat/completions",
+                headers=headers(),
+                json={
+                    "model": MODEL,
+                    "messages": [
+                        {"role": "system", "content": SCENE_SYSTEM},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "tools": [SCENE_TOOL],
+                    "tool_choice": {"type": "function", "function": {"name": "save_scene"}},
+                },
+            )
+            msg = resp.json()["choices"][0]["message"]
+            for call in msg.get("tool_calls") or []:
+                try:
+                    data = json.loads(call["function"].get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    continue
+                got = _picked(data, want)
+                if got:
+                    return got
+            log.warning("scene plan returned no usable save_scene call — trying plain JSON")
+        except PLAN_ERROR as exc:
+            log.warning("scene plan tool round failed (%s) — trying plain JSON", exc)
+
+        # Plain JSON with no tools: a server that rejects `tools` or `tool_choice`, or a
+        # model that ignores a forced function, still gets a chance at answering.
+        try:
+            resp = await _post(
+                client,
+                f"{BASE_URL}/chat/completions",
+                headers=headers(),
+                json={
+                    "model": MODEL,
+                    "messages": [
+                        {"role": "system", "content": SCENE_SYSTEM + JSON_NOTE},
+                        {"role": "user", "content": prompt},
+                    ],
+                },
+            )
+            content = resp.json()["choices"][0]["message"].get("content") or ""
+            return _picked(_json_object(content), want)
+        except PLAN_ERROR as exc:
+            log.warning("scene plan plain round failed (%s) — falling back to stock values", exc)
+
     return {}
 
 
