@@ -20,7 +20,12 @@
 
 <section class="card">
   <h1>{{ world.name }}</h1>
+  {% set label = world.name %}
+  {% set thumb = world.thumb %}
+  {% set thumb_prompt = world.thumb_prompt %}
+  {% include "_thumb.html" %}
   <p class="muted">Timelines are the arcs. Each holds scenes, and a scene is a chat that can run as long as you like. Opening a timeline shows its scenes in order, and you pick the one to continue in.</p>
+  <hr class="rule">
   <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline">
     <input name="title" placeholder="Timeline title" required>
     <button>New timeline</button>

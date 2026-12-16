@@ -9,6 +9,7 @@
 <div class="world-grid">
 {% for w in worlds %}
   <article class="card world-card">
+    {% if w.thumb %}<img class="thumb sm" src="/thumbs/{{ w.thumb }}" alt="" loading="lazy">{% endif %}
     <h2><a href="/worlds/{{ w.id }}/timelines" data-sheet="{{ w.id }}">{{ w.name }}</a></h2>
     {% if w.tone %}<span class="world-tone">{{ w.tone|truncate(48) }}</span>{% endif %}
     {% if w.description %}

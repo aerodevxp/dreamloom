@@ -3,6 +3,14 @@
 {% block body %}
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 <h1>{{ timeline.title }}</h1>
+
+<section class="card">
+  {% set label = timeline.title %}
+  {% set thumb = timeline.thumb %}
+  {% set thumb_prompt = timeline.thumb_prompt %}
+  {% include "_thumb.html" %}
+</section>
+
 <p class="muted">A timeline is the arc. Each scene inside it is a chat that can run as long as you like, and every scene carries its own moment in the world's own calendar plus its own location, clock and agenda — two scenes days apart do not share any of it. Scenes see the summaries and timeframes of all the others, so an order is kept. Branching a scene forks a new timeline from that point. Point of view, timeframe, opening, brief and state are set per scene — open one to change them.</p>
 
 <section class="card">
@@ -73,6 +81,6 @@
       <button class="danger">Delete timeline</button>
     </form>
   </div>
-  <p class="muted tiny">Location, clock and agenda live on each scene now, not here — open a scene and use its settings drawer to read or overrule them.</p>
+  <p class="muted tiny">Location, clock and agenda live on each scene now, not here — open a scene and use its settings drawer to read or overrule them. Thumbnails are per level and are not inherited: a scene without one shows nothing rather than its timeline's.</p>
 </section>
 {% endblock %}

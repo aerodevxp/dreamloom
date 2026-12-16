@@ -3,8 +3,10 @@
 {% block bodyclass %}rp{% endblock %}
 {% block body %}
 <div class="scene-bar">
-  <details class="scene-head" id="scene-head" open>
-    <summary>
+  <details class="scene-fold" id="scene-fold" open>
+    <summary title="Collapse or expand the scene header">
+      <a class="scene-back" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}"
+         title="Back to {{ timeline.title }}" aria-label="Back to {{ timeline.title }}">←</a>
       <h1 class="scene-title">{{ scene.title }}</h1>
     </summary>
     <div class="scene-head-more">
@@ -175,6 +177,14 @@
     <h2>Scene settings</h2>
     <button type="button" class="ghost close" id="drawer-close" aria-label="Close settings">✕</button>
   </div>
+
+  <section class="drawer-block">
+    <h3>Thumbnail</h3>
+    {% set label = scene.title %}
+    {% set thumb = scene.thumb %}
+    {% set thumb_prompt = scene.thumb_prompt %}
+    {% include "_thumb.html" %}
+  </section>
 
   <section class="drawer-block">
     <h3>Timeframe</h3>
@@ -370,12 +380,13 @@ document.addEventListener("submit", async (e) => {
 
 /* ---------- chrome ---------- */
 
-/* The header is a disclosure so a phone can fold it to the title line. It is open by default
-   in the markup, so a browser without JS still gets everything; this only shuts it for a
-   narrow screen, and re-applies the right state when the breakpoint is crossed. */
-const sceneHead = document.getElementById("scene-head");
+/* The header is the fold, so on a phone the whole bar — crumbs, state, everything but the
+   title line — collapses to nothing. It is open by default in the markup, so a browser
+   without JS still gets everything; this only shuts it for a narrow screen, and re-applies
+   the right state when the breakpoint is crossed. */
+const sceneFold = document.getElementById("scene-fold");
 const wideHead = window.matchMedia("(min-width: 561px)");
-const syncHead = () => { sceneHead.open = wideHead.matches; };
+const syncHead = () => { sceneFold.open = wideHead.matches; };
 syncHead();
 wideHead.addEventListener("change", syncHead);
 

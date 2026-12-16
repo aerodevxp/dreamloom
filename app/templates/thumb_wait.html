@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Drawing… · {{ world.name }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="{{ next_url }}">← back</a></p>
+
+<section class="card pending">
+  <h1>Drawing the thumbnail</h1>
+  <p class="muted">The job runs on the server — closing this page loses nothing, and the image appears the moment it is ready.</p>
+  <div class="bar"><div class="bar-fill pulse"></div></div>
+  <p class="muted tiny">Job #{{ job.id }}</p>
+</section>
+
+<script>
+const jobId = {{ job.id }};
+const nextUrl = {{ next_url|tojson }};
+
+/* Poll the job and hand back to the page that asked, carrying the job so it can say the
+   image is landing. On failure the message rides in the same query string; the thumb block
+   renders it and the row keeps whatever thumb it already had. */
+async function poll() {
+  let d;
+  try {
+    const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
+    d = await r.json();
+  } catch (e) {
+    setTimeout(poll, 1200);
+    return;
+  }
+  if (d.status === "running") {
+    setTimeout(poll, 900);
+    return;
+  }
+  const joiner = nextUrl.includes("?") ? "&" : "?";
+  if (d.status === "error" || d.status === "cancelled") {
+    location.replace(nextUrl + joiner + "thumb_error=" + encodeURIComponent(d.message || "The image failed."));
+    return;
+  }
+  location.replace(nextUrl + joiner + "thumb_job=" + jobId);
+}
+
+poll();
+</script>
+{% endblock %}

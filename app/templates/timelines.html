@@ -4,6 +4,13 @@
 <p class="crumbs"><a href="/">← All worlds</a> · <a href="/worlds/{{ world.id }}">{{ world.name }}</a></p>
 <h1>All timelines</h1>
 
+{% if thumb_error or thumb_job %}
+<section class="card">
+  {% if thumb_error %}<p class="error">Thumbnail: {{ thumb_error }}</p>{% endif %}
+  {% if thumb_job %}<p class="muted tiny">Thumbnail job #{{ thumb_job }} is done — the card below shows it.</p>{% endif %}
+</section>
+{% endif %}
+
 <section class="card" id="repair">
   <h2>Fix timeline titles</h2>
   {% if repair_error %}
@@ -22,11 +29,37 @@
 </section>
 
 <p class="muted">Every arc in this world, its scenes laid out in order. You continue in a scene, not in a timeline on its own — branching a scene forks a new timeline from that point, so a divergence sits next to the arc it came from instead of hiding inside it.</p>
-<p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. An agenda the model invented is blurred until you open it. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place.</p>
+<p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. An agenda the model invented is blurred until you open it. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place. Thumbnails are edited here rather than in the overlay.</p>
 
 {% for t in timelines %}
 <section class="card tl-card">
   <h2><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h2>
+
+  <div class="thumb-row">
+    {% if t.thumb %}
+      <img class="thumb sm" src="/thumbs/{{ t.thumb }}" alt="{{ t.title }} thumbnail">
+    {% else %}
+      <p class="thumb sm blank">No thumbnail</p>
+    {% endif %}
+    <div class="thumb-row-tools">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb/generate">
+        <textarea name="prompt" rows="2" aria-label="Image prompt for this timeline"
+                  placeholder="Image prompt — blank builds one from the title">{{ t.thumb_prompt }}</textarea>
+        <div class="inline">
+          <button class="ghost"{% if not thumb_ai %} title="IMAGE_MODEL is not set"{% endif %}>{% if t.thumb %}Regenerate{% else %}Generate{% endif %}</button>
+          {% if t.thumb %}
+            <button class="link" type="submit" formaction="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb/remove" formnovalidate>remove</button>
+          {% endif %}
+        </div>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb" enctype="multipart/form-data" class="inline">
+        <input type="file" name="file" aria-label="Upload a thumbnail for this timeline"
+               accept="image/png,image/jpeg,image/webp,image/gif">
+        <button class="ghost">Upload</button>
+      </form>
+    </div>
+  </div>
+
   <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} ·
     {% if t.agenda and t.agenda_ai %}
       <details class="spoiler"><summary title="Generated — open to reveal">agenda</summary><span>{{ t.agenda }}</span></details>
@@ -45,6 +78,7 @@
   {% for s in t.scenes %}
     <li class="tl-scene{% if s.id == t.latest_id %} latest{% endif %}">
       <a class="tl-scene-link" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}">
+        {% if s.thumb %}<img class="thumb xs" src="/thumbs/{{ s.thumb }}" alt="" loading="lazy">{% endif %}
         <span class="tl-scene-title">{{ s.title }}</span>
         <span class="tl-scene-when">{% if s.opened_at %}{{ s.opened_at }}{% else %}no start time yet{% endif %}</span>
         {% if s.when_at %}<span class="tl-scene-brief">{{ s.when_at }}</span>{% endif %}

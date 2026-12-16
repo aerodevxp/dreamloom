@@ -1,0 +1,38 @@
+{# Shared thumbnail block. Context: thumb, thumb_prompt, thumb_action, label, thumb_ai,
+   thumb_error, thumb_job. Used at three levels so the controls cannot drift apart. #}
+<div class="thumb-block">
+  {% if thumb_error %}
+    <p class="error tiny">Thumbnail: {{ thumb_error }}</p>
+  {% elif thumb_job %}
+    <p class="muted tiny">Thumbnail job #{{ thumb_job }} — the page updates when the image lands.</p>
+  {% endif %}
+
+  {% if thumb %}
+    <img class="thumb" src="/thumbs/{{ thumb }}" alt="{{ label }} thumbnail">
+  {% else %}
+    <p class="thumb blank">No thumbnail yet.</p>
+  {% endif %}
+
+  <div class="thumb-tools">
+    <form method="post" action="{{ thumb_action }}" enctype="multipart/form-data" class="inline">
+      <input type="file" name="file" aria-label="Upload a thumbnail"
+             accept="image/png,image/jpeg,image/webp,image/gif">
+      <button class="ghost">Upload</button>
+    </form>
+    {% if thumb %}
+      <form method="post" action="{{ thumb_action }}/remove">
+        <button class="link">remove</button>
+      </form>
+    {% endif %}
+  </div>
+
+  <form method="post" action="{{ thumb_action }}/generate" class="thumb-gen">
+    <textarea name="prompt" rows="2" aria-label="Image prompt"
+              placeholder="Image prompt — leave blank to build one from the text">{{ thumb_prompt }}</textarea>
+    <button class="ghost"{% if not thumb_ai %} title="IMAGE_MODEL is not set"{% endif %}>
+      {%- if thumb %}{% if thumb_ai %}Regenerate{% else %}Regenerate (not configured){% endif %}
+      {%- else %}{% if thumb_ai %}Generate{% else %}Generate (not configured){% endif %}{% endif -%}
+    </button>
+  </form>
+  <p class="muted tiny">PNG, JPEG, GIF or WebP, up to 8 MB. {% if thumb_ai %}A blank prompt is built from the text; the world's own thumb is passed as a style reference where the endpoint takes one.{% else %}Image generation is off until an image model is set in <a href="/settings">settings</a>.{% endif %}</p>
+</div>

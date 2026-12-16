@@ -12,6 +12,9 @@
 
 <div class="sheet-body">
   {% if world.description %}<p class="sheet-blurb">{{ world.description }}</p>{% endif %}
+  {% if world.thumb %}
+    <img class="thumb" src="/thumbs/{{ world.thumb }}" alt="{{ world.name }} thumbnail">
+  {% endif %}
 
   <p class="muted tiny">
     Titles stored as a broken repr are rewritten and duplicate empty arcs are collapsed, in
@@ -28,6 +31,7 @@
   <div class="tl-list">
   {% for t in timelines %}
     <article class="card tl-card">
+      {% if t.thumb %}<img class="thumb sm" src="/thumbs/{{ t.thumb }}" alt="" loading="lazy">{% endif %}
       <h3><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h3>
       <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} ·
         {% if t.agenda and t.agenda_ai %}
@@ -47,6 +51,7 @@
       {% for s in t.scenes %}
         <li class="tl-scene{% if s.id == t.latest_id %} latest{% endif %}">
           <a class="tl-scene-link" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}">
+            {% if s.thumb %}<img class="thumb xs" src="/thumbs/{{ s.thumb }}" alt="" loading="lazy">{% endif %}
             <span class="tl-scene-title">{{ s.title }}</span>
             <span class="tl-scene-when">{% if s.opened_at %}{{ s.opened_at }}{% else %}no start time yet{% endif %}</span>
             {% if s.when_at %}<span class="tl-scene-brief">{{ s.when_at }}</span>{% endif %}
