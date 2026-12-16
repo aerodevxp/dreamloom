@@ -8,13 +8,14 @@
   {% endif %}
 
   {% if thumb %}
-    <img class="thumb" src="/thumbs/{{ thumb }}" alt="{{ label }} thumbnail">
+    <img class="thumb" src="/thumbs/{{ thumb }}" alt="{{ label }} thumbnail"
+         loading="lazy" decoding="async">
   {% else %}
     <p class="thumb blank">No thumbnail yet.</p>
   {% endif %}
 
   <div class="thumb-tools">
-    <form method="post" action="{{ thumb_action }}" enctype="multipart/form-data" class="inline">
+    <form method="post" action="{{ thumb_action }}" enctype="multipart/form-data" class="thumb-upload">
       <input type="file" name="file" aria-label="Upload a thumbnail"
              accept="image/png,image/jpeg,image/webp,image/gif">
       <button class="ghost">Upload</button>

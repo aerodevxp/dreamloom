@@ -338,10 +338,18 @@ button.danger {
 
 /* A thumbnail is always the same box, so a row of cards and a column of scenes line up
    whatever the pictures inside them are. The blank state keeps the same shape and reads as
-   an empty slot rather than as an error. */
+   an empty slot rather than as an error.
+
+   Every thumb is a grid or flex item, and those default to min-width: auto — which lets an
+   upload's intrinsic pixel width beat `width: 100%` and push the column out on a phone.
+   min-width: 0 removes that floor; the picture then fills the box it is given and the height
+   comes from the aspect ratio, so nothing is ever wider than its column or squashed. */
 .thumb {
   display: block;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
   aspect-ratio: 16 / 9;
   object-fit: cover;
   border-radius: 12px;
@@ -358,37 +366,56 @@ button.danger {
   border-style: dashed;
 }
 /* Small variants for list rows, where a full-width picture would out-shout the text. A
-   scene row is a link, so its thumb is inline-block inside the title's grid. */
-.thumb.sm { aspect-ratio: 21 / 9; max-height: 7rem; }
+   scene row is a link, so its thumb is inline-block inside the title's grid.
+
+   Size is stated by the aspect ratio and a width cap, never by max-height: a clamped height
+   under a 100% width is what made a wide phone squash the picture. */
+.thumb.sm { aspect-ratio: 21 / 9; }
 .thumb.xs {
   width: 100%;
-  max-height: 4.5rem;
+  max-width: 9rem;
   aspect-ratio: 21 / 9;
   margin-bottom: 0.25rem;
   border-radius: 8px;
 }
-.thumb-block { display: grid; gap: 0.5rem; margin-bottom: 0.9rem; }
-.thumb-tools { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.thumb-block { display: grid; gap: 0.5rem; margin-bottom: 0.9rem; min-width: 0; }
+.thumb-tools { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; min-width: 0; }
 .thumb-tools form { margin: 0; }
-.thumb-tools input[type="file"] { flex: 1 1 12rem; width: auto; font-size: 0.82rem; }
+/* The upload pair is its own wrapping row. It used to borrow .inline, which does not wrap,
+   so the file input's intrinsic minimum shoved the button off the edge of a phone. */
+.thumb-tools form.thumb-upload {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.thumb-tools input[type="file"] {
+  flex: 1 1 10rem;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 0.82rem;
+}
 .thumb-tools button { flex: none; }
-.thumb-gen { display: grid; gap: 0.4rem; }
-.thumb-gen textarea { font-size: 0.82rem; }
+.thumb-gen { display: grid; gap: 0.4rem; min-width: 0; }
+.thumb-gen textarea { font-size: 0.82rem; max-width: 100%; }
 .thumb-gen button { justify-self: start; }
 
 /* A list row pairs the picture with the controls that replace it, so a long list can be
    illustrated in place without opening each item. */
 .thumb-row {
   display: grid;
-  grid-template-columns: 12rem minmax(0, 1fr);
+  grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
   gap: 0.8rem;
   align-items: start;
   margin-bottom: 0.8rem;
 }
 .thumb-row-tools { display: grid; gap: 0.5rem; min-width: 0; }
 .thumb-row-tools form { margin: 0; display: grid; gap: 0.4rem; }
-.thumb-row-tools textarea { font-size: 0.8rem; }
-.thumb-row-tools input[type="file"] { font-size: 0.78rem; }
+.thumb-row-tools textarea { font-size: 0.8rem; max-width: 100%; }
+.thumb-row-tools input[type="file"] { font-size: 0.78rem; max-width: 100%; min-width: 0; }
 
 /* ---------- spoilers ---------- */
 
@@ -1529,6 +1556,12 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 
   /* The thumb row cannot hold a column of controls beside a picture, so it stacks. */
   .thumb-row { grid-template-columns: 1fr; }
+
+  /* Nothing in a thumb block may exceed the column here either: the picture keeps the full
+     width it is given, the small variants drop their desktop cap, and the upload row takes a
+     row of its own instead of squeezing the button off the edge. */
+  .thumb.sm, .thumb.xs { max-width: 100%; }
+  .thumb-tools form.thumb-upload { flex-basis: 100%; }
 
   /* Send keeps its word for assistive tech and shows an arrow instead; the box is sized as a
      tap target rather than by the hidden text. */
