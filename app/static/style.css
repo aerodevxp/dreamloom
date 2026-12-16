@@ -704,9 +704,12 @@ body.rp footer { display: none; }
    is the viewport, not the length of the transcript. */
 body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 3.1rem); }
 
-/* The header is a disclosure: on a phone it folds to a single title line so the transcript
-   gets the screen, and the chevron plus the whole title are the toggle. The settings gear
-   sits outside the disclosure so it stays one tap away and never doubles as the toggle. */
+/* The header folds all the way down to a single title line, so a phone can give the screen to
+   the transcript instead of to chrome. The fold is the bar itself rather than a second
+   disclosure nested inside it: the summary IS the compact row — back link, title, chevron —
+   and everything else (crumbs, state, the way further up the tree) lives in the body. The
+   settings gear sits outside the fold so it stays one tap away and never doubles as the
+   toggle. */
 .scene-bar {
   position: sticky;
   top: 3.1rem;
@@ -723,8 +726,8 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
-.scene-head { flex: 1; min-width: 0; }
-.scene-head > summary {
+.scene-fold { flex: 1; min-width: 0; }
+.scene-fold > summary {
   list-style: none;
   cursor: pointer;
   display: flex;
@@ -733,10 +736,21 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   min-width: 0;
   user-select: none;
 }
-.scene-head > summary::-webkit-details-marker { display: none; }
+.scene-fold > summary::-webkit-details-marker { display: none; }
+/* Back out to the timeline. It lives in the summary, not the body, so the way out survives
+   the header being folded away. */
+.scene-back {
+  flex: none;
+  font-size: 1.05rem;
+  line-height: 1;
+  color: var(--muted);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+.scene-back:hover { color: var(--accent); }
 /* The chevron is the shape cue that says this line opens, and it points the way the
-   disclosure currently stands. */
-.scene-head > summary::after {
+   fold currently stands. */
+.scene-fold > summary::after {
   content: "▾";
   flex: none;
   font-size: 0.8rem;
@@ -744,9 +758,9 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   color: var(--muted);
   transition: color 0.2s ease;
 }
-.scene-head[open] > summary::after { content: "▴"; }
-.scene-head > summary:hover::after,
-.scene-head[open] > summary::after { color: var(--accent); }
+.scene-fold[open] > summary::after { content: "▴"; }
+.scene-fold > summary:hover::after,
+.scene-fold[open] > summary::after { color: var(--accent); }
 /* Folded, the title is one ellipsised line; opened, it is allowed to wrap so a long scene
    name reads in full instead of being cut off. */
 .scene-title {
@@ -760,7 +774,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.scene-head[open] .scene-title {
+.scene-fold[open] .scene-title {
   overflow: visible;
   white-space: normal;
   display: -webkit-box;
@@ -1249,6 +1263,11 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
      the buttons beside it rather than towering over them. */
   .dock-inner { --dock-control: 2.6rem; }
 
+  /* The site bar keeps only its way out here. Importing is a world-level act you leave the
+     scene for, so that link goes and the nav drops to the brand and Log out; the bar keeps
+     its height, so the scene bar's sticky offset needs no recomputing. */
+  body.rp .navlink-import { display: none; }
+
   /* The header folds here, so the bar is tight and the gear becomes a round icon button
      instead of a labelled pill that would stretch the folded line. */
   .scene-bar { gap: 0.4rem; padding: 0.45rem 0 0.35rem; }
@@ -1261,6 +1280,9 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
     font-size: 1rem;
   }
   .gear-label { display: none; }
+  /* Folded, the title drops a step so the whole bar is about the height of the gear beside
+     it; the back arrow in the summary is what carries the way out. */
+  .scene-fold:not([open]) .scene-title { font-size: 0.98rem; }
 
   /* The glance chips take their own row and get the full width, so neither is truncated to
      nothing beside the toggle; the grid goes to one column. */
