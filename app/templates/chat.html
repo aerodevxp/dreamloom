@@ -27,26 +27,11 @@
           <span class="state-more" aria-hidden="true"></span>
         </summary>
         <dl class="state-grid">
-          <div>
-            <dt><span class="ico" aria-hidden="true">🗓</span>When</dt>
-            <dd class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</dd>
-          </div>
-          <div>
-            <dt><span class="ico" aria-hidden="true">📍</span>Where</dt>
-            <dd>{{ scene.location or 'Nowhere yet' }}</dd>
-          </div>
-          <div>
-            <dt><span class="ico" aria-hidden="true">🌅</span>Opened</dt>
-            <dd class="scene-when">{{ scene.opened_at or 'no start time' }}</dd>
-          </div>
-          <div>
-            <dt><span class="ico" aria-hidden="true">⏱</span>Now</dt>
-            <dd class="scene-when">{{ scene.time or 'no time set' }}</dd>
-          </div>
-          <div>
-            <dt><span class="ico" aria-hidden="true">🎭</span>You</dt>
-            <dd id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</dd>
-          </div>
+          <div><dt><span class="ico" aria-hidden="true">🗓</span>When</dt><dd class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</dd></div>
+          <div><dt><span class="ico" aria-hidden="true">📍</span>Where</dt><dd>{{ scene.location or 'Nowhere yet' }}</dd></div>
+          <div><dt><span class="ico" aria-hidden="true">🌅</span>Opened</dt><dd class="scene-when">{{ scene.opened_at or 'no start time' }}</dd></div>
+          <div><dt><span class="ico" aria-hidden="true">⏱</span>Now</dt><dd class="scene-when">{{ scene.time or 'no time set' }}</dd></div>
+          <div><dt><span class="ico" aria-hidden="true">🎭</span>You</dt><dd id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</dd></div>
         </dl>
       </details>
     </div>
@@ -89,7 +74,7 @@
         </form>
         <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
           <input type="hidden" name="message_id" value="{{ m.id }}">
-          <button class="link" title="Fork a new timeline here, keeping everything before this message">⑃ branch timeline here</button>
+          <button class="link" title="Fork a new timeline here">⑃ branch timeline here</button>
         </form>
       </div>
       {% endif %}
@@ -149,14 +134,11 @@
             </select>
           </label>
           {% if cast %}
-            <label>Or type any name
-              <input name="player" value="{{ scene.player }}" placeholder="Name">
-            </label>
+            <label>Or type any name<input name="player" value="{{ scene.player }}" placeholder="Name"></label>
           {% else %}
-            <p class="muted tiny">No entries in this world yet, so there is nobody to play. Add an NPC under <a href="/worlds/{{ world.id }}">entities</a> and it shows up here, ready to tap.</p>
+            <p class="muted tiny">No entries in this world yet. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add an NPC</a>.</p>
           {% endif %}
           <button>Save</button>
-          <p class="muted tiny">Applies to this scene only, and without reloading the page. The next scene starts with the same point of view; change it whenever you like. As a character the model never puts words in your mouth.</p>
         </form>
       </div>
     </details>
@@ -164,7 +146,7 @@
     <div class="send-group">
       <div class="send-menu" id="send-menu" hidden>
         <button type="submit" form="composer" name="action" value="add">＋ Add without generating</button>
-        <p class="muted tiny">Saves your turn and stops. Good for voicing a second character before the model answers.</p>
+        <p class="muted tiny">Saves your turn and stops.</p>
       </div>
       <button type="button" class="arrow" id="send-arrow" aria-controls="send-menu" aria-expanded="false" title="More send options">▴</button>
       <button type="submit" form="composer" name="action" value="send" id="send-btn"{% if pending and not failed %} disabled{% endif %}>Send</button>
@@ -189,21 +171,18 @@
   <section class="drawer-block">
     <h3>Timeframe</h3>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/when" class="when-row">
-      <input name="when" value="{{ scene.when_at }}" required
-             placeholder="When does this happen?" aria-label="Scene timeframe" autocomplete="off">
+      <input name="when" value="{{ scene.when_at }}" required placeholder="When does this happen?" aria-label="Scene timeframe" autocomplete="off">
       <button class="ghost">Set</button>
     </form>
-    <p class="muted tiny">The moment this scene happens — a date, a time of day, an elapsed mark. The model advances it as the scene moves and is told to keep it current; set it here to overrule that. The clock follows: a day typed here is the day the scene's clock and opening stamp move to, so the two never disagree.</p>
   </section>
 
   <section class="drawer-block">
     <h3>Clock</h3>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/opened" class="when-row">
-      <input name="opened" value="{{ scene.opened_at }}" required
-             placeholder="Weekday, date and time it opened" aria-label="Scene opening stamp" autocomplete="off">
+      <input name="opened" value="{{ scene.opened_at }}" required placeholder="Weekday, date and time it opened" aria-label="Scene opening stamp" autocomplete="off">
       <button class="ghost">Set</button>
     </form>
-    <p class="muted tiny">The moment the scene opened, as a weekday, a date and a clock time. It is fixed — the current clock <strong>{{ scene.time or 'unset' }}</strong> started here and moves on from it. The model advances the current clock and never rewrites this. Correcting the date here takes the timeframe's day with it.</p>
+    <p class="muted tiny">Fixed. The current clock <strong>{{ scene.time or 'unset' }}</strong> moves on from it.</p>
   </section>
 
   <section class="drawer-block">
@@ -212,13 +191,12 @@
       <textarea name="brief" rows="3" placeholder="What do you want to happen here?">{{ scene.brief }}</textarea>
       <button class="ghost">Save brief</button>
     </form>
-    <p class="muted tiny">The point of this scene. The model is steered by it every turn without being held to it as a script. Clear it to let the scene drift.</p>
   </section>
 
   <section class="drawer-block">
     <h3>Scene state</h3>
     {% if scene.agenda and scene.agenda_ai %}
-      <p class="muted tiny">The agenda below was written by the model, so it stays folded away — open it to read what is meant to happen. Saving the state claims it as yours and it stops being hidden.</p>
+      <p class="muted tiny">The agenda was written by the model and stays folded away. Saving claims it as yours.</p>
     {% endif %}
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/state" class="grid">
       <label>Location<input name="location" value="{{ scene.location }}"></label>
@@ -229,7 +207,46 @@
       </details>
       <button>Update state</button>
     </form>
-    <p class="muted tiny">This scene's own state, not the timeline's: two scenes at different moments keep different places, clocks and agendas, and editing one never touches the other. The model keeps this current on its own and calls it ahead of the prose. Edit it whenever you want to overrule the model. <code>Time</code> is the live clock — weekday, date and hour, narrowing to a span once the scene runs long; the opening stamp above is the fixed start, and a time put in a new year pulls the timeframe onto that day.</p>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Prompt</h3>
+    <p class="muted tiny">
+      {% if scene.preset_id and preset %}Using <strong>{{ preset.name }}</strong> for this scene.
+      {% elif preset %}Inheriting <strong>{{ preset.name }}</strong> from the arc or world.
+      {% else %}Built-in sections.{% endif %}
+    </p>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/preset" class="grid">
+      <select name="preset_id">
+        <option value="">— inherit —</option>
+        {% for p in presets %}
+          <option value="{{ p.id }}"{% if scene.preset_id == p.id %} selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+      <button class="ghost">Set</button>
+    </form>
+
+    {% if extras %}
+      <ul class="list">
+      {% for x in extras %}
+        <li>
+          <strong>{{ x.title }}</strong>
+          <span class="muted tiny">{{ x.content|truncate(60) }}</span>
+          <form method="post" action="/worlds/{{ world.id }}/extras/{{ x.id }}/delete">
+            <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}">
+            <button class="link">remove</button>
+          </form>
+        </li>
+      {% endfor %}
+      </ul>
+    {% endif %}
+
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/extras" class="grid">
+      <input name="title" placeholder="Append a section — title" required>
+      <textarea name="content" rows="2" placeholder="Text, with {{ '{{tokens}}' }}"></textarea>
+      <button class="ghost">Append</button>
+    </form>
+    <p><a href="/presets">Edit presets</a></p>
   </section>
 
   <section class="drawer-block">
@@ -242,10 +259,8 @@
       </form>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="grid">
         <input name="title" placeholder="Next scene title (blank = the AI names it)">
-        <input name="when" placeholder="When? (blank = the AI decides)"
-               aria-label="Next scene timeframe" autocomplete="off">
-        <input name="brief" placeholder="What do you want to happen? (blank = the AI decides)"
-               aria-label="Next scene brief" autocomplete="off">
+        <input name="when" placeholder="When? (blank = the AI decides)" aria-label="Next scene timeframe" autocomplete="off">
+        <input name="brief" placeholder="What do you want to happen? (blank = the AI decides)" aria-label="Next scene brief" autocomplete="off">
         <button class="link">＋ start the next scene</button>
       </form>
       {% endif %}
@@ -257,7 +272,6 @@
   <section class="drawer-block">
     <h3>Cast</h3>
     {% if cast %}
-      <p class="muted tiny">Each of these has a fixed colour of its own, set once for this world; their quoted lines use it. The model narrates as <code>[narrator]</code> around them.</p>
       <ul class="list">
       {% for name in cast %}
         <li>
@@ -266,8 +280,9 @@
         </li>
       {% endfor %}
       </ul>
+      <p class="muted tiny">Their look, personality and voice go into the prompt. Edit them from the world's entity list.</p>
     {% else %}
-      <p class="muted tiny">Nothing in this world yet, so the model has no one to tag and every beat is narration. Add an NPC under <a href="/worlds/{{ world.id }}">entities</a> and it becomes a speaker.</p>
+      <p class="muted tiny">Nothing here yet, so every beat is narration.</p>
     {% endif %}
   </section>
 
@@ -275,7 +290,10 @@
     <h3>World entities ({{ entities|length }})</h3>
     <ul class="list">
     {% for e in entities %}
-      <li><span class="muted">{{ e.kind }}</span> <strong>{{ e.name }}</strong> — {{ e.content }}</li>
+      <li class="entity-row">
+        <a href="/worlds/{{ world.id }}/entities/{{ e.id }}"><span class="muted">{{ e.kind }}</span> <strong>{{ e.name }}</strong></a>
+        {% if e.look %}<span class="muted tiny">{{ e.look|truncate(70) }}</span>{% endif %}
+      </li>
     {% endfor %}
     </ul>
   </section>
@@ -284,8 +302,6 @@
 <script>
 const colors = {{ colors|tojson }};
 
-/* Rebuild one beat from a parsed segment. Shared by the streaming painter and by the
-   re-attribution that follows a point-of-view switch. */
 function beat(seg) {
   const el = document.createElement("div");
   el.className = "beat" + (seg.speaker === "char" ? " as-char" : "");
@@ -311,8 +327,6 @@ function beat(seg) {
   return el;
 }
 
-/* ---------- point of view, without a page reload ---------- */
-
 const povBox = document.querySelector(".pov");
 const povSummary = povBox.querySelector("summary");
 const povState = document.getElementById("pov-state");
@@ -322,7 +336,6 @@ const povInput = povBox.querySelector('input[name="player"]');
 function paintUser(mid, segments) {
   const msg = document.querySelector('.msg.user[data-mid="' + mid + '"]');
   if (!msg) return;
-  /* The tools row is not part of the beats, so it survives the rebuild. */
   const tools = msg.querySelector(".msg-tools");
   const frag = document.createDocumentFragment();
   for (const seg of segments) frag.append(beat(seg));
@@ -340,7 +353,6 @@ function applyPov(d) {
                         : "Who you play in this scene";
   povSummary.title = label;
   povSummary.setAttribute("aria-label", label);
-  /* The state strip keeps this inside its collapsed body, so it updates even when shut. */
   povState.textContent = playing ? "playing " + d.player : "narrating";
 
   if (povSelect) povSelect.value = d.mode;
@@ -353,8 +365,6 @@ function applyPov(d) {
     chip.setAttribute("aria-pressed", String(on));
   }
 
-  /* Who the player is decides how their own untagged words are attributed, so their turns
-     are re-parsed and swapped in rather than left stale. */
   for (const [mid, segs] of Object.entries(d.user_beats || {})) paintUser(mid, segs);
 }
 
@@ -372,18 +382,11 @@ document.addEventListener("submit", async (e) => {
     applyPov(await r.json());
     povBox.open = false;
   } catch (err) {
-    /* A failed switch falls back to the ordinary POST, which redirects. */
     console.warn("[dreamloom] point-of-view switch failed, falling back", err);
     form.submit();
   }
 });
 
-/* ---------- chrome ---------- */
-
-/* The header is the fold, so on a phone the whole bar — crumbs, state, everything but the
-   title line — collapses to nothing. It is open by default in the markup, so a browser
-   without JS still gets everything; this only shuts it for a narrow screen, and re-applies
-   the right state when the breakpoint is crossed. */
 const sceneFold = document.getElementById("scene-fold");
 const wideHead = window.matchMedia("(min-width: 561px)");
 const syncHead = () => { sceneFold.open = wideHead.matches; };
@@ -413,8 +416,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { setDrawer(false); setMenu(false); }
 });
 
-/* Fire the indicator on the way out, not after the redirect comes back. The page that loads
-   next renders the same state itself, so this only covers the round-trip. */
 const genBox = document.getElementById("gen");
 const genText = document.getElementById("gen-label");
 const sendBtn = document.getElementById("send-btn");
@@ -430,9 +431,6 @@ document.getElementById("composer").addEventListener("submit", (e) => {
 
 {% if pending %}
 <script>
-/* The job may already be dead by the time this renders: the redirect is slower than an
-   AttributeError. So the server-rendered state is authoritative, a status probe runs
-   immediately, and only a job that is still running gets a stream attached. */
 const jobId = {{ pending.id }};
 const jobState = "{{ pending.status }}";
 const pendingMid = {{ pending.message_id or "null" }};
@@ -461,7 +459,6 @@ async function probe() {
   try {
     const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
     const d = await r.json();
-    console.info("[dreamloom] job " + jobId, d);
     if (d.status === "error") { fail(d.message); return true; }
     if (d.status === "done") { location.reload(); return true; }
   } catch (err) {
@@ -473,7 +470,6 @@ async function probe() {
 function paint(segments) {
   const frag = document.createDocumentFragment();
   for (const seg of segments) frag.append(beat(seg));
-  /* Keep the placeholder beat until there is real prose to show in its place. */
   if (!frag.childNodes.length) return;
   target.replaceChildren(frag);
   window.scrollTo(0, document.body.scrollHeight);
@@ -483,27 +479,13 @@ if (jobState === "error") {
   fail({{ pending.message|tojson }});
 } else {
   const source = new EventSource("/jobs/" + jobId + "/stream");
-
-  source.addEventListener("segments", (e) => {
-    paint(JSON.parse(e.data).segments);
-  });
-
-  source.addEventListener("done", () => {
-    source.close();
-    location.reload();
-  });
-
+  source.addEventListener("segments", (e) => paint(JSON.parse(e.data).segments));
+  source.addEventListener("done", () => { source.close(); location.reload(); });
   source.addEventListener("error", (e) => {
-    if (!e.data) {
-      console.warn("[dreamloom] stream dropped for job " + jobId);
-      return;
-    }
+    if (!e.data) return;
     source.close();
     fail(JSON.parse(e.data).message);
   });
-
-  /* Also probe once on load: if the stream endpoint 404s or the job died before the
-     EventSource opened, this is what turns it into a visible error. */
   probe();
 }
 </script>

@@ -5,7 +5,7 @@
   <section class="card">
     <h2>Cleanup after import failed</h2>
     <p class="error">{{ failure }}</p>
-    <p class="muted tiny">Your entries were written and committed before the cleanup started, so nothing was lost — the world is exactly what you reviewed. Duplicates and empty rows are still listed on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> if you want to merge or drop them by hand.</p>
+    <p class="muted tiny">Your entries were written and committed before the cleanup started, so nothing was lost. Duplicates and empty rows are still listed on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
   </section>
 {% elif merged or dropped %}
   <section class="card">
@@ -14,7 +14,7 @@
       {% if merged %}Merged {{ merged }} duplicate group{{ '' if merged == 1 else 's' }}.{% endif %}
       {% if dropped %} Dropped {{ dropped }} empty entr{{ 'y' if dropped == 1 else 'ies' }} from this import.{% endif %}
     </p>
-    <p class="muted tiny">This runs after every import commit and only ever touches the rows that commit just created — nothing you typed by hand is in its reach. Within those rows, names that are forms of each other are merged with their text combined and body-less entries are dropped. Everything the sweep declines to decide — name-only bodies, single-character names, fuzzy names, cross-kind pairs — waits for you on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
+    <p class="muted tiny">Only the rows this import wrote are in its reach. Everything else waits for you on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
   </section>
 {% endif %}
 
@@ -24,7 +24,7 @@
   {% set thumb = world.thumb %}
   {% set thumb_prompt = world.thumb_prompt %}
   {% include "_thumb.html" %}
-  <p class="muted">Timelines are the arcs. Each holds scenes, and a scene is a chat that can run as long as you like. Opening a timeline shows its scenes in order, and you pick the one to continue in.</p>
+  <p class="muted">Timelines are the arcs. Each holds scenes, and a scene is a chat that can run as long as you like.</p>
   <hr class="rule">
   <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline">
     <input name="title" placeholder="Timeline title" required>
@@ -33,7 +33,7 @@
   <p><a href="/worlds/{{ world.id }}/timelines">All timelines, side by side</a></p>
   <p class="muted tiny">
     {% if broken %}<strong>{{ broken }} timeline{{ '' if broken == 1 else 's' }} below still read as a broken repr.</strong> {% endif %}
-    <a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a> renames them and collapses empty duplicates in this world — an arc with even one message is renamed, never dropped.
+    <a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a> renames them and collapses empty duplicates.
   </p>
   <ul class="list">
   {% for t in timelines %}
@@ -51,28 +51,17 @@
 
 <section class="card">
   <h2>Add entity</h2>
-  <form method="post" action="/worlds/{{ world.id }}/entities" class="grid">
-    <label>Kind
-      <select name="kind">
-        <option value="npc" selected>npc</option>
-        <option value="location">location</option>
-        <option value="faction">faction</option>
-        <option value="item">item</option>
-        <option value="lore">lore</option>
-        <option value="rule">rule</option>
-      </select>
-    </label>
-    <label>Name<input name="name" required></label>
-    <label>Keywords<input name="keywords"></label>
-    <label>Content<textarea name="content" rows="4"></textarea></label>
-    <button>Add</button>
-  </form>
-  <p class="muted tiny">Name is required, content is not. <strong>npc</strong> is the default because NPCs are the cast: they are the only kind offered in the scene picker, so anything you mean to play has to be one. The post-import sweep is limited to rows the import itself wrote, so an entity added here stays whether or not it has a body yet.</p>
+  <p class="muted tiny">Each kind gets its own editor. <strong>npc</strong> is the cast — the only kind offered in the scene picker — and it is the one with a <code>look</code>, which is what thumbnails read.</p>
+  <div class="kind-picks">
+    {% for k in kinds %}
+      <a class="button ghost" href="/worlds/{{ world.id }}/entities/new?kind={{ k }}">{{ k }}</a>
+    {% endfor %}
+  </div>
 </section>
 
 <section class="card">
-  <h2>Entities</h2>
-  <p class="muted tiny">Entities of kind <strong>npc</strong> are the cast, and each one gets a colour fixed for this world — their quoted lines use it everywhere. Any other kind is reference material the model can look up. A world with no NPCs still lets you play: the picker falls back to listing every entry. Only two things remove an entity: the delete button on its row, and a commit on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a> where you ticked a box. A refresh never does.</p>
+  <h2>Entities ({{ entities|length }})</h2>
+  <p class="muted tiny">Only two things remove an entry: its own delete button, and a tick on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>. A refresh never does.</p>
   <table>
   {% for e in entities %}
     <tr>
@@ -81,9 +70,9 @@
         {% if e.kind == 'npc' %}
           <span class="swatch" style="--who: {{ e.color or colors.get(e.name|lower) or 'var(--accent)' }}"></span>
         {% endif %}
-        <strong>{{ e.name }}</strong>
+        <a href="/worlds/{{ world.id }}/entities/{{ e.id }}"><strong>{{ e.name }}</strong></a>
       </td>
-      <td>{{ e.content }}</td>
+      <td class="muted small-cell">{{ (e.look or e.content or '')|truncate(70) }}</td>
       <td>
         <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete"
               onsubmit='return confirm({{ ("Delete " ~ e.name ~ "?")|tojson }})'>
@@ -91,8 +80,53 @@
         </form>
       </td>
     </tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">No entities yet.</td></tr>
   {% endfor %}
   </table>
+</section>
+
+<section class="card" id="prompt">
+  <h2>Prompt</h2>
+  <p class="muted tiny">
+    {% if preset %}
+      Using <strong>{{ preset.name }}</strong>
+      ({% if preset_source == 'world' %}set on this world{% else %}inherited from the app default{% endif %}).
+    {% else %}
+      No preset resolves, so the built-in sections are used.
+    {% endif %}
+    The nearest assignment wins: scene, then timeline, then world, then the app default.
+  </p>
+  <form method="post" action="/worlds/{{ world.id }}/preset" class="inline">
+    <select name="preset_id">
+      <option value="">— follow the app default —</option>
+      {% for p in presets %}
+        <option value="{{ p.id }}"{% if world.preset_id == p.id %} selected{% endif %}>{{ p.name }}{% if p.is_default %} (default){% endif %}</option>
+      {% endfor %}
+    </select>
+    <button class="ghost">Set</button>
+  </form>
+
+  <h3 class="sub">Appended for this world</h3>
+  <p class="muted tiny">Rendered after the preset. Use this instead of forking one to add a line.</p>
+  <ul class="list">
+  {% for x in extras %}
+    <li>
+      <strong>{{ x.title }}</strong>
+      <span class="muted small-cell">{{ x.content|truncate(90) }}</span>
+      <form method="post" action="/worlds/{{ world.id }}/extras/{{ x.id }}/delete">
+        <input type="hidden" name="back" value="/worlds/{{ world.id }}#prompt">
+        <button class="link">remove</button>
+      </form>
+    </li>
+  {% endfor %}
+  </ul>
+  <form method="post" action="/worlds/{{ world.id }}/extras" class="grid">
+    <input name="title" placeholder="Title" required>
+    <textarea name="content" rows="2" placeholder="Text, with the same {{ '{{tokens}}' }} as a section"></textarea>
+    <button class="ghost">Append</button>
+  </form>
+  <p><a href="/worlds/{{ world.id }}/prompt">Prompt assembly</a> · <a href="/presets">edit presets</a> · <a href="/worlds/{{ world.id }}/crunch">crunch entries</a></p>
 </section>
 
 <section class="card">
@@ -104,17 +138,17 @@
     <label>Rules<textarea name="rules" rows="3">{{ world.rules }}</textarea></label>
     <button>Save world</button>
   </form>
-  <p><a href="/worlds/{{ world.id }}/import">Import source</a> · <a href="/worlds/{{ world.id }}/prompt">Prompt assembly</a> · <a href="/worlds/{{ world.id }}/crunch">Crunch entries</a></p>
+  <p><a href="/worlds/{{ world.id }}/import">Import source</a></p>
 
   <details class="danger-zone"{% if delete %} open{% endif %}>
     <summary>Delete this world…</summary>
     <p class="muted tiny">
       Removes {{ entities|length }} entit{{ 'y' if entities|length == 1 else 'ies' }},
       {{ timelines|length }} timeline{{ '' if timelines|length == 1 else 's' }} and every
-      message inside them. There is no undo and no export.
+      message inside them. No undo.
     </p>
     {% if delete == 'mismatch' %}
-      <p class="error tiny">The name did not match, so nothing was deleted. It has to be exactly <strong>{{ world.name }}</strong>.</p>
+      <p class="error tiny">The name did not match. It has to be exactly <strong>{{ world.name }}</strong>.</p>
     {% endif %}
     <form method="post" action="/worlds/{{ world.id }}/delete"
           onsubmit='return confirm({{ ("Delete " ~ world.name ~ " and everything in it? There is no undo.")|tojson }})'>

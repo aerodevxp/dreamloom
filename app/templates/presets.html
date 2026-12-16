@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Prompts{% endblock %}
+{% block body %}
+<h1>Prompt presets</h1>
+<p class="muted">
+  A preset is a saved, ordered system prompt. Assign one to a world, a timeline or a scene and
+  it is used from there down — the nearest assignment wins, then the app default, then the
+  built-in sections. Leaving a scope unset is a choice: it follows the level above.
+</p>
+{% if saved %}<p class="ok">Saved.</p>{% endif %}
+{% if error == 'default' %}<p class="error">The default preset cannot be deleted — make another one the default first.</p>{% endif %}
+
+<div class="preset-grid">
+  {% for p in presets %}
+    <article class="card preset-card{% if preset and p.id == preset.id %} on{% endif %}">
+      <h2><a href="/presets/{{ p.id }}">{{ p.name }}</a></h2>
+      {% if p.is_default %}<span class="world-tone">app default</span>{% endif %}
+      {% if p.world_id %}<span class="world-tone">private to one world</span>{% endif %}
+      <p class="world-meta">{{ p.section_count }} section{{ '' if p.section_count == 1 else 's' }}</p>
+    </article>
+  {% endfor %}
+  <article class="card preset-card">
+    <form method="post" action="/presets" class="grid">
+      <label>New preset<input name="name" placeholder="Name" required autocomplete="off"></label>
+      <button>Create from the built-in</button>
+    </form>
+  </article>
+</div>
+
+{% if preset %}
+<section class="card">
+  <h2>{{ preset.name }}</h2>
+  <form method="post" action="/presets/{{ preset.id }}" id="preset-form" class="grid">
+    <label>Name<input name="name" value="{{ preset.name }}" required autocomplete="off"></label>
+    <label>Blurb<textarea name="blurb" rows="2" placeholder="What this preset is for">{{ preset.blurb }}</textarea></label>
+
+    <ol class="section-list" id="sections">
+    {% for s in sections %}
+      <li class="section-item" draggable="true" data-id="{{ s.id }}">
+        <input type="hidden" name="order" value="{{ s.id }}">
+        <div class="section-head">
+          <span class="grip" title="Drag to reorder">⠿</span>
+          <input name="title_{{ s.id }}" value="{{ s.title }}" class="section-title">
+          <label class="inline"><input type="checkbox" name="enabled_{{ s.id }}"{% if s.enabled %} checked{% endif %}> on</label>
+          <span class="move">
+            <button type="button" class="link" data-move="-1" title="Move up">↑</button>
+            <button type="button" class="link" data-move="1" title="Move down">↓</button>
+          </span>
+        </div>
+        <textarea name="content_{{ s.id }}" rows="4">{{ s.content }}</textarea>
+        <label class="inline"><input type="checkbox" name="drop_{{ s.id }}"> drop on save</label>
+      </li>
+    {% else %}
+      <li class="muted">No sections yet — add one below.</li>
+    {% endfor %}
+    </ol>
+
+    <div class="actions">
+      <button>Save preset</button>
+      <button type="submit" formaction="/presets/{{ preset.id }}/add" formnovalidate class="ghost">Add section</button>
+    </div>
+    <p class="muted tiny">Add section saves what is on the page first, so edits are never lost. Dropping only takes effect on a save.</p>
+  </form>
+
+  <div class="inline row-tools">
+    <form method="post" action="/presets/{{ preset.id }}/default"><button class="link">Make app default</button></form>
+    <form method="post" action="/presets/{{ preset.id }}/clone"><input type="hidden" name="name" value="{{ preset.name }} copy"><button class="link">Clone</button></form>
+    {% if not preset.is_default %}
+      <form method="post" action="/presets/{{ preset.id }}/delete"
+            onsubmit="return confirm('Delete this preset? Worlds pointed at it fall back to the level above.')">
+        <button class="danger">Delete preset</button>
+      </form>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>Worlds using this preset</h2>
+  <p class="muted tiny">Assigning here is the same as the picker on the world page.</p>
+  <ul class="list">
+  {% for w in worlds %}
+    <li>
+      <a href="/worlds/{{ w.id }}">{{ w.name }}</a>
+      {% if w.preset_id == preset.id %}
+        <span class="muted">using it</span>
+        <form method="post" action="/presets/{{ preset.id }}/assign/world/{{ w.id }}">
+          <input type="hidden" name="preset_id" value="">
+          <button class="link">unassign</button>
+        </form>
+      {% else %}
+        <form method="post" action="/presets/{{ preset.id }}/assign/world/{{ w.id }}">
+          <input type="hidden" name="preset_id" value="{{ preset.id }}">
+          <button class="link">assign</button>
+        </form>
+      {% endif %}
+    </li>
+  {% else %}
+    <li class="muted">No worlds yet.</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<script src="/static/presets.js" defer></script>
+{% endblock %}

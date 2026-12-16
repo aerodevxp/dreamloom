@@ -28,11 +28,11 @@
 
   <form method="post" action="{{ thumb_action }}/generate" class="thumb-gen">
     <textarea name="prompt" rows="2" aria-label="Image prompt"
-              placeholder="Image prompt — leave blank to build one from the text">{{ thumb_prompt }}</textarea>
+              placeholder="Image prompt — leave blank to build one from the entry">{{ thumb_prompt }}</textarea>
     <button class="ghost"{% if not thumb_ai %} title="IMAGE_MODEL is not set"{% endif %}>
       {%- if thumb %}{% if thumb_ai %}Regenerate{% else %}Regenerate (not configured){% endif %}
       {%- else %}{% if thumb_ai %}Generate{% else %}Generate (not configured){% endif %}{% endif -%}
     </button>
   </form>
-  <p class="muted tiny">PNG, JPEG, GIF or WebP, up to 8 MB. {% if thumb_ai %}A blank prompt is built from the text; the world's own thumb is passed as a style reference where the endpoint takes one.{% else %}Image generation is off until an image model is set in <a href="/settings">settings</a>.{% endif %}</p>
+  <p class="muted tiny">PNG, JPEG, GIF or WebP, up to 8 MB. {% if thumb_ai %}A blank prompt is built from the typed fields, never from prose: a world's description, an arc's title, a scene's location and title — plus the <code>look</code> lines of the cast, so people in the picture are drawn as written. The world's own thumb is passed as a style reference where the endpoint takes one.{% else %}Image generation is off until an image model is set in <a href="/settings">settings</a>.{% endif %}</p>
 </div>

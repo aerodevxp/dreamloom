@@ -15,7 +15,7 @@
   <h2>Fix timeline titles</h2>
   {% if repair_error %}
     <p class="error">Nothing was changed — {{ repair_error }}</p>
-    <p class="muted tiny">The pass runs as one transaction, so a failure rolls back whole and the world is exactly as it was. It loses the database's write lock if something else is writing at the same moment: a reply still streaming in a scene, an import, a cleanup sweep. Wait for that to finish and run it again.</p>
+    <p class="muted tiny">The pass runs as one transaction, so a failure rolls back whole. It loses the write lock if something else is writing at that moment. Wait for that to finish and run it again.</p>
   {% elif collapsed or renamed %}
     <p class="ok">Renamed {{ renamed }} title{{ '' if renamed == 1 else 's' }} and collapsed {{ collapsed }} empty duplicate{{ '' if collapsed == 1 else 's' }}.</p>
     {% if broken %}
@@ -24,12 +24,12 @@
       <p class="muted tiny">Nothing in this world still reads as a repr.</p>
     {% endif %}
   {% endif %}
-  <p class="muted tiny">Collapses duplicate timelines that hold no messages and rewrites titles stored as a broken repr, in this world only. A timeline with even one message in it is renamed, never dropped, so no prose is lost. Safe to run twice.</p>
+  <p class="muted tiny">Collapses duplicate timelines that hold no messages and rewrites titles stored as a broken repr, in this world only. A timeline with even one message in it is renamed, never dropped. Safe to run twice.</p>
   <p><a class="button ghost" href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a></p>
 </section>
 
-<p class="muted">Every arc in this world, its scenes laid out in order. You continue in a scene, not in a timeline on its own — branching a scene forks a new timeline from that point, so a divergence sits next to the arc it came from instead of hiding inside it.</p>
-<p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. An agenda the model invented is blurred until you open it. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place. Thumbnails are edited here rather than in the overlay.</p>
+<p class="muted">Every arc in this world, its scenes laid out in order. You continue in a scene, not in a timeline on its own — branching a scene forks a new timeline from that point.</p>
+<p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. An agenda the model invented is blurred until you open it. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place. Each card also carries the arc's prompt choice, so a preset can be set without opening the arc.</p>
 
 {% for t in timelines %}
 <section class="card tl-card">
@@ -56,6 +56,15 @@
         <input type="file" name="file" aria-label="Upload a thumbnail for this timeline"
                accept="image/png,image/jpeg,image/webp,image/gif">
         <button class="ghost">Upload</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/preset" class="inline">
+        <select name="preset_id" aria-label="Prompt preset for this arc">
+          <option value="">— prompt: inherit —</option>
+          {% for p in presets %}
+            <option value="{{ p.id }}"{% if t.preset_id == p.id %} selected{% endif %}>{{ p.name }}</option>
+          {% endfor %}
+        </select>
+        <button class="ghost">Set</button>
       </form>
     </div>
   </div>

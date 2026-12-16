@@ -3,49 +3,88 @@
 {% block body %}
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 {% if saved %}<p class="ok">Saved.</p>{% endif %}
+<h1>Prompt assembly</h1>
 
 <section class="card">
-  <h1>Always appended</h1>
-  <p class="muted">These blocks are added after everything you assemble here, on every turn, and are not editable as sections:</p>
-  <ul class="list">
-    <li><div><strong>Point of view</strong> <span class="muted">— who the player speaks for in the current scene</span></div></li>
-    <li><div><strong>Timeframe</strong> <span class="muted">— when the scene happens, and to advance it when the prose moves</span></div></li>
-    <li><div><strong>Clock</strong> <span class="muted">— the fixed opening stamp and the moving present, always with a weekday and a date</span></div></li>
-    <li><div><strong>Brief and agenda</strong> <span class="muted">— what the scene is for, and what is meant to happen in it</span></div></li>
-    <li><div><strong>World state cadence</strong> <span class="muted">— how often to restate location, clock, agenda and timeframe</span></div></li>
-    <li><div><strong>Speaker tags</strong> <span class="muted">— only when the world has NPCs; tells the model to lead each beat with <code>[narrator]</code> or <code>[char:Name]</code> and lists the cast it may tag</span></div></li>
-  </ul>
-  <p class="muted tiny">All of them apply to the full override below as well, so a raw prompt can never lose them. A world with no NPCs gets no tag instructions and the model writes plain narration instead — the cast comes from entities of kind <em>npc</em>.</p>
+  <h2>Preset</h2>
+  <p class="muted tiny">
+    {% if preset %}
+      Currently <strong>{{ preset.name }}</strong>
+      ({% if preset_source == 'world' %}set on this world{% else %}the app default{% endif %}).
+    {% else %}
+      No preset resolves — the built-in sections are used.
+    {% endif %}
+    Sections are edited on the preset itself; this page only picks one and adds local extras.
+  </p>
+  <form method="post" action="/worlds/{{ world.id }}/preset" class="inline">
+    <select name="preset_id">
+      <option value="">— follow the app default —</option>
+      {% for p in presets %}
+        <option value="{{ p.id }}"{% if world.preset_id == p.id %} selected{% endif %}>{{ p.name }}</option>
+      {% endfor %}
+    </select>
+    <button class="ghost">Set</button>
+  </form>
+  {% if preset %}<p><a href="/presets/{{ preset.id }}">Edit this preset</a> · <a href="/presets">all presets</a></p>{% endif %}
 </section>
 
-<form method="post" action="/worlds/{{ world.id }}/prompt">
-  <section class="card">
-    <h1>Prompt assembly</h1>
-    <p class="muted">Tokens: {{ '{{world_name}}' }} {{ '{{world_description}}' }} {{ '{{world_tone}}' }} {{ '{{world_rules}}' }} {{ '{{scene_title}}' }} {{ '{{scene_location}}' }} {{ '{{scene_opened}}' }} {{ '{{scene_time}}' }} {{ '{{scene_agenda}}' }} {{ '{{scene_when}}' }} {{ '{{scene_brief}}' }} {{ '{{story_before}}' }} {{ '{{story_after}}' }}</p>
-    {% for s in sections %}
-      <fieldset>
-        <legend>
-          <label class="inline">
-            <input type="checkbox" name="enabled_{{ s.id }}" {% if s.enabled %}checked{% endif %}>
-            Section {{ loop.index }}
-          </label>
-        </legend>
-        <input name="title_{{ s.id }}" value="{{ s.title }}">
-        <textarea name="content_{{ s.id }}" rows="5">{{ s.content }}</textarea>
-      </fieldset>
-    {% endfor %}
-    <button>Save sections</button>
-  </section>
+<section class="card">
+  <h2>Always appended</h2>
+  <p class="muted">Added after everything assembled here, on every turn, and not editable as sections:</p>
+  <ul class="list">
+    <li><div><strong>Point of view</strong> <span class="muted">— who the player speaks for</span></div></li>
+    <li><div><strong>Timeframe and clock</strong> <span class="muted">— when the scene happens, and the fixed opening stamp</span></div></li>
+    <li><div><strong>Brief and agenda</strong> <span class="muted">— what the scene is for, and what is meant to happen</span></div></li>
+    <li><div><strong>State cadence</strong> <span class="muted">— how often to restate location, clock, agenda and timeframe</span></div></li>
+    <li><div><strong>Cast</strong> <span class="muted">— each NPC's look, personality and voice</span></div></li>
+    <li><div><strong>Speaker tags</strong> <span class="muted">— only when the world has NPCs</span></div></li>
+  </ul>
+  <p class="muted tiny">The cast block carries only look, personality and voice. Secrets and notes arrive through <code>lookup_world</code> instead, so the prompt is a description rather than a dossier.</p>
+</section>
 
-  <section class="card">
-    <h2>Full override</h2>
+<section class="card">
+  <h2>Sections in use</h2>
+  <p class="muted tiny">Read-only here — edit them on the preset.</p>
+  {% for s in sections %}
+    <details class="spoiler">
+      <summary>{{ s.title }}{% if not s.enabled %} (off){% endif %}</summary>
+      <pre class="prompt-pre">{{ s.content }}</pre>
+    </details>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>Appended for this world</h2>
+  <ul class="list">
+  {% for x in extras %}
+    <li>
+      <strong>{{ x.title }}</strong>
+      <span class="muted small-cell">{{ x.content|truncate(90) }}</span>
+      <form method="post" action="/worlds/{{ world.id }}/extras/{{ x.id }}/delete">
+        <input type="hidden" name="back" value="/worlds/{{ world.id }}/prompt">
+        <button class="link">remove</button>
+      </form>
+    </li>
+  {% endfor %}
+  </ul>
+  <form method="post" action="/worlds/{{ world.id }}/extras" class="grid">
+    <input name="title" placeholder="Title" required>
+    <textarea name="content" rows="3" placeholder="Text, with {{ '{{tokens}}' }}"></textarea>
+    <button class="ghost">Append</button>
+  </form>
+  <p class="muted tiny">Tokens: {{ '{{world_name}}' }} {{ '{{world_description}}' }} {{ '{{world_tone}}' }} {{ '{{world_rules}}' }} {{ '{{scene_title}}' }} {{ '{{scene_location}}' }} {{ '{{scene_opened}}' }} {{ '{{scene_time}}' }} {{ '{{scene_agenda}}' }} {{ '{{scene_when}}' }} {{ '{{scene_brief}}' }} {{ '{{story_before}}' }} {{ '{{story_after}}' }}</p>
+</section>
+
+<section class="card">
+  <h2>Full override</h2>
+  <form method="post" action="/worlds/{{ world.id }}/prompt">
     <label class="inline">
       <input type="checkbox" name="use_raw_prompt" {% if world.use_raw_prompt %}checked{% endif %}>
-      Use this instead of the sections above
+      Use this instead of the preset's sections
     </label>
-    <textarea name="raw_prompt" rows="24" placeholder="Paste your full system prompt here.">{{ world.raw_prompt }}</textarea>
-    <p class="muted tiny">The point-of-view, timeframe, clock, brief, agenda, state and speaker-tag blocks are still appended after this text, so the model keeps its POV, its calendar and its tag list either way.</p>
+    <textarea name="raw_prompt" rows="20" placeholder="Paste your full system prompt here.">{{ world.raw_prompt }}</textarea>
+    <p class="muted tiny">Extras, the appended blocks and the cast still come after this text.</p>
     <button>Save override</button>
-  </section>
-</form>
+  </form>
+</section>
 {% endblock %}

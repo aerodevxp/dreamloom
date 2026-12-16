@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import MutableHeaders
 
-from . import cards, crunch, db, llm, prompt, settings, speech, thumbs
+from . import cards, crunch, db, fields, llm, presets, prompt, settings, speech, thumbs
 from .prompt import (
     MODE_LABELS,
     assemble,
@@ -26,7 +26,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-16-when"
+BUILD = "2026-12-16-typed"
 
 KINDS = db.KINDS
 
@@ -34,53 +34,22 @@ log = logging.getLogger("uvicorn.error")
 
 REALM = "Dreamloom"
 
-# Bumped by /logout and rendered into the realm. A browser happily replays cached Basic
-# credentials on its own, so the only way to make it ask again is to move to a realm it has
-# no stored pair for. Static on a fresh process, so the very first visitor is not stranded.
 _realm_serial = 0
-
-# When the last logout challenge went out, on the monotonic clock. A challenge alone never
-# terminates: the retry the prompt produces is byte-identical to the request that caused it,
-# so it would be challenged again, with a new realm, forever. This stamp is what tells the
-# two apart. It is a de-duplicator, not a session — it says nothing about who is logged in.
 _logout_at = 0.0
-
-# Long enough to cover typing a password, short enough that a much later visit to /logout is
-# not mistaken for the answer to an old challenge.
 LOGOUT_WINDOW = 60.0
 
-# The server's event loop, captured at startup, plus strong references to the jobs we
-# scheduled on it. Handler threads have no running loop of their own, so nothing here may
-# rely on asyncio.get_running_loop() being callable from the current thread.
 _loop = None
 _tasks = set()
 
-# Starlette parses forms with max_fields=1000 by default, and both bulk forms count fields
-# against the *rows*, not against anything fixed: the import posts four per entry and the
-# crunch review posts three per group member. The ceilings here are set well past what the
-# chunk cap, the card size cap and crunch.CATALOGUE_LIMIT can actually produce, so neither
-# form can be rejected before its handler runs. Requests that carry no explicit ceiling fall
-# back to Starlette's, which is why only the two bulk writers pass these.
 MAX_FILES = 200
 MAX_FIELDS = 40000
 
 
 def reason(exc):
-    """Exception → the shortest useful string.
-
-    A bare `raise SomeError()` stringifies to "" and would land in the job row as a blank
-    error, leaving the client toast reading "unknown error". Fall back to the class name.
-    """
     return str(exc) or exc.__class__.__name__
 
 
 def spawn(coro):
-    """Schedule a coroutine on the server loop from any thread.
-
-    Sync handlers run in a worker thread where asyncio.create_task() has no loop to attach
-    to, so everything background goes through here. The future is held until it completes:
-    an unreferenced one can be collected while still running.
-    """
     if _loop is None:
         raise RuntimeError("Event loop not captured — lifespan has not started.")
     future = asyncio.run_coroutine_threadsafe(coro, _loop)
@@ -99,8 +68,6 @@ def spawn(coro):
 
 @asynccontextmanager
 async def lifespan(app):
-    # First, before anything that can raise: a request that lands during a failed startup
-    # should hit the DB error, not a None loop.
     global _loop
     _loop = asyncio.get_running_loop()
 
@@ -112,30 +79,12 @@ async def lifespan(app):
             "=============================================================\n"
             " Database init failed at %s — the process stays up so you\n"
             " can read this, but every request will fail until fixed.\n"
-            " Bind-mounting ./data instead of a named volume? Then:\n"
-            "  - SELinux host: mount needs the :Z flag (./data:/data:Z)\n"
-            "  - ownership:  sudo chown -R %s:%s ./data\n"
-            " Or just use the named volume from docker-compose.yml.\n"
             "=============================================================",
             db.DB_PATH,
-            os.getuid() if hasattr(os, "getuid") else "you",
-            os.getgid() if hasattr(os, "getgid") else "you",
         )
     else:
         if not db.check_writable():
-            log.warning(
-                "\n"
-                "=============================================================\n"
-                " The database at %s is NOT writable. Reads work, writes 500.\n"
-                " Fix one of these:\n"
-                "  - SELinux host: the volume needs the :Z flag (./data:/data:Z)\n"
-                "  - ownership:  sudo chown -R %s:%s ./data\n"
-                "  - or use a named volume instead of a bind mount\n"
-                "=============================================================",
-                db.DB_PATH,
-                os.getuid() if hasattr(os, "getuid") else "you",
-                os.getgid() if hasattr(os, "getgid") else "you",
-            )
+            log.warning("the database at %s is NOT writable — reads work, writes 500", db.DB_PATH)
         try:
             thumbs.THUMB_DIR.mkdir(parents=True, exist_ok=True)
             probe = thumbs.THUMB_DIR / ".probe"
@@ -145,9 +94,6 @@ async def lifespan(app):
             log.warning("the thumb directory at %s is not writable — uploads will 500",
                         thumbs.THUMB_DIR)
 
-    # Settings must be loaded before anything reads the model name or runs a turn, and after
-    # the schema exists. The table is read once here and again after every save, so the
-    # module globals in llm and prompt are always the live values.
     if _loop is not None:
         try:
             llm.refresh()
@@ -157,26 +103,17 @@ async def lifespan(app):
 
     if current_password() == "changeme":
         log.warning("the password is still the default 'changeme' — change it in settings")
-    if current_user() == "admin" and current_password() != "changeme":
-        log.info("the auth user is the default 'admin' — change it in settings")
     if not llm.can_image():
-        log.info(
-            "no image model is set — thumbnails can be uploaded but not generated. "
-            "Set one in settings to turn generation on."
-        )
+        log.info("no image model is set — thumbnails can be uploaded but not generated")
 
     try:
         yield
     finally:
-        # Give a half-written reply or a running extraction a chance to land before the loop
-        # goes away. Bounded: a hung upstream model must not hold the restart hostage.
         pending = list(_tasks)
         if pending:
             log.info("waiting on %d background job(s) before shutdown", len(pending))
             try:
-                await asyncio.wait(
-                    [asyncio.wrap_future(f) for f in pending], timeout=10
-                )
+                await asyncio.wait([asyncio.wrap_future(f) for f in pending], timeout=10)
             except Exception:
                 log.exception("background drain failed")
 
@@ -191,32 +128,18 @@ templates.env.globals["build"] = BUILD
 
 
 def current_user():
-    """Basic auth user: settings override, then environment, then 'admin'.
-
-    Read per request rather than captured at import, so a change on the settings page applies
-    to the next request. Stripped — a hand-edited env collects trailing spaces that are
-    invisible in a browser prompt — and empty falls through to the default rather than
-    matching nothing.
-    """
     return (settings.value("APP_USER") or "admin").strip() or "admin"
 
 
 def current_password():
-    """Basic auth password, by the same chain. Kept as written, spaces and all."""
     return settings.value("APP_PASSWORD") or "changeme"
 
 
 def _realm():
-    """Current protection space. Changes on logout so cached credentials stop applying."""
     return REALM if not _realm_serial else f"{REALM}-{_realm_serial}"
 
 
 def _credentials(scope):
-    """(user, password) decoded from the Authorization header, or (None, None).
-
-    The split is on the *first* colon, so the username cannot contain one. Anything after it
-    is the password, colons and all.
-    """
     raw = b""
     for key, value in scope["headers"]:
         if key.lower() == b"authorization":
@@ -238,7 +161,6 @@ def _credentials(scope):
 
 
 def _matches(user, password):
-    """Constant-time check of both halves. A missing header never matches."""
     if user is None or password is None:
         return False
     user_ok = hmac.compare_digest(user.encode("utf-8"), current_user().encode("utf-8"))
@@ -254,17 +176,6 @@ def _challenge_headers():
 
 
 class BasicAuth:
-    """HTTP Basic in front of everything but the static files.
-
-    A wrong or missing pair is answered with 401 rather than a redirect, so the browser's own
-    credential prompt does the work and no page needs to render a login form.
-
-    Thumbnails are *not* exempt. They carry world names and scene titles, so they stay behind
-    the gate; only genuinely public assets ride along under /static. The pair comes from
-    current_user()/current_password(), so a change on the settings page takes effect on the
-    next request with no restart.
-    """
-
     def __init__(self, app):
         self.app = app
 
@@ -297,13 +208,6 @@ class BasicAuth:
 
 
 class NoCache:
-    """Stamp every page no-store — except thumbnails.
-
-    A thumb filename is random and content-addressed by nothing but its own name, so the one
-    thing it can safely be is immutable. Letting it through un-stamped is what makes a page
-    of cards one request per image instead of one per redraw.
-    """
-
     def __init__(self, app):
         self.app = app
 
@@ -338,6 +242,8 @@ def import_page_ctx(request, world, **ctx):
         kinds=KINDS,
         chunks_total=total,
         chunks_used=used,
+        field_labels=fields.labels(),
+        keys_by_kind=fields.keys_by_kind(),
         **ctx,
     )
 
@@ -371,6 +277,17 @@ def scene_or_404(conn, timeline_id, scene_id):
     return scene
 
 
+def entity_or_404(conn, world_id, entity_id):
+    entity = db.one(
+        conn.execute(
+            "SELECT * FROM entity WHERE id = ? AND world_id = ?", (entity_id, world_id)
+        )
+    )
+    if not entity:
+        raise HTTPException(404)
+    return entity
+
+
 def job_or_404(conn, job_id):
     job = db.get_job(conn, job_id)
     if not job:
@@ -378,45 +295,24 @@ def job_or_404(conn, job_id):
     return job
 
 
-def label_timeline(timeline):
-    """Give a timeline dict a title safe to print. Mutates and returns it.
+def preset_or_404(conn, preset_id):
+    preset = presets.get(conn, preset_id)
+    if not preset:
+        raise HTTPException(404)
+    return preset
 
-    Every view that renders a title runs it through here, so a row the repair has not reached
-    yet still draws as "Timeline 47" instead of its stored repr. That is what makes the repair
-    a database tidy-up rather than the only thing between a broken row and the screen — and it
-    is why a failed pass no longer *looks* like the feature being broken.
-    """
+
+def label_timeline(timeline):
     timeline["title"] = db.clean_title(timeline["title"], f"Timeline {timeline['id']}")
     return timeline
 
 
 def label_scene(scene):
-    """Give a scene dict a title safe to print, by the same rule as label_timeline()."""
-    scene["title"] = db.clean_title(
-        scene["title"], f"Scene {scene.get('position', 0) + 1}"
-    )
+    scene["title"] = db.clean_title(scene["title"], f"Scene {scene.get('position', 0) + 1}")
     return scene
 
 
 def world_timelines(conn, world_id):
-    """Every timeline of a world, each carrying its scenes in story order.
-
-    The list is a chronology, not a set of "resume" buttons: a timeline opens onto its scenes
-    and a scene is what you enter, so the shape of the arc is legible before anything is
-    clicked and continuing is a choice rather than a jump past the map. `latest_id` marks the
-    newest scene, which the list tags as the place to continue.
-
-    `location`/`time`/`agenda` on the timeline row are the mirror of the last state written in
-    any of its scenes; they are shown as a summary only, and the scene is what the prompt reads.
-    `agenda_ai` rides along so the card can blur an agenda the model invented. `thumb` rides
-    along on both the arc and each scene so the list can show one at either level.
-
-    Titles are normalised on the way out — see label_timeline() — so this view cannot show a
-    stored repr on either a card or a scene line, whether or not the repair has run.
-
-    Shared by the overlay panel and the standalone page so the two can never show different
-    things.
-    """
     found = db.rows(
         conn.execute(
             "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
@@ -445,12 +341,6 @@ def world_timelines(conn, world_id):
 
 
 def running_import(conn, world_id):
-    """The world's newest still-running extraction, if one is in flight.
-
-    Makes the import page a stable way back to a job you navigated away from, and lets
-    import_extract refuse a second run over the same source. Cleanup jobs are excluded on
-    purpose: they are not extractions, so they must not disable the extract button.
-    """
     return db.one(
         conn.execute(
             "SELECT * FROM job WHERE world_id = ? AND kind IN ('text', 'card') "
@@ -461,46 +351,22 @@ def running_import(conn, world_id):
 
 
 def make_lookup(world_id):
-    """Return a lookup callable that opens its own connection.
-
-    The result is handed to llm.generate_stream() and called while no session of ours is
-    open, so it must not capture a connection.
-    """
+    """Lookup callable that opens its own connection and returns only public fields."""
 
     def lookup(query: str):
         like = f"%{query.strip()}%"
         with db.session() as conn:
-            found = db.rows(
-                conn.execute(
-                    "SELECT kind, name, content FROM entity WHERE world_id = ? AND "
-                    "(name LIKE ? OR keywords LIKE ? OR content LIKE ?) LIMIT 8",
-                    (world_id, like, like, like),
-                )
-            )
+            found = db.search(conn, world_id, like)
         if not found:
             return "No matching world entries."
-        return "\n\n".join(f"[{e['kind']}] {e['name']}\n{e['content']}" for e in found)
+        return "\n\n".join(
+            f"[{e['kind']}] {e['name']}\n{fields.render(e)}" for e in found
+        )
 
     return lookup
 
 
 def make_state(scene_id):
-    """Apply the model's state updates to this scene.
-
-    Like make_lookup this runs mid-generation, so it opens its own connection. db.set_state
-    stamps the scene, which is what the update cadence is measured against, and takes the
-    scene's timeframe on the same call — the timeframe and the clock are one moment at two
-    grains, so they are written together and reconciled against each other rather than
-    through a second write that could contradict what was just stored.
-
-    `agenda_ai` is left at its model default of True: a write from mid-generation means the
-    model wrote the agenda, which is exactly the case the UI blurs. The opening stamp is
-    deliberately not writable here — it is fixed at creation.
-
-    A tool call that arrives twice because the upstream was retried is harmless: this writes
-    the same fields to the same row twice.
-    """
-
     def apply(args):
         with db.session() as conn:
             db.set_state(
@@ -520,7 +386,7 @@ def make_state(scene_id):
 
 
 def _thumb_row(conn, target, ids):
-    """The row a thumb target names, 404ing on a bad one. `ids` are the path parameters."""
+    """The row a thumb target names. `ids` is (world, timeline, scene) filtered by target."""
     if target == "world":
         return world_or_404(conn, ids[0])
     if target == "timeline":
@@ -529,23 +395,17 @@ def _thumb_row(conn, target, ids):
 
 
 def _with(url, key, value):
-    """Append a query parameter to a URL that may already carry one."""
     joiner = "&" if "?" in url else "?"
     return f"{url}{joiner}{key}={quote(str(value)[:300])}"
 
 
 async def make_thumb(world_id, target, row_id, prompt_text=""):
-    """Draw and store one thumb for a row. Returns the filename.
-
-    Split out from the job wrapper so the summary checkpoint can call it directly and skip
-    the job row entirely. The world's own thumb, when it has one, is sent as a style
-    reference — a world's look is worth matching, and the picture is already on disk.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         row = _thumb_row(conn, target, (world_id, row_id, row_id) if target != "timeline"
                          else (world_id, row_id))
-    prompt_text = (prompt_text or "").strip() or thumbs.suggest(target, row, world)
+        looks = db.looks(conn, world_id)
+    prompt_text = (prompt_text or "").strip() or thumbs.suggest(target, row, world, looks)
     reference = thumbs.read(world["thumb"]) if target != "world" else None
     data = await llm.imagine(prompt_text, reference)
     name = thumbs.store(data)
@@ -556,7 +416,6 @@ async def make_thumb(world_id, target, row_id, prompt_text=""):
 
 
 async def run_thumb(job_id, world_id, target, row_id, next_url):
-    """Job wrapper around make_thumb: report the outcome, never raise into the loop."""
     try:
         name = await make_thumb(world_id, target, row_id)
     except Exception as exc:
@@ -568,12 +427,6 @@ async def run_thumb(job_id, world_id, target, row_id, next_url):
 
 
 async def queue_thumb(world_id, target, row_id, next_url):
-    """Start a thumb job unless one is already running for this exact row.
-
-    Returns (job id, whether it was already running). A second click follows the first job
-    instead of spending another image; `next_url` is the caller's own page, carried in the
-    payload so a shared wait page knows where to hand back.
-    """
     with db.session() as conn:
         running = db.pending_thumb(conn, world_id, target, row_id)
         if running:
@@ -590,12 +443,6 @@ async def queue_thumb(world_id, target, row_id, next_url):
 
 
 async def _upload_thumb(target, ids, next_url, world_id, file):
-    """Store an uploaded image against a row and send the caller back.
-
-    Uploads are synchronous: the file is already in memory, so a job would only add a
-    redirect. A rejected file comes back as `thumb_error` on the page rather than a bare 400,
-    because the message has to say which of size and format failed.
-    """
     if file is None or not file.filename:
         return RedirectResponse(_with(next_url, "thumb_error", "No file was chosen."), 303)
     data = await file.read()
@@ -612,7 +459,6 @@ async def _upload_thumb(target, ids, next_url, world_id, file):
 
 
 async def _generate_thumb(target, ids, next_url, world_id, prompt_text):
-    """Queue a thumb job and send the caller to the shared wait page."""
     with db.session() as conn:
         row = _thumb_row(conn, target, ids)
     job_id, running = await queue_thumb(world_id, target, row["id"], next_url)
@@ -631,12 +477,6 @@ def _remove_thumb(target, ids, next_url):
 
 @app.get("/thumbs/{name}")
 def serve_thumb(name: str):
-    """Serve one stored thumbnail.
-
-    Immutable because the name is random and content never changes under it — a regeneration
-    writes a new file. Media type comes from the extension, which was set from magic bytes on
-    the way in, so a lying `.png` still renders.
-    """
     target = thumbs.path(name)
     if target is None or not target.is_file():
         raise HTTPException(404)
@@ -649,12 +489,6 @@ def serve_thumb(name: str):
 
 @app.get("/thumbs-draft/{job_id}")
 def thumb_wait(request: Request, job_id: int):
-    """The wait while an image is drawn.
-
-    Jobs are per-row and short, so this is a single shared page rather than three: it polls
-    the job and replaces itself with the payload's `next`, carrying `thumb_job` so the page
-    can say the image is landing. A job that already closed hands straight back.
-    """
     with db.session() as conn:
         job = job_or_404(conn, job_id)
         world = world_or_404(conn, job["world_id"])
@@ -680,9 +514,7 @@ def thumb_wait(request: Request, job_id: int):
 
 @app.post("/worlds/{world_id}/thumb")
 async def upload_world_thumb(world_id: int, file: UploadFile = File(None)):
-    return await _upload_thumb(
-        "world", (world_id,), f"/worlds/{world_id}", world_id, file
-    )
+    return await _upload_thumb("world", (world_id,), f"/worlds/{world_id}", world_id, file)
 
 
 @app.post("/worlds/{world_id}/thumb/generate")
@@ -770,16 +602,6 @@ def remove_scene_thumb(world_id: int, timeline_id: int, scene_id: int):
 
 @app.get("/settings/models")
 async def settings_models(base: str = "", key: str = "", target: str = "text"):
-    """The model list one endpoint offers, as JSON for the settings picker.
-
-    `base` and `key` arrive from the form, so an address you have typed but not saved can be
-    listed — otherwise you would have to save a guess before you could check it. A blank base
-    falls back to the stored one for `target`, and a blank or masked key to the stored key, so
-    the browser never has to hold the real secret.
-
-    Always 200 with a `note`, even when listing fails: the field stays typeable and the page
-    only has one response shape to handle.
-    """
     if target not in ("text", "image"):
         target = "text"
     ok, models, note = await llm.list_models(base, key, target)
@@ -796,12 +618,6 @@ def settings_page(
     probe_note: str = "",
     error: str = "",
 ):
-    """Everything that used to need an .env edit and a restart.
-
-    Each field shows its live value, how that value came about, and the default a blank box
-    would fall back to. `probe` is the result of a test the caller ran, not a background job —
-    both probes are short and the answer is only useful on the page that asked.
-    """
     return page(
         request,
         "settings.html",
@@ -820,14 +636,6 @@ def settings_page(
 
 @app.post("/settings")
 async def save_settings(request: Request):
-    """Write overrides, reload the modules, and hand back to the page.
-
-    The refresh happens after the transaction commits, so a failed write leaves the running
-    process on the old values rather than a half-applied mix.
-
-    Changing the credentials makes the redirect itself challenge — the browser is being asked
-    for the new pair, which is the point, but it reads like a logout for a second.
-    """
     form = await request.form()
     with db.session() as conn:
         changed = settings.save(conn, form)
@@ -839,11 +647,6 @@ async def save_settings(request: Request):
 
 @app.post("/settings/reset")
 def reset_settings():
-    """Drop every override, returning the install to its environment and defaults.
-
-    Saved credentials go with it, so a browser that was using an override pair is challenged
-    on the way back and the env/default pair applies again.
-    """
     with db.session() as conn:
         count = settings.reset(conn)
     llm.refresh()
@@ -854,12 +657,6 @@ def reset_settings():
 
 @app.post("/settings/test")
 async def test_settings(target: str = Form("text")):
-    """Probe one endpoint and report back on the settings page.
-
-    Text asks for the model list, which proves URL, auth and reachability without spending a
-    completion. Images run one real generation, because a base URL that answers a GET proves
-    nothing about /images/generations.
-    """
     if target == "image":
         ok, note = await llm.probe_image()
     else:
@@ -871,22 +668,113 @@ async def test_settings(target: str = Form("text")):
     )
 
 
+# ---------- presets ----------
+
+
+@app.get("/presets")
+def preset_list(request: Request, saved: int = 0, error: str = ""):
+    with db.session() as conn:
+        found = presets.all_of(conn)
+        active = presets.default(conn)
+    return page(request, "presets.html", preset=None, presets=found, active=active,
+                sections=[], worlds=[], error=error, saved=saved)
+
+
+@app.post("/presets")
+def preset_create(name: str = Form("")):
+    with db.session() as conn:
+        preset_id = presets.create(conn, name, presets.BUILTIN)
+    return RedirectResponse(f"/presets/{preset_id}", status_code=303)
+
+
+@app.get("/presets/{preset_id}")
+def preset_edit(request: Request, preset_id: int, saved: int = 0, error: str = ""):
+    """The editor. One preset at a time, ordered, with its scope assignments underneath.
+
+    Ordering is done with move buttons rather than drag alone: a drag needs JS for the only
+    thing the page is for, and buttons work from the keyboard.
+    """
+    with db.session() as conn:
+        preset = preset_or_404(conn, preset_id)
+        found = presets.all_of(conn)
+        active = presets.default(conn)
+        rows = presets.sections(conn, preset_id)
+        worlds = db.rows("SELECT id, name, preset_id FROM world ORDER BY name")
+    return page(request, "presets.html", preset=preset, presets=found, active=active,
+                sections=rows, worlds=worlds, error=error, saved=saved)
+
+
+@app.post("/presets/{preset_id}")
+async def preset_save(request: Request, preset_id: int):
+    """Save section text, titles, enabled flags, drops and order in one transaction."""
+    form = await request.form()
+    with db.session() as conn:
+        preset_or_404(conn, preset_id)
+        name = (form.get("name") or "").strip()
+        if name:
+            conn.execute(
+                "UPDATE prompt_preset SET name = ?, blurb = ? WHERE id = ?",
+                (name[:80], (form.get("blurb") or "").strip()[:200], preset_id),
+            )
+        presets.save_sections(conn, preset_id, form, form.getlist("order"))
+    return RedirectResponse(f"/presets/{preset_id}?saved=1", status_code=303)
+
+
+@app.post("/presets/{preset_id}/add")
+async def preset_add_section(request: Request, preset_id: int):
+    """Add a blank section, saving what is on the page first.
+
+    The button shares the form, so a plain POST here would drop every edit made before it was
+    clicked. Saving first makes it additive instead of destructive.
+    """
+    form = await request.form()
+    with db.session() as conn:
+        preset_or_404(conn, preset_id)
+        presets.save_sections(conn, preset_id, form, form.getlist("order"))
+        presets.add_section(conn, preset_id)
+    return RedirectResponse(f"/presets/{preset_id}?saved=1", status_code=303)
+
+
+@app.post("/presets/{preset_id}/clone")
+def preset_clone(preset_id: int, name: str = Form("")):
+    with db.session() as conn:
+        preset_or_404(conn, preset_id)
+        new_id = presets.clone(conn, preset_id, name)
+    if not new_id:
+        raise HTTPException(404)
+    return RedirectResponse(f"/presets/{new_id}", status_code=303)
+
+
+@app.post("/presets/{preset_id}/default")
+def preset_default(preset_id: int):
+    with db.session() as conn:
+        preset_or_404(conn, preset_id)
+        presets.make_default(conn, preset_id)
+    return RedirectResponse(f"/presets/{preset_id}", status_code=303)
+
+
+@app.post("/presets/{preset_id}/delete")
+def preset_delete(preset_id: int):
+    with db.session() as conn:
+        preset = preset_or_404(conn, preset_id)
+        if preset["is_default"]:
+            return RedirectResponse(f"/presets/{preset_id}?error=default", status_code=303)
+        presets.delete(conn, preset_id)
+    return RedirectResponse("/presets", status_code=303)
+
+
+@app.post("/presets/{preset_id}/assign/world/{world_id}")
+def preset_assign_world(preset_id: int, world_id: int):
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        presets.assign(conn, "world", world_id, preset_id or None)
+    return RedirectResponse(f"/presets/{preset_id}", status_code=303)
+
+
 # ---------- background work ----------
 
 
 async def refresh_summary(scene_id):
-    """Rewrite one scene's summary. Best effort.
-
-    Called before the next scene is created, and on a checkpoint inside a long scene. The
-    summary is what the sibling lines in every other scene's prompt are built from, so it is
-    the continuity mechanism — not decoration.
-
-    It is also the hook the scene's thumbnail hangs off: the summary is the first prose that
-    describes the scene as a whole, so it is the moment an image prompt can be built from
-    something better than a title. An image is drawn only when the scene has none — a manual
-    or already-generated thumb is left alone — and its failure is swallowed, because a scene
-    with no picture is fine and a scene with no summary is not.
-    """
     try:
         with db.session() as conn:
             scene = db.one(conn.execute("SELECT * FROM scene WHERE id = ?", (scene_id,)))
@@ -909,7 +797,6 @@ async def refresh_summary(scene_id):
         if summary and world and not scene["thumb"] and llm.can_image():
             try:
                 await make_thumb(world["id"], "scene", scene_id)
-                log.info("drew a thumb for scene %s from its summary", scene_id)
             except Exception:
                 log.exception("thumb for scene %s failed — the summary stands", scene_id)
     except Exception:
@@ -917,13 +804,6 @@ async def refresh_summary(scene_id):
 
 
 async def summarize_if_due(scene_id):
-    """Recap the scene once it has passed a checkpoint of turns.
-
-    Fired from the chat job after the reply lands, so it never delays the prose. Only on the
-    multiple: scenario-length scenes get a fresh recap every SUMMARY_EVERY turns rather than a
-    model call on every single one, and the scene after this one gets one regardless when it
-    is created.
-    """
     try:
         with db.session() as conn:
             count = db.count_messages(conn, scene_id)
@@ -934,7 +814,6 @@ async def summarize_if_due(scene_id):
 
 
 async def run_job(job_id, text, hint="", entries=None):
-    """Extract in the background, reporting each finished chunk as progress."""
     def progress(done, total):
         db.bump_job(job_id, done, total)
 
@@ -953,39 +832,20 @@ async def run_job(job_id, text, hint="", entries=None):
 
 
 def _sweep(world_id, written):
-    """crunch.sweep() on its own connection, shaped for a worker thread."""
     with db.session() as conn:
         return crunch.sweep(conn, world_id, written)
 
 
 async def run_cleanup(job_id, world_id, written):
-    """Merge and drop the debris from the import that just committed.
-
-    Separate from the commit on purpose. The entries are already on disk in their own
-    transaction by the time this runs, so the sweep is additive: if it raises, the job records
-    the error and the world keeps every row that was written. The sweep is a chunk of CPU-bound
-    matching plus its own SQLite writes, so it goes to a thread — inline it would block the
-    loop for the whole pass while the browser waits.
-
-    Merging is world-wide (it never costs prose) but the drop pass is limited to `written`, the
-    ids this import inserted.
-    """
     try:
         merged, dropped = await asyncio.to_thread(_sweep, world_id, set(written))
         db.finish_job(job_id, {"merged": merged, "dropped": dropped})
-        log.info("cleanup job %s on world %s merged %d group(s), dropped %d entr(ies)",
-                 job_id, world_id, merged, dropped)
     except Exception as exc:
         log.exception("cleanup job %s failed (world=%s)", job_id, world_id)
         db.fail_job(job_id, reason(exc))
 
 
 async def run_proposal(job_id, world_id):
-    """Ask the model which entries of this world are the same subject.
-
-    The answer is stored raw in the job payload; hydrate() cleans the ids up at render time,
-    so a model that invents or repeats an id cannot put anything bad on the review page.
-    """
     try:
         with db.session() as conn:
             found = db.entities(conn, world_id)
@@ -995,47 +855,33 @@ async def run_proposal(job_id, world_id):
             return
         data = await llm.propose_merges(catalogue, used, total)
         groups = data.get("groups") if isinstance(data, dict) else None
-        db.finish_job(job_id, {
-            "groups": groups or [],
-            "used": used,
-            "total": total,
-        })
-        log.info("crunch job %s proposed %d group(s) over %d entries",
-                 job_id, len(groups or []), used)
+        db.finish_job(job_id, {"groups": groups or [], "used": used, "total": total})
     except Exception as exc:
         log.exception("crunch job %s failed (world=%s)", job_id, world_id)
         db.fail_job(job_id, reason(exc))
 
 
+async def run_split(job_id, entity_id):
+    try:
+        with db.session() as conn:
+            entity = db.entity(conn, entity_id)
+        if entity is None:
+            db.fail_job(job_id, "The entry vanished.")
+            return
+        data = await llm.split_entity(entity)
+        wanted = llm._picked(data, fields.keys(entity["kind"]))
+        if not wanted:
+            db.fail_job(job_id, "The model returned nothing usable to split.")
+            return
+        db.finish_job(job_id, {"values": wanted})
+        log.info("split job %s produced %d field(s) for entity %s",
+                 job_id, len(wanted), entity_id)
+    except Exception as exc:
+        log.exception("split job %s failed (entity=%s)", job_id, entity_id)
+        db.fail_job(job_id, reason(exc))
+
+
 async def run_scene(job_id, world_id, timeline_id, title, when, brief):
-    """Plan a new scene into being: its opening state first, then its framing.
-
-    The scene's state is part of the draft, not something the first reply has to invent.
-    `where`, the opening stamp and the agenda are always asked for — the new scene form has no
-    boxes for any of them — so a scene opens somewhere concrete, at a clocked moment, with an
-    intent of its own, instead of inheriting the last scene's place and place-in-the-world by
-    default. The opening stamp carries a weekday and a date, so a scene is a moment in a
-    calendar rather than a mood. Anything the model declines still inherits through add_scene.
-
-    The agenda is planned even though it is spoilery, and flagged as generated so the UI can
-    blur it. The clock is seeded from the opening stamp; after that only `time` moves.
-
-    The timeframe and the opening are asked for separately, so the model can place one in a
-    different year than the other. `add_scene` repairs that pair on the way in — the clock is
-    the detailed fact — so a draft cannot store a scene listed years away from its own clock.
-
-    The scene it follows is recapped before the model is asked to place this one: the sibling
-    line in the prompt is built from that summary, and a new scene opening on "not written up
-    yet" is exactly the continuity gap this is here to close. That recap is also where the
-    previous scene's thumbnail is drawn, if it has none yet.
-
-    Only the fields the caller left empty are asked for otherwise, so anything typed by hand
-    comes through untouched. The stock phrases are the floor: if the model errors or answers
-    with nothing usable, the scene is still created with a sensible timeframe, start and brief
-    rather than the button being dead — the model is an improvement on the seed, not a
-    dependency. A transient upstream failure no longer reaches even that floor, because the
-    POST itself is retried before it gives up.
-    """
     want = ["where", "opened_at", "agenda"]
     for name, value in (("title", title), ("when", when), ("brief", brief)):
         if not value:
@@ -1078,16 +924,13 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
                 agenda=agenda or None,
                 agenda_ai=1 if agenda else None,
             )
-            # The state is written and stamped here rather than left to the first reply, so
-            # the opening turn is not told it is overdue after a manual-looking creation.
             db.set_state(
                 conn, scene["id"], scene["location"], scene["time"], scene["agenda"],
                 agenda_ai=scene["agenda_ai"],
             )
         db.set_job_scene(job_id, scene["id"])
         db.finish_job(job_id, {"scene_id": scene["id"], "timeline_id": timeline_id})
-        log.info("scene job %s created scene %s on timeline %s (opened %s · %s)",
-                 job_id, scene["id"], timeline_id, scene["opened_at"], scene["location"])
+        log.info("scene job %s created scene %s on timeline %s", job_id, scene["id"], timeline_id)
     except Exception as exc:
         log.exception("scene job %s failed (world=%s timeline=%s)",
                       job_id, world_id, timeline_id)
@@ -1095,13 +938,8 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
 
 
 async def run_chat(job_id, world_id, timeline_id, scene_id):
-    """Stream a reply into a fresh assistant message so the client can watch it land.
-
-    The user turn is written by the request handler, not here — that keeps the transcript
-    honest even if the job dies before this function runs. Everything up to and including the
-    model call is inside the try, so a failure in prompt assembly (a missing helper, an empty
-    cast lookup) lands in the job row instead of vanishing into the loop's exception handler.
-    """
+    """Stream a reply. The preset is resolved here, inside the job, so a selector change
+    between the POST and the turn is honoured."""
     message_id = None
     buf = []
     last = 0.0
@@ -1113,24 +951,20 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             scene = scene_or_404(conn, timeline_id, scene_id)
             scenes = db.scenes(conn, timeline_id)
             cast = db.cast(conn, world_id)
-            sections = db.rows(
-                conn.execute(
-                    "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position",
-                    (world_id,),
-                )
-            )
+            cast_rows = db.cast_entities(conn, world_id)
+            preset, _scope = presets.resolve(conn, world, timeline, scene)
+            sections = presets.sections(conn, preset["id"]) if preset else presets.builtin_sections()
+            extras = presets.effective_extras(conn, world_id, timeline_id, scene_id)
             history = db.rows(
                 conn.execute(
                     "SELECT role, content FROM message WHERE scene_id = ? ORDER BY id",
                     (scene_id,),
                 )
             )
-            # Counted before the assistant stub is written, so the empty row does not count
-            # as a turn that has already had its chance to update the state.
             since_state = db.turns_since_state(conn, scene_id, scene.get("state_at") or "")
             messages = assemble(
                 world, timeline, scenes, scene, sections, history, cast,
-                turns_since_state=since_state,
+                turns_since_state=since_state, extras=extras, cast_rows=cast_rows,
             )
             message_id = db.add_message(conn, scene_id, "assistant")
 
@@ -1146,26 +980,19 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
 
         lookup = make_lookup(world_id)
         state = make_state(scene_id)
-        # Upstream 5xx and dropped connections are retried inside generate_stream, but only
-        # before the first fragment lands here — buf is the reason a partial round cannot be
-        # replayed without doubling the prose.
         reply = await llm.generate_stream(messages, lookup, state, on_delta)
         db.set_message_content(message_id, speech.normalize_reply(reply or "".join(buf), cast))
         log.info("chat job %s wrote %d chars into message %s", job_id, len(reply or ""), message_id)
     except Exception as exc:
         log.exception(
-            "chat job %s failed (world=%s timeline=%s scene=%s)", job_id, world_id, timeline_id, scene_id
+            "chat job %s failed (world=%s timeline=%s scene=%s)",
+            job_id, world_id, timeline_id, scene_id,
         )
-        # An assistant turn that never got a single character would sit in the transcript as
-        # an empty bubble with nothing pointing past it, and the retry controls stay hidden
-        # while the job is pending. Drop it so the user turn is last and a plain resend works.
         if message_id is not None:
             try:
                 with db.session() as conn:
                     row = db.one(
-                        conn.execute(
-                            "SELECT content FROM message WHERE id = ?", (message_id,)
-                        )
+                        conn.execute("SELECT content FROM message WHERE id = ?", (message_id,))
                     )
                     if not ((row or {}).get("content") or "").strip():
                         db.drop_message(message_id)
@@ -1174,59 +1001,33 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
         db.fail_job(job_id, reason(exc))
         return
 
-    # Close the job before summarizing. The client reloads on `done` and the summarizer is a
-    # whole second round-trip; leaving it in front of the finish holds the stream open and the
-    # composer disabled long after the prose is complete.
     db.finish_job(job_id, {"scene_id": scene_id, "message_id": message_id})
     spawn(summarize_if_due(scene_id))
 
 
 def start_chat(world_id, timeline_id, scene_id):
-    """Open a chat job and schedule it. Returns None when one is already running."""
     with db.session() as conn:
         if db.pending_chat(conn, scene_id):
-            log.info("scene %s already has a running chat job; not starting another", scene_id)
             return None
         job_id = db.create_job(
             conn, world_id, "chat", 1, timeline_id=timeline_id, scene_id=scene_id
         )
-    log.info("chat job %s started (world=%s timeline=%s scene=%s)", job_id, world_id,
-             timeline_id, scene_id)
     spawn(run_chat(job_id, world_id, timeline_id, scene_id))
     return job_id
 
 
 def scene_url(world_id, timeline_id, scene_id, job_id=None):
-    """Chat URL, optionally carrying the job that was just started.
-
-    The job id survives the redirect, so the page can show a generation indicator even if the
-    job row is already in flight by the time the scene is read back.
-    """
     url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     return f"{url}?job={job_id}" if job_id else url
 
 
 @app.get("/login")
 def login_alias():
-    """The login page is gone; old bookmarks land on the world list after the challenge."""
     return RedirectResponse("/", status_code=303)
 
 
 @app.get("/logout")
 def logout(request: Request):
-    """Drop the browser's cached credentials by moving to a new realm.
-
-    Browsers replay Basic credentials for as long as they match the realm, so there is no
-    server-side session to destroy — the challenge has to be reissued under a realm the
-    browser has no stored pair for, and it prompts again.
-
-    A challenge on its own never terminates, though: the retry the prompt produces is the same
-    request, so it is challenged again, with a newer realm, forever. The window is what makes
-    it stop. Inside it the arriving credentials are treated as the answer to the challenge we
-    just issued and the caller is sent back to the world list; outside it, the challenge is
-    (re)issued. Cancelling the prompt leaves the "logged out" page up instead, which is the
-    closest thing to staying logged out that Basic has.
-    """
     global _realm_serial, _logout_at
     now = time.monotonic()
 
@@ -1277,18 +1078,12 @@ def create_world(
     tone: str = Form(""),
     rules: str = Form(""),
 ):
-    """Create a world.
-
-    The first timeline's title goes through db.clean_title(), so the value bound to the
-    column is text even if somebody hands in a method by mistake.
-    """
     with db.session() as conn:
         cur = conn.execute(
             "INSERT INTO world (name, description, tone, rules) VALUES (?, ?, ?, ?)",
             (name, description, tone, rules),
         )
         world_id = cur.lastrowid
-        db.seed_sections(conn, world_id)
         cur = conn.execute(
             "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
             (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
@@ -1302,21 +1097,6 @@ def create_world(
 
 @app.post("/worlds/{world_id}/delete")
 def delete_world(world_id: int, confirm: str = Form("")):
-    """Delete a world, but only once the caller has typed its name.
-
-    The browser already asks three times — open the panel, type the name, answer the dialog —
-    and this is the check underneath all of them, so the guarantee does not rest on JS having
-    run. A stale tab, a form resubmit or a click with scripting off all have to arrive with
-    the name spelled out. On a near miss nothing is touched and the caller is sent back to the
-    world page with the panel open and the reason on it, which puts the retry one edit away
-    instead of losing the world to a typo in a different field.
-
-    A hard reload of the POST re-submits it and so reads as the name matching again, which is
-    the intended meaning: the world still exists, so nothing surprising happens.
-
-    Thumbs go with it: every file the world, its arcs and its scenes name is unlinked after
-    the delete commits. A cascade removes the rows, not the files.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         typed = confirm.strip()[:120]
@@ -1335,6 +1115,17 @@ def delete_world(world_id: int, confirm: str = Form("")):
             ).fetchall()
             if r["thumb"]
         ]
+        db.extras_for(conn, "world", world_id)
+        for row in conn.execute(
+            "SELECT id FROM timeline WHERE world_id = ?", (world_id,)
+        ).fetchall():
+            db.extras_for(conn, "timeline", row["id"])
+        for row in conn.execute(
+            "SELECT s.id FROM scene s JOIN timeline t ON t.id = s.timeline_id "
+            "WHERE t.world_id = ?",
+            (world_id,),
+        ).fetchall():
+            db.extras_for(conn, "scene", row["id"])
         conn.execute("DELETE FROM world WHERE id = ?", (world_id,))
     for name in doomed:
         thumbs.drop(name)
@@ -1366,7 +1157,6 @@ async def import_card(request: Request, data: bytes, name: str):
             ),
         )
         world_id = cur.lastrowid
-        db.seed_sections(conn, world_id)
         cur = conn.execute(
             "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
             (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
@@ -1406,7 +1196,6 @@ async def import_world(
             (name.strip() or stem or "Imported world", raw),
         )
         world_id = cur.lastrowid
-        db.seed_sections(conn, world_id)
         cur = conn.execute(
             "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
             (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
@@ -1438,11 +1227,8 @@ async def import_extract(request: Request, world_id: int):
         source = world["source_text"]
         running = running_import(conn, world_id)
 
-    # One extraction per world: re-clicking while one is in flight follows it rather than
-    # doubling the work and the spend.
     if running:
         return RedirectResponse(f"/jobs/{running['id']}", status_code=303)
-
     if not source.strip():
         return import_page_ctx(request, world, drafts=None, error="Source text is empty.")
 
@@ -1464,8 +1250,6 @@ def job_page(request: Request, job_id: int):
 
 @app.get("/jobs/{job_id}/status")
 def job_status(job_id: int):
-    """Machine-readable job state. Also the first thing the chat page probes on load, so a
-    job that failed during the redirect shows its error instead of an idle-looking page."""
     with db.session() as conn:
         job = job_or_404(conn, job_id)
     return JSONResponse(
@@ -1478,6 +1262,7 @@ def job_status(job_id: int):
             "message": job["message"],
             "message_id": job["message_id"],
             "scene_id": job["scene_id"],
+            "entity_id": job["entity_id"],
             "created": job["created"],
         }
     )
@@ -1485,14 +1270,6 @@ def job_status(job_id: int):
 
 @app.get("/jobs/{job_id}/stream")
 async def job_stream(job_id: int, cursor: int = 0):
-    """Server-sent events carrying the assistant message a chat job is writing into.
-
-    Segments are emitted, not raw text, so the client can attribute each beat to a speaker
-    without reimplementing the tag parser. Each event carries the whole message, which keeps
-    a re-attribution honest when a speaker tag arrives a few characters late. `cursor` is
-    accepted for old clients and otherwise unused. The job runs independently of this
-    connection.
-    """
     async def events():
         last = ""
         while True:
@@ -1501,8 +1278,6 @@ async def job_stream(job_id: int, cursor: int = 0):
                 if job is None:
                     yield "event: error\ndata: " + json.dumps({"message": "Job vanished."}) + "\n\n"
                     return
-                # Status before text: the writer stores content and only then flips to done,
-                # so reading status first means a done status guarantees the body is whole.
                 status = job["status"]
                 message = job["message"]
                 message_id = job["message_id"]
@@ -1510,19 +1285,16 @@ async def job_stream(job_id: int, cursor: int = 0):
                 text = ""
                 if message_id:
                     row = db.one(
-                        conn.execute(
-                            "SELECT content FROM message WHERE id = ?", (message_id,)
-                        )
+                        conn.execute("SELECT content FROM message WHERE id = ?", (message_id,))
                     )
                     text = (row or {}).get("content") or ""
 
             if text != last:
                 last = text
-                payload = json.dumps({"segments": speech.parse(text, cast)})
-                yield "event: segments\ndata: " + payload + "\n\n"
+                yield "event: segments\ndata: " + json.dumps(
+                    {"segments": speech.parse(text, cast)}
+                ) + "\n\n"
 
-            # `cancelled` closes like `done`: nothing more will be written, and leaving the
-            # stream open would spin the EventSource forever.
             if status in ("done", "cancelled"):
                 yield "event: done\ndata: {}\n\n"
                 return
@@ -1555,25 +1327,10 @@ def draft_page(request: Request, world_id: int, job_id: int):
 
 @app.post("/worlds/{world_id}/import/commit")
 async def import_commit(request: Request, world_id: int):
-    """Write the reviewed entries, then hand cleanup to a job and leave.
+    """Write the reviewed entries, then hand cleanup to a job.
 
-    The writes are deliberately in a **separate, short transaction** that commits before any
-    sweeping. When the sweep shared that transaction, anything it raised rolled the entries
-    back with it, and because the sweep is a chunk of CPU-bound matching the request could
-    still be running long after the browser was ready to move on — so navigating away from a
-    slow commit could land you on a world with nothing in it. Saving first makes the entries
-    unconditionally durable: the sweep is now purely additive, and it failing costs you a
-    banner, not the import.
-
-    Two more things live here because they can stop the save before it starts:
-
-    * **Field ceiling.** A character card seeds a preview row per lorebook entry and the
-      extraction chunk cap is 60 passages, so the four-fields-per-entry POST is routinely in
-      the thousands; the default 1000-field limit rejects the whole thing with "Too many
-      fields" before a row is written. MAX_FIELDS covers 5000 rows, with a TypeError fallback
-      for a Starlette old enough not to take the kwargs.
-    * **Colour scans.** db.add_entities() allocates every speaker colour in one pass instead
-      of re-reading the used set per row, which keeps the transaction short at this size.
+    Each row posts a `kind_N` and the typed columns for that row's kind. Only the kind's own
+    columns are read, so a location cannot gain a personality from a stray form key.
     """
     try:
         count = int(request.query_params.get("count", 0))
@@ -1590,7 +1347,7 @@ async def import_commit(request: Request, world_id: int):
     except ValueError:
         pass
 
-    rows = []
+    entries = []
     with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute(
@@ -1606,18 +1363,20 @@ async def import_commit(request: Request, world_id: int):
             if form.get(f"remove_{i}"):
                 continue
             name = (form.get(f"name_{i}") or "").strip()
-            content = (form.get(f"content_{i}") or "").strip()
-            if not name or not content:
+            kind = db.normalize_kind(form.get(f"kind_{i}"))
+            values = {
+                key: (form.get(f"{key}_{i}") or "").strip() for key in fields.keys(kind)
+            }
+            if not name or not any(values.values()):
                 continue
-            rows.append((
-                form.get(f"kind_{i}"),
-                name,
-                (form.get(f"keywords_{i}") or "").strip(),
-                content,
-            ))
-        written = set(db.add_entities(conn, world_id, rows)) if rows else set()
+            entries.append({
+                "kind": kind,
+                "name": name,
+                "keywords": (form.get(f"keywords_{i}") or "").strip(),
+                "values": values,
+            })
+        written = set(db.add_entities(conn, world_id, entries)) if entries else set()
 
-    # Everything above is committed. From here on a failure is cosmetic.
     if not written:
         return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
@@ -1634,12 +1393,6 @@ async def import_commit(request: Request, world_id: int):
 
 @app.get("/worlds/{world_id}/cleanup/{job_id}")
 def cleanup_page(request: Request, world_id: int, job_id: int):
-    """The wait between "entries saved" and "world page".
-
-    A job that already closed bounces straight through to the world page, so a refresh here is
-    never a dead end. The sweep is bounded work, so there is no progress bar — just the spinner
-    and the job id.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         job = job_or_404(conn, job_id)
@@ -1654,7 +1407,6 @@ def cleanup_page(request: Request, world_id: int, job_id: int):
 
 @app.post("/worlds/{world_id}/crunch/ask")
 def crunch_ask(world_id: int):
-    """Queue the model pass. Returns at once and lets the page poll the job."""
     with db.session() as conn:
         world_or_404(conn, world_id)
         total = conn.execute(
@@ -1667,12 +1419,6 @@ def crunch_ask(world_id: int):
 
 @app.get("/worlds/{world_id}/crunch")
 def crunch_page(request: Request, world_id: int, merged: int = 0, dropped: int = 0, job: int = 0):
-    """Propose duplicates to merge and dead entries to drop. Read-only until committed.
-
-    Lexical groups render immediately. `job` is a model pass: while it runs the page polls it,
-    and once it lands its groups are hydrated onto the same form so both passes share one
-    review page and one commit.
-    """
     pending = None
     failure = ""
     finished = None
@@ -1719,23 +1465,13 @@ def crunch_page(request: Request, world_id: int, merged: int = 0, dropped: int =
         pending=pending,
         failure=failure,
         job=job if finished is not None else 0,
+        field_labels=fields.labels(),
+        keys_by_kind=fields.keys_by_kind(),
     )
 
 
 @app.post("/worlds/{world_id}/crunch")
 async def crunch_commit(request: Request, world_id: int):
-    """Apply checked groups, then drop checked dead entries.
-
-    Every rendered group posts three fields per member (a `keep_N` radio, a `group_N` hidden
-    id and a `skip_N` box) on top of the `dead` boxes, so the field count tracks how much was
-    found, not how big the world is. At crunch.MAX_GROUP × a full catalogue that is several
-    thousand fields — past Starlette's 1000 default, which rejects the POST outright instead of
-    applying any of it.
-
-    The group indices are read off the payload rather than counted to a fixed number, so a
-    hard-coded cap cannot silently leave the tail of a long review unapplied. A group is only
-    visited if its hidden ids actually arrived.
-    """
     try:
         form = await request.form(max_files=MAX_FILES, max_fields=MAX_FIELDS)
     except TypeError:
@@ -1769,11 +1505,7 @@ async def crunch_commit(request: Request, world_id: int):
             if crunch.apply(conn, keep, ids, mode):
                 merged += 1
 
-        # After the merges, so an id that was absorbed and also listed as dead is simply
-        # already gone; deleting a missing row is a no-op.
-        dead_ids = [
-            int(x) for x in form.getlist("dead") if str(x).strip().isdigit()
-        ]
+        dead_ids = [int(x) for x in form.getlist("dead") if str(x).strip().isdigit()]
         if dead_ids:
             db.delete_entities(conn, dead_ids)
             dropped = len(dead_ids)
@@ -1783,6 +1515,164 @@ async def crunch_commit(request: Request, world_id: int):
     return RedirectResponse(
         f"/worlds/{world_id}/crunch?merged={merged}&dropped={dropped}", status_code=303
     )
+
+
+# ---------- entities ----------
+
+
+@app.get("/worlds/{world_id}/entities/new")
+def entity_new(request: Request, world_id: int, kind: str = "npc"):
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+    kind = db.normalize_kind(kind)
+    return page(
+        request,
+        "entity.html",
+        world=world,
+        entity=None,
+        kind=kind,
+        spec=fields.labels_for(kind),
+        kinds=KINDS,
+        error=None,
+        saved=False,
+        split=None,
+    )
+
+
+@app.get("/worlds/{world_id}/entities/{entity_id}")
+def entity_edit(request: Request, world_id: int, entity_id: int, saved: int = 0):
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        entity = entity_or_404(conn, world_id, entity_id)
+        split = db.pending_split(conn, entity_id)
+    return page(
+        request,
+        "entity.html",
+        world=world,
+        entity=entity,
+        kind=entity["kind"],
+        spec=fields.labels_for(entity["kind"]),
+        kinds=KINDS,
+        error=None,
+        saved=saved,
+        split=split,
+    )
+
+
+@app.post("/worlds/{world_id}/entities")
+async def add_entity(
+    request: Request,
+    world_id: int,
+    kind: str = Form("npc"),
+    name: str = Form(""),
+    keywords: str = Form(""),
+):
+    kind = db.normalize_kind(kind)
+    form = await request.form()
+    values = fields.values_from(kind, form)
+    name = name.strip()
+
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        if not name:
+            return page(
+                request,
+                "entity.html",
+                world=world,
+                entity=None,
+                kind=kind,
+                spec=fields.labels_for(kind),
+                kinds=KINDS,
+                error="A name is required.",
+                saved=False,
+                split=None,
+            )
+        entity_id = db.add_entity(conn, world_id, kind, name, keywords.strip(), values)
+    return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/entities/{entity_id}")
+async def update_entity(
+    request: Request,
+    world_id: int,
+    entity_id: int,
+    kind: str = Form("npc"),
+    keywords: str = Form(""),
+):
+    """Save an entry. The kind may change, so the row is rewritten against the *new* kind's
+    columns and anything the old kind had that the new one does not is left in place."""
+    kind = db.normalize_kind(kind)
+    form = await request.form()
+    values = fields.values_from(kind, form)
+    values["kind"] = kind
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        entity_or_404(conn, world_id, entity_id)
+        db.update_entity(conn, entity_id, values, keywords.strip())
+    return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}?saved=1", status_code=303)
+
+
+@app.post("/worlds/{world_id}/entities/{entity_id}/delete")
+def delete_entity(world_id: int, entity_id: int):
+    with db.session() as conn:
+        conn.execute("DELETE FROM entity WHERE id = ? AND world_id = ?", (entity_id, world_id))
+    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/entities/{entity_id}/split")
+def split_entity(world_id: int, entity_id: int):
+    """Queue the split of a body into typed fields. Never writes the entity itself."""
+    with db.session() as conn:
+        entity_or_404(conn, world_id, entity_id)
+        running = db.pending_split(conn, entity_id)
+        if running:
+            return RedirectResponse(
+                f"/worlds/{world_id}/entities/{entity_id}/split/{running['id']}",
+                status_code=303,
+            )
+        job_id = db.create_job(conn, world_id, "split", 1, entity_id=entity_id)
+    spawn(run_split(job_id, entity_id))
+    return RedirectResponse(
+        f"/worlds/{world_id}/entities/{entity_id}/split/{job_id}", status_code=303
+    )
+
+
+@app.get("/worlds/{world_id}/entities/{entity_id}/split/{job_id}")
+def split_review(request: Request, world_id: int, entity_id: int, job_id: int):
+    """The proposed split, prefilled and editable. Nothing applies until it is submitted."""
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        entity = entity_or_404(conn, world_id, entity_id)
+        job = job_or_404(conn, job_id)
+
+    spec = fields.labels_for(entity["kind"])
+    if job["status"] in ("running", "error", "cancelled"):
+        return page(request, "split.html", world=world, entity=entity, job=job,
+                    values={}, spec=spec, failed=True)
+
+    try:
+        values = json.loads(job["payload"] or "{}").get("values") or {}
+    except json.JSONDecodeError:
+        values = {}
+    return page(request, "split.html", world=world, entity=entity, job=job,
+                values=values, spec=spec, failed=False)
+
+
+@app.post("/worlds/{world_id}/entities/{entity_id}/split")
+async def split_apply(
+    request: Request, world_id: int, entity_id: int, keywords: str = Form("")
+):
+    form = await request.form()
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        entity = entity_or_404(conn, world_id, entity_id)
+        values = fields.values_from(entity["kind"], form)
+        values["kind"] = entity["kind"]
+        db.update_entity(conn, entity_id, values, keywords.strip())
+    return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}?saved=1", status_code=303)
+
+
+# ---------- world detail ----------
 
 
 @app.get("/worlds/{world_id}")
@@ -1797,29 +1687,6 @@ def world_detail(
     thumb_error: str = "",
     thumb_job: int = 0,
 ):
-    """The world page. `merged`/`dropped` report the cleanup that follows an import.
-
-    `cleanup` is the id of the job that ran it: the counts of a finished pass are read from the
-    job's payload rather than passed in the URL, and a failed pass is reported here as a
-    banner — the entries it never got to are already on disk either way.
-
-    `delete` is the outcome of a delete attempt that came back: `mismatch` means the typed name
-    missed and the panel is re-rendered open with the reason on it, `typed` carried along so
-    the box keeps what was actually entered.
-
-    `thumb_error` is a rejected upload or a failed draw, `thumb_job` a draw that has just
-    landed; both are one-line banners over the thumb block.
-
-    The timeline list is labelled on the way out and reports how many titles here still read
-    as a repr, with the fix beside it: this is the page the repair lands back on, so a pass
-    that could not get the lock is visible here rather than silent.
-
-    A timeline link here opens the arc, not its newest scene: the arcs are the map, and
-    resuming is a choice made from the arc rather than one made for you.
-
-    Read-only apart from cast_colors(), which stamps a colour onto an NPC that has none. No
-    code path here can delete an entity, so a refresh is always non-destructive.
-    """
     failure = ""
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -1828,13 +1695,19 @@ def world_detail(
         broken = db.broken_titles(conn, world_id)
         timelines = db.rows(
             conn.execute(
-                "SELECT t.*, (SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
+                "SELECT t.*, "
+                "(SELECT COUNT(*) FROM scene s WHERE s.timeline_id = t.id) AS scene_count, "
                 "(SELECT COUNT(*) FROM message m JOIN scene s ON s.id = m.scene_id "
                 " WHERE s.timeline_id = t.id) AS turn_count "
                 "FROM timeline t WHERE t.world_id = ? ORDER BY t.created DESC",
                 (world_id,),
             )
         )
+        preset, preset_source = presets.resolve(conn, world)
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
+        extras = presets.extras(conn, "world", world_id)
         if cleanup:
             record = db.get_job(conn, cleanup)
             if record and record["world_id"] == world_id and record["kind"] == "cleanup":
@@ -1868,6 +1741,11 @@ def world_detail(
         thumb_job=thumb_job,
         thumb_action=f"/worlds/{world_id}/thumb",
         thumb_ai=llm.can_image(),
+        kinds=KINDS,
+        preset=preset,
+        preset_source=preset_source,
+        presets=available,
+        extras=extras,
     )
 
 
@@ -1888,46 +1766,43 @@ def update_world(
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
-@app.post("/worlds/{world_id}/entities")
-def add_entity(
-    world_id: int,
-    kind: str = Form("npc"),
-    name: str = Form(...),
-    keywords: str = Form(""),
-    content: str = Form(""),
-):
-    """Add an entity by hand. Name is required; the body is trimmed but optional.
-
-    The body used to be the trap: a body-less row was deleted by the next import commit,
-    world-wide and without a word. The sweep is now scoped to the ids an import itself
-    writes, so whatever goes in here stays.
-
-    Kind defaults to npc because NPCs are the cast: they are the only kind the scene picker
-    and the tag parser will offer, so anything typed in to be played has to land as one.
-    """
-    name = name.strip()
-    content = content.strip()
+@app.post("/worlds/{world_id}/preset")
+def assign_world_preset(world_id: int, preset_id: str = Form("")):
+    """Point the world at a preset, or back at the app default with an empty value."""
     with db.session() as conn:
         world_or_404(conn, world_id)
-        if name:
-            db.add_entity(conn, world_id, kind, name, keywords.strip(), content)
-    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+        presets.assign(conn, "world", world_id, int(preset_id) if preset_id.isdigit() else None)
+    return RedirectResponse(f"/worlds/{world_id}#prompt", status_code=303)
 
 
-@app.post("/worlds/{world_id}/entities/{entity_id}/delete")
-def delete_entity(world_id: int, entity_id: int):
+@app.post("/worlds/{world_id}/extras")
+def add_world_extra(world_id: int, title: str = Form(""), content: str = Form("")):
     with db.session() as conn:
-        conn.execute("DELETE FROM entity WHERE id = ? AND world_id = ?", (entity_id, world_id))
-    return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+        world_or_404(conn, world_id)
+        presets.add_extra(conn, "world", world_id, title, content)
+    return RedirectResponse(f"/worlds/{world_id}#prompt", status_code=303)
+
+
+@app.post("/worlds/{world_id}/extras/{extra_id}/delete")
+def drop_extra(world_id: int, extra_id: int, back: str = Form("")):
+    """Remove one local extra and return where the caller came from.
+
+    `back` is the caller's own URL rather than a scope/id pair: an extra can be dropped from the
+    world page, an arc, a scene or the assembly page, and only the caller knows which. It is
+    only honoured if it is inside this world, so a hand-edited value cannot redirect off-site.
+    """
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        conn.execute("DELETE FROM preset_extra WHERE id = ?", (extra_id,))
+    where = back if back.startswith(f"/worlds/{world_id}") else f"/worlds/{world_id}"
+    return RedirectResponse(where, status_code=303)
+
+
+# ---------- timelines ----------
 
 
 @app.post("/worlds/{world_id}/timelines")
 def create_timeline(world_id: int, title: str = Form("")):
-    """Create an arc.
-
-    The title comes through db.clean_title(), so an empty submit gets a name instead of a
-    blank row and a method that slipped in as the value is normalised before it is bound.
-    """
     with db.session() as conn:
         world_or_404(conn, world_id)
         cur = conn.execute(
@@ -1943,7 +1818,6 @@ def create_timeline(world_id: int, title: str = Form("")):
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/delete")
 def delete_timeline(world_id: int, timeline_id: int):
-    """Delete an arc, going through db.drop_timeline so its thumbs come with it."""
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
         db.drop_timeline(conn, timeline_id)
@@ -1952,7 +1826,6 @@ def delete_timeline(world_id: int, timeline_id: int):
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/branch")
 def branch_timeline(world_id: int, timeline_id: int):
-    """Fork a whole timeline, transcripts included."""
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
@@ -1960,185 +1833,44 @@ def branch_timeline(world_id: int, timeline_id: int):
     return RedirectResponse(f"/worlds/{world_id}/timelines/{new_id}", status_code=303)
 
 
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/mode")
-def update_mode(
-    request: Request,
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    mode: str = Form("narrator"),
-    player: str = Form(""),
-):
-    """Set the point of view for this scene.
-
-    A cast chip posts a hidden mode and a hidden name, so the pair always arrives together.
-    The name is also folded onto the cast's own spelling where one matches: the tag parser and
-    the stored player are case-sensitive even though the colour lookup is not, and a chip
-    carries the canonical spelling while a typed name does not.
-
-    The chat page posts this with fetch and asks for JSON, so switching character does not
-    reload the transcript. The transcript does still have to be re-attributed, though — the
-    player is the fallback that turns their untagged beats into speech — so the response
-    carries the re-parsed user turns for the client to swap in. Plain form posts (no JS, or a
-    failed fetch) get the old redirect.
-    """
-    wants_json = "application/json" in request.headers.get("accept", "")
-    player = player.strip()
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/preset")
+def assign_timeline_preset(world_id: int, timeline_id: int, preset_id: str = Form("")):
     with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        if player:
-            known = {n.lower(): n for n in db.cast(conn, world_id)}
-            player = known.get(player.lower(), player)
-        mode = normalize_mode(mode)
-        conn.execute(
-            "UPDATE scene SET mode = ?, player = ? WHERE id = ?",
-            (mode, player, scene["id"]),
+        timeline_or_404(conn, world_id, timeline_id)
+        presets.assign(
+            conn, "timeline", timeline_id, int(preset_id) if preset_id.isdigit() else None
         )
-        if not wants_json:
-            pass
-        else:
-            cast = db.cast(conn, world_id)
-            colors = db.cast_colors(conn, world_id, player)
-            beats = {}
-            for m in db.rows(
-                conn.execute(
-                    "SELECT id, content FROM message WHERE scene_id = ? AND role = 'user' "
-                    "ORDER BY id",
-                    (scene_id,),
-                )
-            ):
-                beats[str(m["id"])] = speech.parse_message(m["content"], cast, player)
-            payload = {
-                "mode": mode,
-                "player": player,
-                "tint": colors.get(player.lower(), ""),
-                "user_beats": beats,
-            }
+    return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
 
-    if not wants_json:
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/extras")
+def add_timeline_extra(
+    world_id: int, timeline_id: int, title: str = Form(""), content: str = Form("")
+):
+    with db.session() as conn:
+        timeline_or_404(conn, world_id, timeline_id)
+        presets.add_extra(conn, "timeline", timeline_id, title, content)
+    return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
+
+
+@app.get("/worlds/{world_id}/timelines/repair")
+def repair_titles(world_id: int):
+    try:
+        with db.session() as conn:
+            world_or_404(conn, world_id)
+            collapsed, renamed = db.repair_titles(conn, world_id, strict=True)
+            broken = db.broken_titles(conn, world_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.exception("repair failed on world %s", world_id)
         return RedirectResponse(
-            f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+            f"/worlds/{world_id}/timelines?repair_error={quote(reason(exc))}", status_code=303
         )
-    return JSONResponse(payload)
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/when")
-def update_when(
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    when: str = Form(""),
-):
-    """Hand-edit the scene's timeframe.
-
-    The agent keeps it current by itself; this is the overrule, for a date it got wrong or a
-    scene created before the field existed. db.set_scene_when restamps the scene so the turn
-    after a manual fix is not immediately told its state is overdue.
-
-    This is the one place a different year is a correction rather than a mistake, so the
-    opening and the clock move onto the new day with it — leaving the clock behind would show
-    the scene happening years before its own `now`, which is exactly what is being fixed. Each
-    keeps its own time of day.
-    """
-    when = when.strip()
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        if when:
-            db.set_scene_when(conn, scene["id"], when)
     return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+        f"/worlds/{world_id}/timelines?collapsed={collapsed}&renamed={renamed}&broken={broken}",
+        status_code=303,
     )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/opened")
-def update_opened(
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    opened: str = Form(""),
-):
-    """Hand-correct the scene's opening stamp.
-
-    The one state field the model never rewrites, so this is the only way it can be wrong and
-    stay wrong. It is expected to carry a weekday, a date and a clock time — and db.
-    set_scene_opened takes the timeframe's day with it when the correction lands in another
-    year, so the pair cannot be left split by the fix meant to repair it.
-    """
-    opened = opened.strip()
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        if opened:
-            db.set_scene_opened(conn, scene["id"], opened)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/brief")
-def update_brief(
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    brief: str = Form(""),
-):
-    """Hand-edit what the scene is for. Blank is allowed — it just stops steering."""
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        db.set_scene_brief(conn, scene["id"], brief)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/state")
-def update_state(
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    location: str = Form(""),
-    time: str = Form(""),
-    agenda: str = Form(""),
-):
-    """Hand-edit this scene's state.
-
-    The state hangs off the scene, not the timeline, because it depends on when the scene
-    happens: two scenes days apart cannot share a location or a clock. Goes through
-    db.set_state, so the stamp resets and the model is not immediately told the state is
-    overdue after you have just written it yourself.
-
-    The form carries no timeframe box, so the stored one is passed through untouched unless
-    the new clock lands in another year — db.set_state repairs that itself, from the clock.
-
-    `agenda_ai=0` on the way through: an agenda you typed is yours, so it stops being blurred.
-    """
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        db.set_state(conn, scene["id"], location, time, agenda, agenda_ai=0)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.get("/worlds/{world_id}/timelines-panel")
-def timeline_panel(request: Request, world_id: int):
-    """The timeline view as an overlay fragment, fetched when a world is picked.
-
-    A fragment (no base.html) because worlds.js injects it into the sheet. The URL is
-    deliberately not under `/timelines/`, so it can never be mistaken for a typed
-    `timeline_id` route no matter what order things are declared in.
-
-    Every timeline opens onto its scenes here rather than onto a resume link, so picking a
-    world shows the arcs and picking an arc shows the order of its scenes. The standalone page
-    and this share world_timelines(), so the sheet is never a different set of facts than the
-    page it stands in for — including the labelled titles.
-
-    Thumbs are drawn from the standalone pages, not here: the sheet has no wait surface of its
-    own, so it shows whatever is already stored.
-    """
-    with db.session() as conn:
-        world = world_or_404(conn, world_id)
-        timelines = world_timelines(conn, world_id)
-    return page(request, "_timelines_panel.html", world=world, timelines=timelines)
 
 
 @app.get("/worlds/{world_id}/timelines")
@@ -2152,23 +1884,12 @@ def timeline_overview(
     thumb_error: str = "",
     thumb_job: int = 0,
 ):
-    """Every arc in the world with its scenes laid out in order, newest arc first.
-
-    The standalone twin of the overlay panel: reached by middle-click, by ctrl-click, by a
-    reload while the sheet is up, or with JS off. It carries a link back into the overlay.
-
-    It is also where the title repair lands and where its result is read back, because this is
-    the page that shows the titles: `collapsed` and `renamed` are the pass's counts, `broken`
-    is how many titles still read as a repr after it (non-zero means it lost the write lock or
-    missed a row) and `repair_error` is why it failed outright.
-
-    The redirect used to come back to the world page, which by then had no repair section on
-    it, so every outcome — success, partial, failure — was indistinguishable from nothing
-    having happened.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timelines = world_timelines(conn, world_id)
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
     return page(
         request,
         "timelines.html",
@@ -2181,51 +1902,7 @@ def timeline_overview(
         thumb_error=thumb_error[:300],
         thumb_job=thumb_job,
         thumb_ai=llm.can_image(),
-    )
-
-
-@app.get("/worlds/{world_id}/timelines/repair")
-def repair_titles(world_id: int):
-    """Rewrite titles stored as a broken repr and collapse empty duplicate arcs.
-
-    **Declaration order matters.** `timeline_id` is typed `int`, so a route registered after
-    `/worlds/{world_id}/timelines/{timeline_id}` never sees the request: "repair" goes to the
-    int converter and comes back as
-    `int_parsing — Input should be a valid integer, unable to parse string as an integer`
-    without ever reaching a handler. This one is declared first, so it wins.
-
-    A plain GET, because the pass is idempotent and cannot cost prose: it only drops timelines
-    holding zero messages and only rewrites titles that are already a repr. Two clicks, a
-    refresh or a prefetch all land on the same result.
-
-    **It is a write, and writes lose.** A reply streaming into a scene, an import or a cleanup
-    sweep all hold the SQLite write lock; once `busy_timeout` expires the whole pass rolls back
-    and the titles are untouched. That always looked like success, because the redirect went to
-    a page with no repair section on it. So the count of titles still broken is read back
-    inside the same session and carried to the page, and a raised pass carries its reason
-    there too — a failure now says so, with the remedy, instead of quietly doing nothing.
-
-    Scoped to one world so repairing what is on screen cannot change anything under you
-    elsewhere. `strict=True` makes the failure raise so it can be caught; because the pass is
-    one transaction, the rollback also means a failed pass changes nothing at all.
-    """
-    try:
-        with db.session() as conn:
-            world_or_404(conn, world_id)
-            collapsed, renamed = db.repair_titles(conn, world_id, strict=True)
-            broken = db.broken_titles(conn, world_id)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        log.exception("repair failed on world %s", world_id)
-        return RedirectResponse(
-            f"/worlds/{world_id}/timelines?repair_error={quote(reason(exc))}", status_code=303
-        )
-    log.info("repaired titles on world %s: collapsed %d, renamed %d, %d still broken",
-             world_id, collapsed, renamed, broken)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines?collapsed={collapsed}&renamed={renamed}&broken={broken}",
-        status_code=303,
+        presets=available,
     )
 
 
@@ -2244,11 +1921,17 @@ def timeline_view(
         colors = db.cast_colors(conn, world_id)
         scenes = db.rows(
             conn.execute(
-                "SELECT s.*, (SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
+                "SELECT s.*, "
+                "(SELECT COUNT(*) FROM message m WHERE m.scene_id = s.id) AS turn_count "
                 "FROM scene s WHERE s.timeline_id = ? ORDER BY s.position, s.id",
                 (timeline_id,),
             )
         )
+        preset, preset_source = presets.resolve(conn, world, timeline)
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
+        extras = presets.extras(conn, "timeline", timeline_id)
     label_timeline(timeline)
     for s in scenes:
         label_scene(s)
@@ -2264,22 +1947,18 @@ def timeline_view(
         thumb_job=thumb_job,
         thumb_ai=llm.can_image(),
         thumb_action=f"/worlds/{world_id}/timelines/{timeline_id}/thumb",
+        preset=preset,
+        preset_source=preset_source,
+        presets=available,
+        extras=extras,
     )
+
+
+# ---------- scenes ----------
 
 
 @app.get("/worlds/{world_id}/scenes-draft/{job_id}")
 def scene_draft_page(request: Request, world_id: int, job_id: int):
-    """The wait while a blank scene is being drafted, and the way through to the result.
-
-    The route sits beside `/scenes/` rather than under it, so it can never be read as a scene
-    id. A job that has already closed bounces straight on — into the scene it made, or back
-    here rendered as a failure — so a reload is never a dead end.
-
-    The whole job row is handed to the template, not just a flag: its `id` is what the poll
-    script interpolates, and a bare boolean here renders "Job #" with no number and, worse,
-    `const jobId = ;` — a syntax error that leaves the page unable to poll at all. The row is
-    also where the failure page reads its message from.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         job = job_or_404(conn, job_id)
@@ -2308,29 +1987,6 @@ def create_scene(
     when: str = Form(""),
     brief: str = Form(""),
 ):
-    """Append the next scene, handing every blank field to the model.
-
-    Three fields drive a scene and any of them may arrive empty. A blank timeframe used to be
-    filled with a stock phrase and a blank title with a number, which read as filler even when
-    the world was rich enough to do better; now a blank title, timeframe or brief is the
-    model's to invent, out of the world, the scene it follows and that scene's state.
-
-    Whether or not the form was filled, the scene is always opened: a start stamp with a
-    weekday, a date and a clock time, and an agenda. Both are model work on the drafting path.
-    The all-typed path has no round-trip to spend, so it stamps the start locally from the
-    timeframe and carries the agenda forward unblurred.
-
-    Drafting runs as a job because it is a round-trip: the POST lands on a waiting page that
-    polls it, and the page bounces into the finished scene. One draft per timeline at a time —
-    a second click follows the first job instead of spending another. The stock phrases are
-    still the floor if the model fails, so the button is never dead.
-
-    With all three typed there is nothing to invent and the scene is written at once, but its
-    state is still stamped from what it inherited — a new scene is never stateless — and the
-    scene before it is recapped in the background so the sibling line is there for the first
-    reply. `suggest_opened` anchors the opening on the typed timeframe, and db.add_scene
-    reconciles the pair, so the two cannot land in different years.
-    """
     title = title.strip()
     when = when.strip()
     brief = brief.strip()
@@ -2363,8 +2019,6 @@ def create_scene(
             job_id = db.create_job(conn, world_id, "scene", 1, timeline_id=timeline_id)
 
     if scene_id is not None:
-        # The recap is spawned rather than awaited here: every field was typed, so the page
-        # can go straight into the scene and the summary only has to beat the first reply.
         if previous_id is not None:
             spawn(refresh_summary(previous_id))
         return RedirectResponse(
@@ -2377,17 +2031,6 @@ def create_scene(
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/delete")
 def delete_scene(world_id: int, timeline_id: int, scene_id: int):
-    """Delete one scene, its transcript, the jobs that point at it and its thumb.
-
-    The dependants are cleared by hand rather than left to the cascade: a database migrated
-    from the pre-timeline layout carries a `job.scene_id` that was only bolted on with ALTER
-    TABLE, and a bolted-on column has no foreign key, so nothing cascades from it. Messages go
-    for the same reason and because a transcript with no scene can never be read again.
-
-    Nothing is created in its place. A timeline is allowed to stand empty — the page then says
-    so and offers the New scene form — because a replacement scene appearing the instant you
-    deleted one reads exactly like the delete having failed, which is what it used to do.
-    """
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
         scene = scene_or_404(conn, timeline_id, scene_id)
@@ -2396,9 +2039,36 @@ def delete_scene(world_id: int, timeline_id: int, scene_id: int):
         conn.execute(
             "DELETE FROM scene WHERE id = ? AND timeline_id = ?", (scene_id, timeline_id)
         )
+        db.extras_for(conn, "scene", scene_id)
     thumbs.drop(scene["thumb"])
-    log.info("scene %s deleted from timeline %s", scene_id, timeline_id)
     return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/preset")
+def assign_scene_preset(
+    world_id: int, timeline_id: int, scene_id: int, preset_id: str = Form("")
+):
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        presets.assign(
+            conn, "scene", scene["id"], int(preset_id) if preset_id.isdigit() else None
+        )
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/extras")
+def add_scene_extra(
+    world_id: int, timeline_id: int, scene_id: int, title: str = Form(""),
+    content: str = Form(""),
+):
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        presets.add_extra(conn, "scene", scene["id"], title, content)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
 
 
 @app.get("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}")
@@ -2412,15 +2082,12 @@ def chat(
     thumb_error: str = "",
     thumb_job: int = 0,
 ):
-    """The scene surface. `job` is the generation the caller was redirected from, if any.
+    """The scene surface.
 
-    It is adopted when it belongs to this scene and has not closed cleanly, so a job that
-    failed during the redirect still renders its error instead of leaving you on a page that
-    looks idle. A job that already finished yields a plain page with the finished reply.
-
-    The scene's thumbnail lives in the settings drawer rather than on the bar: the bar is
-    already the thing that folds away to give the transcript room, so it is the last place that
-    should gain height.
+    Everything read-only is gathered inside the one session, the scene's own extras included:
+    they are needed by the drawer, and fetching them after the `with` closed meant reading a
+    closed connection — which the previous `if False else []` was papering over by never
+    fetching them at all.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -2434,15 +2101,18 @@ def chat(
         pending = db.pending_chat(conn, scene_id)
         if pending is None and job:
             started = db.get_job(conn, job)
-            if started and started["scene_id"] == scene_id and started["status"] in ("running", "error"):
+            if (started and started["scene_id"] == scene_id
+                    and started["status"] in ("running", "error")):
                 pending = started
-        # db.cast() is the single definition of "who can speak", shared with the tag parser
-        # and the colour map. The current player is prepended when it is no longer in that
-        # list (renamed entity, or a name typed by hand) so the chip for whoever you already
-        # are is always there to confirm or switch away from.
         cast = db.cast(conn, world_id)
         if scene["player"] and scene["player"] not in cast:
             cast.insert(0, scene["player"])
+        preset, preset_source = presets.resolve(conn, world, timeline, scene)
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
+        extras = presets.extras(conn, "scene", scene_id)
+
     label_timeline(timeline)
     label_scene(scene)
     return page(
@@ -2461,7 +2131,118 @@ def chat(
         thumb_job=thumb_job,
         thumb_ai=llm.can_image(),
         thumb_action=f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/thumb",
+        preset=preset,
+        preset_source=preset_source,
+        presets=available,
+        extras=extras,
     )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/mode")
+def update_mode(
+    request: Request,
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    mode: str = Form("narrator"),
+    player: str = Form(""),
+):
+    wants_json = "application/json" in request.headers.get("accept", "")
+    player = player.strip()
+    payload = None
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        if player:
+            known = {n.lower(): n for n in db.cast(conn, world_id)}
+            player = known.get(player.lower(), player)
+        mode = normalize_mode(mode)
+        conn.execute(
+            "UPDATE scene SET mode = ?, player = ? WHERE id = ?",
+            (mode, player, scene["id"]),
+        )
+        if wants_json:
+            cast = db.cast(conn, world_id)
+            colors = db.cast_colors(conn, world_id, player)
+            beats = {}
+            for m in db.rows(
+                conn.execute(
+                    "SELECT id, content FROM message WHERE scene_id = ? AND role = 'user' "
+                    "ORDER BY id",
+                    (scene_id,),
+                )
+            ):
+                beats[str(m["id"])] = speech.parse_message(m["content"], cast, player)
+            payload = {
+                "mode": mode,
+                "player": player,
+                "tint": colors.get(player.lower(), ""),
+                "user_beats": beats,
+            }
+
+    if not wants_json:
+        return RedirectResponse(
+            f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+        )
+    return JSONResponse(payload)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/when")
+def update_when(world_id: int, timeline_id: int, scene_id: int, when: str = Form("")):
+    when = when.strip()
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        if when:
+            db.set_scene_when(conn, scene["id"], when)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/opened")
+def update_opened(world_id: int, timeline_id: int, scene_id: int, opened: str = Form("")):
+    opened = opened.strip()
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        if opened:
+            db.set_scene_opened(conn, scene["id"], opened)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/brief")
+def update_brief(world_id: int, timeline_id: int, scene_id: int, brief: str = Form("")):
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        db.set_scene_brief(conn, scene["id"], brief)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/state")
+def update_state(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    location: str = Form(""),
+    time: str = Form(""),
+    agenda: str = Form(""),
+):
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        db.set_state(conn, scene["id"], location, time, agenda, agenda_ai=0)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
+
+
+@app.get("/worlds/{world_id}/timelines-panel")
+def timeline_panel(request: Request, world_id: int):
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        timelines = world_timelines(conn, world_id)
+    return page(request, "_timelines_panel.html", world=world, timelines=timelines)
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/message")
@@ -2473,11 +2254,6 @@ def send_message(
     content: str = Form(""),
     action: str = Form("send"),
 ):
-    """Write the turn here, then hand generation to a job.
-
-    `action=add` writes the turn and stops, so you can voice several characters in a row.
-    An empty box with `action=send` writes nothing and just asks for the next reply.
-    """
     content = content.strip()
     add_only = action == "add"
 
@@ -2508,7 +2284,6 @@ def rewind_scene(
     message_id: int = Form(...),
     resume: str = Form("0"),
 ):
-    """Drop the transcript from message_id on. Optionally regenerate the open turn."""
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline_or_404(conn, world_id, timeline_id)
@@ -2535,7 +2310,6 @@ def branch_scene(
     scene_id: int,
     message_id: int = Form(0),
 ):
-    """Fork a brand-new timeline at a message: earlier scenes and the prefix come along."""
     url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     with db.session() as conn:
         world_or_404(conn, world_id)
@@ -2553,37 +2327,39 @@ def branch_scene(
 
 @app.get("/worlds/{world_id}/prompt")
 def prompt_editor(request: Request, world_id: int):
+    """Which preset this world uses, and its own appended sections.
+
+    The heavy editing lives at /presets; this page is the picker plus the local extras that
+    save forking a whole preset to add one line.
+    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-        sections = db.rows(
-            conn.execute(
-                "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position", (world_id,)
-            )
-        )
-    return page(request, "prompt.html", world=world, sections=sections, saved=False)
+        preset, source = presets.resolve(conn, world)
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
+        extras = presets.extras(conn, "world", world_id)
+        sections = presets.sections(conn, preset["id"]) if preset else presets.builtin_sections()
+
+    return page(
+        request,
+        "prompt.html",
+        world=world,
+        preset=preset,
+        preset_source=source,
+        presets=available,
+        extras=extras,
+        sections=sections,
+        saved=False,
+    )
 
 
 @app.post("/worlds/{world_id}/prompt")
 async def save_prompt(request: Request, world_id: int):
+    """Save the raw override. Section editing happens on the preset page."""
     form = await request.form()
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-        sections = db.rows(
-            conn.execute(
-                "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position", (world_id,)
-            )
-        )
-        for s in sections:
-            sid = str(s["id"])
-            conn.execute(
-                "UPDATE prompt_section SET title = ?, content = ?, enabled = ? WHERE id = ?",
-                (
-                    form.get(f"title_{sid}", s["title"]),
-                    form.get(f"content_{sid}", s["content"]),
-                    1 if form.get(f"enabled_{sid}") else 0,
-                    s["id"],
-                ),
-            )
         conn.execute(
             "UPDATE world SET raw_prompt = ?, use_raw_prompt = ? WHERE id = ?",
             (
@@ -2592,9 +2368,20 @@ async def save_prompt(request: Request, world_id: int):
                 world_id,
             ),
         )
-        sections = db.rows(
-            conn.execute(
-                "SELECT * FROM prompt_section WHERE world_id = ? ORDER BY position", (world_id,)
-            )
-        )
-    return page(request, "prompt.html", world=world, sections=sections, saved=True)
+        preset, source = presets.resolve(conn, world)
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
+        extras = presets.extras(conn, "world", world_id)
+        sections = presets.sections(conn, preset["id"]) if preset else presets.builtin_sections()
+    return page(
+        request,
+        "prompt.html",
+        world=world,
+        preset=preset,
+        preset_source=source,
+        presets=available,
+        extras=extras,
+        sections=sections,
+        saved=True,
+    )
