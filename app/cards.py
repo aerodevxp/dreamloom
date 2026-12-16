@@ -5,6 +5,10 @@ rather than a blob: the character's `description` becomes `look` (it is overwhel
 appearance and bearing in practice), `personality` becomes `personality`, and the whole raw
 block is kept in `content` as notes so nothing is lost if the split reads wrong. Greetings,
 example dialogue and the scenario become lore entries of their own.
+
+One file is one card, but the caller may hand several over at once and fold the results into a
+single world. Nothing here assumes how many there are: `build_world` produces one payload per
+card and the caller merges them.
 """
 
 import base64
@@ -19,13 +23,16 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 CARD_KEYWORDS = {"chara", "ccv3", "character", "card"}
 MAX_CARD_BYTES = 4 * 1024 * 1024
 DESCRIPTION_LIMIT = 600
+FALLBACK_NAME = "Imported card"
 
 CARD_HINT = (
-    "\n\nThe passage is a character card, not prose. The named character is one entry of kind "
-    "npc: put their appearance in `look`, their manner in `personality`, their speech in "
-    "`voice`. Split the scenario, every greeting, the example dialogue and any lorebook "
-    "residue into separate entries of their own. Give every named person, place, faction and "
-    "item its own entry rather than leaving them inside one blob."
+    "\n\nThe passage is one or more character cards, not prose. Every named character is a "
+    "single entry of kind npc: put their appearance in `look`, their manner in "
+    "`personality`, their speech in `voice`. If several cards are present, keep their "
+    "characters apart — one npc entry per card, never folded into one — and let each card's "
+    "scenario, greetings, example dialogue and lorebook residue become entries of their own. "
+    "Give every named person, place, faction and item its own entry rather than leaving them "
+    "inside one blob."
 )
 
 SOURCE_FIELDS = (
@@ -156,11 +163,18 @@ def _render_book(book) -> str:
 
 
 def _render_source(name: str, core: dict) -> str:
+    """Render a card as source text, naming the character in every heading.
+
+    Extraction is chunked on paragraph boundaries, so a section can land in a chunk that
+    carries no `# name` heading above it. Repeating the name in each heading keeps every chunk
+    attributable. That only matters once several cards share one source, but it costs nothing
+    for one card and makes the import page's source editor easier to read as well.
+    """
     parts = [f"# {name}"]
     for label, key in SOURCE_FIELDS:
         value = _render_book(core.get(key)) if key == "character_book" else _text(core.get(key))
         if value:
-            parts.append(f"## {label}\n{value}")
+            parts.append(f"## {name} — {label}\n{value}")
     return "\n\n".join(parts)
 
 
@@ -170,10 +184,13 @@ def build_world(card: dict, fallback_name: str = "") -> dict:
     `seed_entries` are full entities — kind, name, keywords and a value map — so the preview
     and the extractor's fold-in both work on typed fields from the first second, before any
     model call. `content` keeps the original prose as notes so a bad split is recoverable.
+
+    A card with no name of its own and no filename falls back to `FALLBACK_NAME`; merging two
+    such cards would otherwise produce identically named entries, so the caller numbers them.
     """
     core = card["data"] if isinstance(card.get("data"), dict) else card
 
-    name = _text(core.get("name")) or fallback_name.strip() or "Imported card"
+    name = _text(core.get("name")) or fallback_name.strip() or FALLBACK_NAME
     description = _text(core.get("description"))
     personality = _text(core.get("personality"))
     system = _text(core.get("system_prompt"))

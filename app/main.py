@@ -42,6 +42,8 @@ _tasks = set()
 
 MAX_FILES = 200
 MAX_FIELDS = 40000
+MAX_CARDS = 20
+MAX_IMPORT_BYTES = 24 * 1024 * 1024
 
 
 def reason(exc):
@@ -705,7 +707,7 @@ def preset_edit(request: Request, preset_id: int, saved: int = 0, error: str = "
     thing the page is for, and buttons work from the keyboard.
     """
     with db.session() as conn:
-        preset = preset_or_404(conn, preset_id)
+        preset = preset_or_404(conn, preset_id, )
         found = presets.all_of(conn)
         active = presets.default(conn)
         rows = presets.sections(conn, preset_id)
@@ -1148,22 +1150,151 @@ def import_form(request: Request):
     return page(request, "import_new.html", error=None)
 
 
-async def import_card(request: Request, data: bytes, name: str):
-    try:
-        payload = cards.build_world(cards.load(data), name)
-    except cards.CardError as exc:
-        return page(request, "import_new.html", error=str(exc))
+def _merge(payloads):
+    """Fold several built cards into the one payload a world insert needs.
+
+    Descriptions, tones and rules are joined without repeats — two cards usually share a
+    sentence or a rule, and repeating it just pads the world. Every seed entry is carried
+    through in order, so the pre-filled preview still holds all of them.
+
+    A card with no name of its own becomes `Imported card`; two of those would otherwise land
+    as identically named rows, so each one is numbered. Real names are left alone even when two
+    cards share one, because that collision is for the crunch page to resolve, not this fold.
+    """
+    def gather(key):
+        seen = []
+        for p in payloads:
+            value = (p.get(key) or "").strip()
+            if value and value not in seen:
+                seen.append(value)
+        return "\n\n".join(seen)
+
+    seeds = []
+    for p in payloads:
+        seeds.extend(p.get("seed_entries") or [])
+
+    placed = 0
+    for seed in seeds:
+        if seed.get("name") == cards.FALLBACK_NAME:
+            placed += 1
+            seed["name"] = f"{cards.FALLBACK_NAME} {placed}"
+
+    return {
+        "name": payloads[0]["name"],
+        "description": gather("description"),
+        "tone": gather("tone"),
+        "rules": gather("rules"),
+        "source_text": "\n\n".join(
+            p["source_text"].strip() for p in payloads if (p.get("source_text") or "").strip()
+        ),
+        "seed_entries": seeds,
+    }
+
+
+@app.post("/worlds/import")
+async def import_world(
+    request: Request,
+    name: str = Form(""),
+    text: str = Form(""),
+    files: list[UploadFile] = File(None),
+):
+    """One world from one text, one card, or a batch of cards.
+
+    A batch is merged into a single world: the cards' fields are folded together, their text
+    becomes one extraction source, and their pre-filled entries ride along to the same preview.
+    Plain text in the batch is appended as extra source rather than rejected, so a lore file can
+    travel with the cards it describes. A batch with no card at all falls through to the plain
+    text import unchanged.
+
+    Both caps are checked before anything is built: the file count first, then the combined
+    byte size, because twenty files under the per-card 4 MB ceiling can still be a large
+    payload to hold in memory at once.
+    """
+    picked = [f for f in (files or []) if f is not None and f.filename]
+    if len(picked) > MAX_CARDS:
+        return page(
+            request,
+            "import_new.html",
+            error=f"{len(picked)} files at once is over the {MAX_CARDS}-file limit.",
+        )
+
+    payloads = [(Path(f.filename).stem, await f.read()) for f in picked]
+    if text.strip():
+        payloads.append(("", text.encode("utf-8", "replace")))
+    payloads = [(stem, data) for stem, data in payloads if data.strip()]
+
+    if not payloads:
+        return page(request, "import_new.html", error="Nothing to import.")
+
+    size = sum(len(data) for _, data in payloads)
+    if size > MAX_IMPORT_BYTES:
+        mb = (size + 1048575) // 1048576
+        return page(
+            request,
+            "import_new.html",
+            error=(
+                f"That batch is about {mb} MB; the cap is "
+                f"{MAX_IMPORT_BYTES // 1048576} MB. Split it into two imports."
+            ),
+        )
+
+    built = []
+    extra = []
+    problems = []
+
+    for stem, data in payloads:
+        if not cards.looks_like_card(data):
+            extra.append(data.decode("utf-8", "replace"))
+            continue
+        try:
+            built.append(cards.build_world(cards.load(data), stem))
+        except cards.CardError as exc:
+            problems.append(f"{stem or 'pasted card'}: {exc}")
+
+    if problems:
+        return page(request, "import_new.html", error=" · ".join(problems)[:400])
+
+    if not built:
+        raw = "\n\n".join(extra)
+        stem = Path(picked[0].filename).stem if picked else ""
+        label = name.strip() or stem or "Imported world"
+        with db.session() as conn:
+            cur = conn.execute(
+                "INSERT INTO world (name, source_text) VALUES (?, ?)", (label, raw)
+            )
+            world_id = cur.lastrowid
+            cur = conn.execute(
+                "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
+                (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
+            )
+            db.add_scene(conn, cur.lastrowid, "Scene 1")
+        return RedirectResponse(f"/worlds/{world_id}/import", status_code=303)
+
+    merged = _merge(built)
+    if extra:
+        merged["source_text"] = "\n\n".join(
+            part for part in [merged["source_text"], *extra] if part.strip()
+        )
+
+    given = name.strip()
+    if given:
+        label = given
+    elif len(built) > 1:
+        label = f"{built[0]['name']} + {len(built) - 1} more"
+    else:
+        label = merged["name"]
+    label = label[:120] or "Imported world"
 
     with db.session() as conn:
         cur = conn.execute(
             "INSERT INTO world (name, description, tone, rules, source_text) "
             "VALUES (?, ?, ?, ?, ?)",
             (
-                payload["name"],
-                payload["description"],
-                payload["tone"],
-                payload["rules"],
-                payload["source_text"],
+                label,
+                merged["description"],
+                merged["tone"],
+                merged["rules"],
+                merged["source_text"],
             ),
         )
         world_id = cur.lastrowid
@@ -1172,46 +1303,13 @@ async def import_card(request: Request, data: bytes, name: str):
             (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
         )
         db.add_scene(conn, cur.lastrowid, "Scene 1")
-        _, used = llm.plan_chunks(payload["source_text"])
+        _, used = llm.plan_chunks(merged["source_text"])
         job_id = db.create_job(conn, world_id, "card", used)
 
-    spawn(run_job(job_id, payload["source_text"], cards.CARD_HINT, payload["seed_entries"]))
+    if len(built) > 1:
+        log.info("merged %d cards into world %s (%s)", len(built), world_id, label)
+    spawn(run_job(job_id, merged["source_text"], cards.CARD_HINT, merged["seed_entries"]))
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
-
-
-@app.post("/worlds/import")
-async def import_world(
-    request: Request,
-    name: str = Form(""),
-    text: str = Form(""),
-    file: UploadFile = File(None),
-):
-    stem = ""
-    if file is not None and file.filename:
-        data = await file.read()
-        stem = Path(file.filename).stem
-    else:
-        data = text.encode("utf-8", "replace")
-
-    if not data.strip():
-        return page(request, "import_new.html", error="Nothing to import.")
-
-    if cards.looks_like_card(data):
-        return await import_card(request, data, name.strip() or stem)
-
-    raw = data.decode("utf-8", "replace")
-    with db.session() as conn:
-        cur = conn.execute(
-            "INSERT INTO world (name, source_text) VALUES (?, ?)",
-            (name.strip() or stem or "Imported world", raw),
-        )
-        world_id = cur.lastrowid
-        cur = conn.execute(
-            "INSERT INTO timeline (world_id, title) VALUES (?, ?)",
-            (world_id, db.clean_title(db.FIRST_TIMELINE, "Timeline1")),
-        )
-        db.add_scene(conn, cur.lastrowid, "Scene 1")
-    return RedirectResponse(f"/worlds/{world_id}/import", status_code=303)
 
 
 @app.get("/worlds/{world_id}/import")
