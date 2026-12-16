@@ -26,13 +26,16 @@
     <input name="title" placeholder="New timeline title (blank = named for you)">
     <button>Start an arc</button>
   </form>
-  <p class="muted tiny">A timeline is one arc; its scenes are the beats along it. The location, clock and agenda on a card are the last ones written in that arc — every scene keeps its own, and an agenda the model invented stays blurred until you open it. Branching a scene forks a new timeline from that point, so a divergence sits beside the arc it left instead of hiding inside it.</p>
+  <p class="muted tiny">A timeline is one arc; its scenes are the beats along it. The location, clock and agenda on a card are the last ones written in that arc — every scene keeps its own, and an agenda the model invented stays blurred until you open it. Branching a scene forks a new timeline from that point, so a divergence sits beside the arc it left instead of hiding inside it. The preset line names the story-writing prompt that arc sends; open the arc to change it.</p>
 
   <div class="tl-list">
   {% for t in timelines %}
     <article class="card tl-card">
       {% if t.thumb %}<img class="thumb sm" src="/thumbs/{{ t.thumb }}" alt="" loading="lazy">{% endif %}
       <h3><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h3>
+      {% if t.preset_name %}
+        <p class="preset-chip">sends <a href="/worlds/{{ world.id }}/prompt#preset-{{ t.preset_id }}">{{ t.preset_name }}</a></p>
+      {% endif %}
       <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} ·
         {% if t.agenda and t.agenda_ai %}
           <details class="spoiler"><summary title="Generated — open to reveal">agenda</summary><span>{{ t.agenda }}</span></details>
