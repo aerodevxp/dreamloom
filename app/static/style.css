@@ -180,7 +180,25 @@ h2 { font-size: 1.1rem; }
   color: #ded4ee;
 }
 .field input { font-size: 0.86rem; }
-.field source { font-size: 0.78rem; }
+
+/* The two model fields carry a picker, so the label and its button share a row rather than
+   the button dropping under a full-width box. */
+.field-head {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.field-head label { margin: 0; }
+.field .pick {
+  flex: none;
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 0.18rem 0.6rem;
+}
+.field-note { margin: 0; font-size: 0.75rem; }
+.field-note.ok { color: #9fe3b8; }
+.field-note.error { color: var(--danger); }
 
 a.button {
   display: inline-block;

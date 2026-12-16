@@ -579,6 +579,74 @@ async def summarize(title, previous, messages):
         return (resp.json()["choices"][0]["message"].get("content") or "").strip()
 
 
+async def _fetch_models(base, key):
+    """(status, names, note) for one base URL's model list.
+
+    The single place `/models` is read, shared by the settings picker and the text probe so
+    the two cannot report different things about the same server.
+
+    `status` is "ok" with names, "empty" when the server answered without listing anything,
+    "404" when it has no such route, a string HTTP code when it refused, or "error" when it
+    could not be reached. The note is ready to show. A 404 is deliberately not an "error": a
+    server that cannot enumerate may still serve completions perfectly well.
+    """
+    base = (base or "").strip().rstrip("/")
+    if not base:
+        return "error", [], "No base URL is set."
+    try:
+        async with httpx.AsyncClient(timeout=12) as client:
+            resp = await client.get(
+                f"{base}/models",
+                headers={
+                    "Authorization": f"Bearer {key or 'none'}",
+                    "Content-Type": "application/json",
+                },
+            )
+    except httpx.TransportError as exc:
+        return "error", [], f"Could not reach {base} ({exc.__class__.__name__})."
+
+    if resp.status_code == 200:
+        try:
+            listed = resp.json().get("data") or []
+        except (json.JSONDecodeError, ValueError):
+            listed = []
+        names = []
+        for item in listed:
+            if not isinstance(item, dict):
+                continue
+            # `id` is the OpenAI field; a couple of local forks say `name` instead.
+            name = str(item.get("id") or item.get("name") or "").strip()
+            if name and name not in names:
+                names.append(name)
+        if not names:
+            return "empty", [], f"{base} answered, but listed no models."
+        return "ok", names, ""
+    if resp.status_code in (401, 403):
+        return str(resp.status_code), [], f"{base} rejected the key (HTTP {resp.status_code})."
+    if resp.status_code == 404:
+        return "404", [], f"{base} has no /models route (HTTP 404)."
+    return str(resp.status_code), [], f"{base} answered HTTP {resp.status_code}: {resp.text[:160]}"
+
+
+async def list_models(base="", key="", target="text"):
+    """(ok, names, note) for the settings page's model picker.
+
+    `base` and `key` come from the form, so an address you have typed but not saved can be
+    listed. A blank base falls back to the live one for `target`, and a blank or masked key to
+    the live key — the mask never has to be decoded in the browser.
+
+    Only real successes are `ok`. A server that cannot enumerate still leaves the field
+    typeable; failing here must not block a save.
+    """
+    base = (base or "").strip()
+    if not base:
+        base = IMAGE_BASE_URL if target == "image" else BASE_URL
+    if not key or key == settings.MASK:
+        key = API_KEY
+    status, names, note = await _fetch_models(base, key)
+    return status == "ok", names, note
+
+
 async def probe_text() -> tuple:
     """(ok, note) for the configured text endpoint.
 
@@ -589,28 +657,14 @@ async def probe_text() -> tuple:
     """
     if not MODEL:
         return False, "No model name is set."
-    try:
-        async with httpx.AsyncClient(timeout=12) as client:
-            resp = await client.get(f"{BASE_URL}/models", headers=headers())
-    except httpx.TransportError as exc:
-        return False, f"Could not reach {BASE_URL} ({exc.__class__.__name__})."
-    if resp.status_code == 200:
-        try:
-            listed = resp.json().get("data") or []
-        except (json.JSONDecodeError, ValueError):
-            listed = []
-        if listed:
-            names = ", ".join(str(m.get("id")) for m in listed[:6] if isinstance(m, dict))
-            return True, f"Reached {BASE_URL}. It offers: {names or 'unnamed models'}."
-        return True, f"Reached {BASE_URL} and got a model list back."
-    if resp.status_code in (401, 403):
-        return False, f"{BASE_URL} rejected the key (HTTP {resp.status_code})."
-    if resp.status_code == 404:
-        return True, (
-            f"Reached {BASE_URL}, but it has no /models route (HTTP 404). That can be normal — "
-            "try a turn before assuming it is wrong."
-        )
-    return False, f"{BASE_URL} answered HTTP {resp.status_code}: {resp.text[:160]}"
+    status, names, note = await _fetch_models(BASE_URL, API_KEY)
+    if status == "ok":
+        return True, f"Reached {BASE_URL}. It offers: {', '.join(names[:6])}."
+    if status == "empty":
+        return True, note
+    if status == "404":
+        return True, note + " That can be normal — try a turn before assuming it is wrong."
+    return False, note
 
 
 async def probe_image() -> tuple:

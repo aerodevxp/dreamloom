@@ -104,6 +104,12 @@ GROUPS = [
     ),
 ]
 
+# The two model fields are the only ones a server can answer for itself, so they get a picker
+# instead of a bare box. Each draws its list from its own base URL; both sign the call with the
+# text key, because the image server is normally the same host and the same credentials.
+MODEL_SOURCES = {"LLM_MODEL": "LLM_BASE_URL", "IMAGE_MODEL": "IMAGE_BASE_URL"}
+MODEL_KEY = "LLM_API_KEY"
+
 _cache = None
 
 
@@ -172,7 +178,12 @@ def source(key):
 
 
 def groups():
-    """SPEC laid out for the page, secrets masked and each field carrying its provenance."""
+    """SPEC laid out for the page, secrets masked and each field carrying its provenance.
+
+    `model` marks the two fields a picker can fill, and carries the ids of the base URL and
+    key inputs it needs: the browser cannot know the mapping, and spelling the key names out
+    in the template would put the same knowledge in two places.
+    """
     out = []
     for title, blurb, keys in GROUPS:
         fields = []
@@ -189,6 +200,9 @@ def groups():
                     "help": help_text,
                     "default": _default,
                     "source": source(key),
+                    "model": key in MODEL_SOURCES,
+                    "base_key": MODEL_SOURCES.get(key, ""),
+                    "key_key": MODEL_KEY if key in MODEL_SOURCES else "",
                     # The mask goes in the box so the eye sees "something is set" without the
                     # secret being readable; posting it back unchanged means "leave it alone".
                     "shown": MASK if (kind == SECRET and stored) else ("" if kind == SECRET else live),

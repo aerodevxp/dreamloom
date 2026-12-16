@@ -770,6 +770,24 @@ def remove_scene_thumb(world_id: int, timeline_id: int, scene_id: int):
 # ---------- settings ----------
 
 
+@app.get("/settings/models")
+async def settings_models(base: str = "", key: str = "", target: str = "text"):
+    """The model list one endpoint offers, as JSON for the settings picker.
+
+    `base` and `key` arrive from the form, so an address you have typed but not saved can be
+    listed — otherwise you would have to save a guess before you could check it. A blank base
+    falls back to the stored one for `target`, and a blank or masked key to the stored key, so
+    the browser never has to hold the real secret.
+
+    Always 200 with a `note`, even when listing fails: the field stays typeable and the page
+    only has one response shape to handle.
+    """
+    if target not in ("text", "image"):
+        target = "text"
+    ok, models, note = await llm.list_models(base, key, target)
+    return JSONResponse({"ok": ok, "models": models, "note": note[:300]})
+
+
 @app.get("/settings")
 def settings_page(
     request: Request,

@@ -23,13 +23,27 @@
       <p class="muted tiny">{{ group.blurb }}</p>
       {% for f in group.fields %}
         <div class="field source-{{ f.source }}">
-          <label for="set-{{ f.key }}">{{ f.key }}</label>
-          {% if f.kind == 'secret' %}
-            <input id="set-{{ f.key }}" name="{{ f.key }}" type="password" autocomplete="new-password"
-                   value="{{ f.shown }}" placeholder="{{ 'leave to keep' if f.configured else 'not set' }}">
-          {% else %}
+          {% if f.model %}
+            <div class="field-head">
+              <label for="set-{{ f.key }}">{{ f.key }}</label>
+              <button type="button" class="ghost pick" data-models="{{ f.key }}"
+                      data-base="{{ f.base_key }}" data-key="{{ f.key_key }}"
+                      data-target="{{ 'image' if f.key == 'IMAGE_MODEL' else 'text' }}">Fetch models</button>
+            </div>
             <input id="set-{{ f.key }}" name="{{ f.key }}" value="{{ f.shown }}"
-                   {% if f.kind == 'int' %}inputmode="numeric"{% endif %} autocomplete="off" spellcheck="false">
+                   list="dl-{{ f.key }}" autocomplete="off" spellcheck="false"
+                   placeholder="Name of a model on that server">
+            <datalist id="dl-{{ f.key }}"></datalist>
+            <p class="field-note" id="note-{{ f.key }}" hidden></p>
+          {% else %}
+            <label for="set-{{ f.key }}">{{ f.key }}</label>
+            {% if f.kind == 'secret' %}
+              <input id="set-{{ f.key }}" name="{{ f.key }}" type="password" autocomplete="new-password"
+                     value="{{ f.shown }}" placeholder="{{ 'leave to keep' if f.configured else 'not set' }}">
+            {% else %}
+              <input id="set-{{ f.key }}" name="{{ f.key }}" value="{{ f.shown }}"
+                     {% if f.kind == 'int' %}inputmode="numeric"{% endif %} autocomplete="off" spellcheck="false">
+            {% endif %}
           {% endif %}
           <p class="muted tiny">{{ f.help }}</p>
           <p class="muted tiny">
@@ -68,4 +82,67 @@
     thumbnails: <code>{{ thumb_dir }}</code>. The build is <code>{{ build }}</code>.
   </p>
 </section>
+
+<script>
+/* Fill a model field's datalist from the server it points at.
+
+   The address and key are read out of the sibling boxes, so an unsaved server can be listed
+   without saving first — that is the whole point, since the right address is usually the thing
+   being worked out. A blank or masked key means "the stored one" and is resolved server-side.
+
+   The input keeps its value either way: a model the server does not enumerate is still typeable,
+   and a failed listing only fills the note. Only a blank box is auto-filled, so fetching never
+   overwrites a name already chosen. */
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-models]");
+  if (!btn) return;
+
+  const key = btn.dataset.models;
+  const input = document.getElementById("set-" + key);
+  const list = document.getElementById("dl-" + key);
+  const note = document.getElementById("note-" + key);
+  const base = document.getElementById("set-" + btn.dataset.base);
+  const secret = document.getElementById("set-" + btn.dataset.key);
+  if (!input || !list || !note) return;
+
+  const url = new URL("/settings/models", location.origin);
+  url.searchParams.set("target", btn.dataset.target);
+  if (base) url.searchParams.set("base", base.value);
+  if (secret) url.searchParams.set("key", secret.value);
+
+  btn.disabled = true;
+  note.hidden = false;
+  note.className = "field-note muted";
+  note.textContent = "Asking the server…";
+
+  try {
+    const r = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+    const d = await r.json();
+    list.replaceChildren();
+    for (const name of d.models) {
+      const option = document.createElement("option");
+      option.value = name;
+      list.append(option);
+    }
+    if (d.ok) {
+      const n = d.models.length;
+      note.className = "field-note ok";
+      note.textContent = n + " model" + (n === 1 ? "" : "s") +
+        " listed — click the box to pick one, or keep typing.";
+      if (!input.value && n) input.value = d.models[0];
+      /* Focus opens the datalist in browsers that support it, and puts the caret in the
+         field either way so a name can be filtered by typing instead. */
+      input.focus();
+    } else {
+      note.className = "field-note error";
+      note.textContent = d.note || "Could not list models on that server.";
+    }
+  } catch (err) {
+    note.className = "field-note error";
+    note.textContent = "Could not list models: " + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+</script>
 {% endblock %}
