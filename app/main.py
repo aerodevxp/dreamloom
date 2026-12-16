@@ -133,7 +133,7 @@ def current_user():
 
 
 def current_password():
-    return settings.value("APP_PASSWORD") or "changeme"
+    return (settings.value("APP_PASSWORD") or "changeme").strip() or "changeme"
 
 
 def _realm():
@@ -349,6 +349,29 @@ def running_import(conn, world_id):
             (world_id,),
         )
     )
+
+
+def open_draft(conn, world_id):
+    """The newest finished extraction nobody has committed yet.
+
+    The preview lives at a job id, so it survives a refresh on its own — but only if you can
+    still get to it. Without this, walking back to the world (or the nav) stranded the reviewed
+    rows at a URL you had to remember.
+
+    Newest-first alone is not enough: commit one preview, extract and abandon a second, then
+    extract a third and the pointer is on the third while the second is still open. So every
+    candidate is checked and a committed one is skipped rather than returned. A job drops out
+    the moment `import_commit` marks it, so a stale preview never shadows a fresh one.
+    """
+    for job in db.done_drafts(conn, world_id):
+        try:
+            payload = json.loads(job["payload"] or "{}")
+        except json.JSONDecodeError:
+            continue
+        if payload.get("committed") or not payload.get("entries"):
+            continue
+        return job
+    return None
 
 
 def make_lookup(world_id):
@@ -707,7 +730,7 @@ def preset_edit(request: Request, preset_id: int, saved: int = 0, error: str = "
     thing the page is for, and buttons work from the keyboard.
     """
     with db.session() as conn:
-        preset = preset_or_404(conn, preset_id, )
+        preset = preset_or_404(conn, preset_id)
         found = presets.all_of(conn)
         active = presets.default(conn)
         rows = presets.sections(conn, preset_id)
@@ -1314,10 +1337,16 @@ async def import_world(
 
 @app.get("/worlds/{world_id}/import")
 def import_page(request: Request, world_id: int):
+    """The source editor, plus a pointer back to any finished preview.
+
+    The preview is a separate URL that survives a refresh; this card is what makes it findable
+    again after you have wandered off, without taking the editor away from you.
+    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         job = running_import(conn, world_id)
-    return import_page_ctx(request, world, drafts=None, error=None, job=job)
+        draft = open_draft(conn, world_id)
+    return import_page_ctx(request, world, drafts=None, error=None, job=job, draft=draft)
 
 
 @app.post("/worlds/{world_id}/import/source")
@@ -1421,24 +1450,44 @@ async def job_stream(job_id: int, cursor: int = 0):
 
 @app.get("/worlds/{world_id}/import/draft/{job_id}")
 def draft_page(request: Request, world_id: int, job_id: int):
+    """The reviewed preview. Stable at its job id, so a refresh or a bookmark lands here again.
+
+    A committed job still renders — the rows are worth re-reading — but the page says so, since
+    committing twice writes a second copy of every entry.
+    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         job = job_or_404(conn, job_id)
 
-    if job["world_id"] != world_id:
+    if job["world_id"] != world_id or job["kind"] not in ("text", "card"):
         raise HTTPException(404)
     if job["status"] != "done":
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
-    return import_page_ctx(request, world, drafts=json.loads(job["payload"]), error=None)
+    try:
+        drafts = json.loads(job["payload"] or "{}")
+    except json.JSONDecodeError:
+        drafts = {}
+    if not drafts.get("entries"):
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+    committed = bool(drafts.pop("committed", False))
+    return import_page_ctx(
+        request, world, drafts=drafts, error=None, draft_job=job_id, committed=committed
+    )
 
 
 @app.post("/worlds/{world_id}/import/commit")
-async def import_commit(request: Request, world_id: int):
+async def import_commit(request: Request, world_id: int, job_id: int = Form(0)):
     """Write the reviewed entries, then hand cleanup to a job.
 
     Each row posts a `kind_N` and the typed columns for that row's kind. Only the kind's own
     columns are read, so a location cannot gain a personality from a stray form key.
+
+    The originating job is marked committed in the same transaction as the writes, so the
+    world's import page stops offering it the moment the rows exist. The mark is only set once
+    something was actually written: dropping every row and committing writes nothing, and the
+    preview should still be there when you come back to it.
     """
     try:
         count = int(request.query_params.get("count", 0))
@@ -1485,18 +1534,21 @@ async def import_commit(request: Request, world_id: int):
             })
         written = set(db.add_entities(conn, world_id, entries)) if entries else set()
 
+        if job_id and written:
+            db.mark_committed(conn, job_id, world_id)
+
     if not written:
         return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
     try:
         with db.session() as conn:
-            job_id = db.create_job(conn, world_id, "cleanup", len(written))
-        spawn(run_cleanup(job_id, world_id, written))
+            clean_id = db.create_job(conn, world_id, "cleanup", len(written))
+        spawn(run_cleanup(clean_id, world_id, written))
     except Exception:
         log.exception("could not queue cleanup for world %s", world_id)
         return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
-    return RedirectResponse(f"/worlds/{world_id}/cleanup/{job_id}", status_code=303)
+    return RedirectResponse(f"/worlds/{world_id}/cleanup/{clean_id}", status_code=303)
 
 
 @app.get("/worlds/{world_id}/cleanup/{job_id}")
@@ -1822,6 +1874,7 @@ def world_detail(
             p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
         ]
         extras = presets.extras(conn, "world", world_id)
+        draft = open_draft(conn, world_id)
         if cleanup:
             record = db.get_job(conn, cleanup)
             if record and record["world_id"] == world_id and record["kind"] == "cleanup":
@@ -1860,6 +1913,7 @@ def world_detail(
         preset_source=preset_source,
         presets=available,
         extras=extras,
+        draft=draft,
     )
 
 

@@ -49,6 +49,14 @@
   </ul>
 </section>
 
+{% if draft %}
+<section class="card">
+  <h2>Uncommitted import preview</h2>
+  <p class="muted tiny">Job #{{ draft.id }} finished extracting and is waiting to be committed or thrown away. Nothing in it has touched the world yet, and it is kept for a fortnight.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/import/draft/{{ draft.id }}">Open the preview</a> <a class="button ghost" href="/worlds/{{ world.id }}/import">Import source</a></p>
+</section>
+{% endif %}
+
 <section class="card">
   <h2>Add entity</h2>
   <p class="muted tiny">Each kind gets its own editor. <strong>npc</strong> is the cast — the only kind offered in the scene picker — and it is the one with a <code>look</code>, which is what thumbnails read.</p>

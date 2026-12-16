@@ -4,6 +4,14 @@
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
+{% if draft %}
+<section class="card">
+  <h2>A reviewed preview is waiting</h2>
+  <p class="muted">Job #{{ draft.id }} finished extracting and has not been committed to the world. Nothing is lost by leaving — the preview lives at its own address, so a refresh, a bookmark or a trip to another page all come back to it. It is kept for a fortnight.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/import/draft/{{ draft.id }}">Open the preview</a></p>
+</section>
+{% endif %}
+
 {% if job %}
 <section class="card">
   <h2>Extraction running</h2>
@@ -44,12 +52,21 @@
 {% if drafts.truncated %}
   <p class="error">Source exceeded the chunk cap: extracted {{ drafts.chunks_used }} chunk{{ '' if drafts.chunks_used == 1 else 's' }} and skipped the rest. Raise IMPORT_MAX_CHUNKS or extract the remainder separately.</p>
 {% endif %}
+
+{% if draft_job %}
+<p class="muted tiny">Preview from job #{{ draft_job|e }} · kept for a fortnight · <a href="/worlds/{{ world.id }}/import">back to the source</a> · this address survives a refresh and can be bookmarked.</p>
+{% endif %}
+{% if committed %}
+  <p class="ok">This preview was already committed. Submitting again writes a second copy of every entry below — the post-commit cleanup only ever touches the rows its own commit wrote.</p>
+{% endif %}
+
 <form method="post" action="/worlds/{{ world.id }}/import/commit" id="commit">
   <input type="hidden" name="count" value="{{ drafts.entries|length }}">
+  {% if draft_job %}<input type="hidden" name="job_id" value="{{ draft_job }}">{% endif %}
 
   <section class="card commit-top">
     <div class="actions">
-      <button class="commit-btn">Commit to world</button>
+      <button class="commit-btn">{{ 'Commit again' if committed else 'Commit to world' }}</button>
       <a class="button ghost" href="/worlds/{{ world.id }}">Cancel</a>
     </div>
     <p class="muted tiny">{{ drafts.entries|length }} entr{{ 'y' if drafts.entries|length == 1 else 'ies' }} ready. Committing writes them and then runs the cleanup in the background — the write is committed first, so a cleanup that fails cannot cost you the import. Names that are forms of each other are merged with their text combined and empty bodies are dropped; both only ever touch what this commit writes.</p>
@@ -104,7 +121,7 @@
       </tr>
     {% endfor %}
     </table>
-    <button class="commit-btn">Commit to world</button>
+    <button class="commit-btn">{{ 'Commit again' if committed else 'Commit to world' }}</button>
   </section>
 </form>
 

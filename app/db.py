@@ -23,6 +23,14 @@ KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
 # was the first scene's name too, so the timeline and its only scene were both "Opening".
 FIRST_TIMELINE = "Timeline1"
 
+# How long a job row outlives its usefulness. Ordinary rows are noise after two days, but a
+# finished extraction still holds a reviewed preview nobody has committed, so those are kept
+# far longer — the preview URL is job-id based and is meant to survive a refresh or a
+# bookmark. An orphaned row still dies with its world through the cascade.
+JOB_DAYS = 2
+DRAFT_DAYS = 14
+DRAFT_KINDS = ("text", "card")
+
 # Fragments that only ever appear in a `repr`, never in a name a person typed. See the long
 # note on clean_title() for why both shapes have to be listed.
 BROKEN_TITLE = (
@@ -587,7 +595,11 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_extra_scope ON preset_extra(scope, owner_id)")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
                      "WHERE status = 'running'")
-        conn.execute("DELETE FROM job WHERE created < datetime('now', '-2 days')")
+        conn.execute(
+            f"DELETE FROM job WHERE created < datetime('now', '-{JOB_DAYS} days') "
+            f"AND (kind NOT IN {DRAFT_KINDS} "
+            f"OR created < datetime('now', '-{DRAFT_DAYS} days'))"
+        )
 
     _rebuild_message()
 
@@ -910,6 +922,40 @@ def create_job(conn, world_id, kind, total, payload=None, timeline_id=None, scen
 
 def get_job(conn, job_id):
     return one(conn.execute("SELECT * FROM job WHERE id = ?", (job_id,)))
+
+
+def done_drafts(conn, world_id, limit=5):
+    """Finished extractions, newest first, for the resume pointer.
+
+    More than one is fetched because the newest is not necessarily the interesting one: commit
+    a preview, extract and abandon another, then extract again and the newest job is a fresh
+    banner while the abandoned one is still open. The caller walks back past its own marks.
+    """
+    return rows(
+        conn.execute(
+            "SELECT * FROM job WHERE world_id = ? AND kind IN ('text', 'card') "
+            "AND status = 'done' ORDER BY id DESC LIMIT ?",
+            (world_id, limit),
+        )
+    )
+
+
+def mark_committed(conn, job_id, world_id):
+    """Flag a finished extraction as written. Same transaction as the rows it describes."""
+    row = one(
+        conn.execute(
+            "SELECT payload FROM job WHERE id = ? AND world_id = ?", (job_id, world_id)
+        )
+    )
+    if row is None:
+        return False
+    try:
+        payload = json.loads(row["payload"] or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    payload["committed"] = True
+    conn.execute("UPDATE job SET payload = ? WHERE id = ?", (json.dumps(payload), job_id))
+    return True
 
 
 def pending_chat(conn, scene_id):
