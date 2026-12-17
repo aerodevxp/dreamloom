@@ -1312,6 +1312,21 @@ def start_chat(world_id, timeline_id, scene_id):
     return job_id
 
 
+def resume_chat(world_id, timeline_id, scene_id):
+    """Start a turn, or hand back the one already running.
+
+    Two sends in a row are one turn: the second would only be a second assistant message
+    answering half a transcript, so it re-attaches to the job that is already streaming and the
+    page follows that instead.
+    """
+    job_id = start_chat(world_id, timeline_id, scene_id)
+    if job_id is None:
+        with db.session() as conn:
+            running = db.pending_chat(conn, scene_id)
+        job_id = running["id"] if running else None
+    return job_id
+
+
 def scene_url(world_id, timeline_id, scene_id, job_id=None):
     url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
     return f"{url}?job={job_id}" if job_id else url
@@ -2255,6 +2270,50 @@ def update_world(
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
+@app.get("/worlds/{world_id}/prompt")
+def prompt_page(request: Request, world_id: int, saved: int = 0):
+    """How this world's prompt is assembled, and the one thing that replaces it wholesale.
+
+    Read-only for the preset itself — its sections are edited on the preset — because the parts
+    that belong to this page are the local ones: which preset is in force, what is appended
+    above the contract, and the raw override that stands in for all of it.
+    """
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        preset, preset_source = presets.resolve(conn, world)
+        sections = presets.sections(conn, preset["id"]) if preset else presets.builtin_sections()
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
+        extras = presets.extras(conn, "world", world_id)
+    return page(
+        request,
+        "prompt.html",
+        world=world,
+        preset=preset,
+        preset_source=preset_source,
+        sections=sections,
+        extras=extras,
+        presets=available,
+        saved=saved,
+    )
+
+
+@app.post("/worlds/{world_id}/prompt")
+def save_prompt(
+    world_id: int, use_raw_prompt: str = Form(""), raw_prompt: str = Form("")
+):
+    """Store the raw override. An unticked box clears the flag but keeps the text, so the typed
+    prompt is still there if the world ever goes back to it."""
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        conn.execute(
+            "UPDATE world SET use_raw_prompt = ?, raw_prompt = ? WHERE id = ?",
+            (1 if use_raw_prompt else 0, raw_prompt, world_id),
+        )
+    return RedirectResponse(f"/worlds/{world_id}/prompt?saved=1", status_code=303)
+
+
 @app.post("/worlds/{world_id}/preset")
 def assign_world_preset(world_id: int, preset_id: str = Form("")):
     """Point the world at a preset, or back at the app default with an empty value."""
@@ -2460,6 +2519,281 @@ def timeline_view(
 
 
 # ---------- scenes ----------
+
+
+@app.get("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}")
+def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int):
+    """The scene itself: its transcript, its state, and everything needed to steer it.
+
+    The whole page comes off the row on every load, `pending` included — so a turn that is
+    still streaming re-attaches to its own message after a refresh instead of starting a
+    second reply, and a turn that failed shows the error it failed with.
+
+    `thumb_action` and `thumb_ai` are handed over rather than set in the template: the drawer
+    includes `_thumb.html`, which reads both, and a `{% set %}` inside the include could not
+    put them there.
+    """
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        timeline = timeline_or_404(conn, world_id, timeline_id)
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        messages = db.rows(
+            conn.execute(
+                "SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,)
+            )
+        )
+        cast = db.cast(conn, world_id)
+        colors = db.cast_colors(conn, world_id, scene.get("player") or "")
+        entities = db.entities(conn, world_id)
+        preset, preset_source = presets.resolve(conn, world, timeline, scene)
+        available = [
+            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
+        ]
+        extras = presets.effective_extras(conn, world_id, timeline_id, scene_id)
+        pending = db.pending_chat(conn, scene_id)
+    label_timeline(timeline)
+    label_scene(scene)
+    return page(
+        request,
+        "chat.html",
+        world=world,
+        timeline=timeline,
+        scene=scene,
+        messages=messages,
+        cast=cast,
+        colors=colors,
+        entities=entities,
+        preset=preset,
+        preset_source=preset_source,
+        presets=available,
+        extras=extras,
+        pending=pending,
+        error=None,
+        thumb_error="",
+        thumb_job=0,
+        thumb_ai=llm.can_image(),
+        thumb_action=f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/thumb",
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/message")
+def post_message(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    content: str = Form(""),
+    action: str = Form("send"),
+):
+    """Take the player's turn, and by default answer it.
+
+    An empty box with Send is a request for a reply on its own, so the two are decided apart:
+    `content` writes a message only when there is one, and `action` decides whether a turn
+    follows. "Add without generating" saves and stops.
+    """
+    text = content.strip()
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        if text:
+            db.add_message(conn, scene_id, "user", text)
+
+    if action == "add":
+        return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+    return RedirectResponse(
+        scene_url(world_id, timeline_id, scene_id, resume_chat(world_id, timeline_id, scene_id)),
+        status_code=303,
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/rewind")
+def rewind_scene(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    message_id: int = Form(0),
+    resume: int = Form(0),
+    keep: int = Form(0),
+):
+    """Drop a scene's tail and, on the retry button, take the turn again.
+
+    `keep` spares the clicked message and cuts only what sits behind it, so a retry can never
+    eat the beat it was pressed on; "cut to here" sends neither and takes that one too. The
+    summary goes with the tail, because it described a future that no longer exists — the next
+    finished turn writes a new one.
+    """
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        removed = db.rewind(conn, scene_id, message_id, keep=bool(keep))
+        db.set_summary(conn, scene_id, "")
+    log.info("scene %s rewound at message %s (kept=%s, removed %d)",
+             scene_id, message_id, bool(keep), removed)
+
+    if not resume:
+        return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+    return RedirectResponse(
+        scene_url(world_id, timeline_id, scene_id, resume_chat(world_id, timeline_id, scene_id)),
+        status_code=303,
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/branch")
+def branch_scene(
+    world_id: int, timeline_id: int, scene_id: int, message_id: int = Form(0)
+):
+    """Fork a new timeline here, carrying everything up to this beat.
+
+    A `message_id` of 0 is the whole-scene button and keeps every message; from a beat it
+    keeps that one out, which is the same "up to here" cut the rewind buttons use.
+    """
+    with db.session() as conn:
+        timeline = timeline_or_404(conn, world_id, timeline_id)
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        new_timeline, new_scene = db.branch_timeline_from_scene(
+            conn, world_id, timeline, scene, message_id or None
+        )
+    log.info("scene %s branched into timeline %s scene %s", scene_id, new_timeline, new_scene)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{new_timeline}/scenes/{new_scene}", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/mode")
+async def set_scene_mode(
+    request: Request,
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    mode: str = Form("narrator"),
+    player: str = Form(""),
+):
+    """Switch who the player speaks for, and repaint what they have already typed.
+
+    The picker is a fetch, so this answers with JSON: the mode, the name, the colour for it and
+    the player's own past messages re-parsed under the new attribution. Without the re-parse a
+    message typed while narrating would keep reading as narration after the switch. A plain
+    form post still works — it gets a redirect and a reload instead.
+    """
+    mode = db.normalize_mode(mode)
+    player = player.strip() if mode == "character" else ""
+
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        conn.execute(
+            "UPDATE scene SET mode = ?, player = ? WHERE id = ?", (mode, player, scene_id)
+        )
+        cast = db.cast(conn, world_id)
+        tint = db.color_for(conn, world_id, player) if player else ""
+        mine = db.rows(
+            conn.execute(
+                "SELECT id, content FROM message WHERE scene_id = ? AND role = 'user' "
+                "ORDER BY id",
+                (scene_id,),
+            )
+        )
+
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        return JSONResponse(
+            {
+                "mode": mode,
+                "player": player,
+                "tint": tint,
+                "user_beats": {
+                    str(row["id"]): speech.parse_message(row["content"], cast, player)
+                    for row in mine
+                },
+            }
+        )
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/when")
+def set_scene_when(
+    world_id: int, timeline_id: int, scene_id: int, when: str = Form("")
+):
+    """Rewrite the timeframe. The clock and the opening stamp follow it onto its own day, so
+    the two grains cannot be left disagreeing."""
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        db.set_scene_when(conn, scene_id, when)
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/opened")
+def set_scene_opened(
+    world_id: int, timeline_id: int, scene_id: int, opened: str = Form("")
+):
+    """Rewrite the fixed opening stamp, dragging the timeframe's year with it if they split."""
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        db.set_scene_opened(conn, scene_id, opened)
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/brief")
+def set_scene_brief(
+    world_id: int, timeline_id: int, scene_id: int, brief: str = Form("")
+):
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        db.set_scene_brief(conn, scene_id, brief)
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/state")
+def set_scene_state(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    location: str = Form(""),
+    time: str = Form(""),
+    agenda: str = Form(""),
+):
+    """Save the state by hand, which also claims the agenda.
+
+    An agenda the player typed is not an invented spoiler, so `agenda_ai` drops to 0 and the
+    page stops blurring it.
+    """
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        db.set_state(conn, scene_id, location, time, agenda, agenda_ai=0)
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/length")
+def set_scene_length(
+    world_id: int, timeline_id: int, scene_id: int, paragraphs: str = Form("2")
+):
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        db.set_scene_length(conn, scene_id, paragraphs)
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/preset")
+def assign_scene_preset(
+    world_id: int, timeline_id: int, scene_id: int, preset_id: str = Form("")
+):
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        presets.assign(
+            conn, "scene", scene_id, int(preset_id) if preset_id.isdigit() else None
+        )
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/extras")
+def add_scene_extra(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    title: str = Form(""),
+    content: str = Form(""),
+):
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        presets.add_extra(conn, "scene", scene_id, title, content)
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 
 
 @app.get("/worlds/{world_id}/scenes-draft/{job_id}")
