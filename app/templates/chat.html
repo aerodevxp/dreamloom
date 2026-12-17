@@ -478,12 +478,53 @@ if (target) {
 }
 window.scrollTo(0, document.body.scrollHeight);
 
+let closed = false;
+
+function settle() {
+  closed = true;
+  genToast.hidden = true;
+  document.getElementById("send-btn").disabled = false;
+}
+
 function fail(message) {
+  if (closed) return;
+  settle();
   target.replaceChildren();
+  genToast.hidden = false;
   genToast.classList.add("bad");
   genLabel.textContent = "Generation failed: " + (message || "unknown error");
-  document.getElementById("send-btn").disabled = false;
   console.error("[dreamloom] job " + jobId + " failed:", message);
+}
+
+/* The finished page, swapped in place of the stage.
+
+   A reload is what used to happen here, and a reload lands at the top of the document — which
+   reads as being yanked back to the first message at the exact moment the reply arrives. So
+   the page is fetched once instead and only the transcript's own subtree is replaced: the
+   beats become the server's markup (tools, tags and all), the window's scroll is never
+   touched, and the `?job=` is dropped so a later refresh does not re-attach a finished job.
+
+   The stage holds no listeners of its own — everything is delegated from the document — so
+   nothing is lost by replacing it. A fetch or parse that fails still falls back to the reload. */
+async function finish() {
+  if (closed) return;
+  settle();
+  const y = window.scrollY;
+  try {
+    const r = await fetch(location.pathname, { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+    const fresh = doc.querySelector(".stage");
+    const here = document.querySelector(".stage");
+    if (!fresh || !here) throw new Error("no stage to swap");
+    here.replaceWith(fresh);
+    window.scrollTo(0, y);
+    history.replaceState(history.state, "", location.pathname);
+    if (stick) window.scrollTo(0, document.body.scrollHeight);
+  } catch (err) {
+    console.warn("[dreamloom] could not settle the turn in place — reloading", err);
+    location.reload();
+  }
 }
 
 async function probe() {
@@ -491,7 +532,7 @@ async function probe() {
     const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
     const d = await r.json();
     if (d.status === "error") { fail(d.message); return true; }
-    if (d.status === "done") { location.reload(); return true; }
+    if (d.status === "done") { finish(); return true; }
   } catch (err) {
     console.warn("[dreamloom] status probe failed for job " + jobId, err);
   }
@@ -511,7 +552,7 @@ if (jobState === "error") {
 } else {
   const source = new EventSource("/jobs/" + jobId + "/stream");
   source.addEventListener("segments", (e) => paint(JSON.parse(e.data).segments));
-  source.addEventListener("done", () => { source.close(); location.reload(); });
+  source.addEventListener("done", () => { source.close(); finish(); });
   source.addEventListener("error", (e) => {
     if (!e.data) return;
     source.close();
