@@ -29,6 +29,11 @@ the speaker's own prose with nothing said, and everything else is plain narratio
 decided here rather than guessed in the template, and the two are mutually exclusive — a quote
 is never also an action. A block opened by a tool tag has no role at all: it is not a beat of
 story, so it is carried whole, and the quote marks inside it are values rather than speech.
+
+Layer 2's scoring is also reused as a *write*-time repair by `normalize_reply`: a quote the
+paragraph already names exactly once is promoted into a real `[char:Name]` beat before the
+reply is stored, so an attribution the renderer could only infer becomes one the model reads
+back on every later turn.
 """
 
 import html
@@ -535,15 +540,105 @@ def parse_message(text, cast=(), default=""):
     return parse(text, cast)
 
 
+def _segments(text, cast_map):
+    """Split on recognised tags: [(body, tag literal, kind)], unknown tags left in the body.
+
+    The tag literal is kept verbatim rather than canonicalised, so a `[asleep:Wren]` beat
+    survives a repair pass as itself instead of becoming `[char:Wren]`.
+    """
+    found = []
+    pos = 0
+    for match in TAG.finditer(text):
+        kind = kind_of(match.group(0).strip()[1:-1], cast_map)
+        if kind is None:
+            continue
+        found.append((text[pos:match.start()], match.group(0).strip(), kind))
+        pos = match.end()
+    found.append((text[pos:], "", None))
+    return found
+
+
+def _promote_body(body, cast_map):
+    """Rewrite one narrator run with its attributable quotes lifted into `[char:Name]` beats.
+
+    Returns None when nothing in the run could be attributed, so the caller can leave the
+    original text — and its surrounding whitespace — exactly as it was.
+
+    Only the score's own verdict counts here; there is no fallback to the last speaker or to
+    the scene's player, because those are display conveniences and promoting on them would
+    write a guess into storage. Narration between the lifted beats keeps its own `[narrator]`
+    tag, so a sentence introducing a line stays plain description rather than becoming an
+    aside inside the speaker's beat.
+    """
+    spans = _spans(body)
+    if not spans:
+        return None
+
+    runs = []
+    pos = 0
+    for start, end, kind in spans:
+        name = _attribute(body, spans, start, end, cast_map)
+        if not name:
+            continue
+        before = body[pos:start].strip()
+        if before:
+            runs.append(f"[narrator]\n{before}")
+        quote = body[start:end].strip()
+        if kind == "dash":
+            quote = "— " + DASH_LEAD.sub("", quote).strip()
+        runs.append(f"[char:{name}]\n{quote}")
+        pos = end
+
+    if not runs:
+        return None
+    tail = body[pos:].strip()
+    if tail:
+        runs.append(f"[narrator]\n{tail}")
+    return "\n\n".join(runs)
+
+
+def _promote_quotes(text, cast_map):
+    parts = []
+    for body, tag, kind in _segments(text, cast_map):
+        promoted = None
+        if kind is not None and kind[0] == "narrator":
+            promoted = _promote_body(body, cast_map)
+        if promoted is None:
+            if tag:
+                parts.append(tag)
+            parts.append(body)
+        else:
+            # The run carries its own tags now; the narrator tag that opened it is redundant.
+            parts.append("\n" + promoted + "\n")
+    return "".join(parts)
+
+
 def normalize_reply(text: str, cast=()) -> str:
-    """Make the opening speaker explicit before the reply is stored."""
+    """Make every speaker explicit before the reply is stored.
+
+    Two passes, both narrow. The first only ever pins the opening beat: a reply that starts on
+    prose with no tag is narration, and is stamped as such rather than left to the renderer's
+    fallback. The second lifts a quoted line into its own `[char:Name]` beat wherever the
+    paragraph already names exactly one cast member close enough to be certain — `_attribute`'s
+    own score decides, and a quote nothing names is left inline.
+
+    The point is that attribution stops being a display-time guess. A forgotten tag used to
+    cost the beat its speaker on screen *and* on every later turn, because the stored prose is
+    what the model reads back. Promoting it fixes both at once: the beat renders attributed,
+    and the transcript handed over next turn already carries the tag.
+    """
     text = (text or "").replace("\r\n", "\n").lstrip("\n")
     if not text:
         return text
+
+    cast_map = _cast_map(cast)
     head = TAG.match(text)
-    if head and kind_of(head.group(0).strip()[1:-1], _cast_map(cast)):
+    if not (head and kind_of(head.group(0).strip()[1:-1], cast_map)):
+        text = "[narrator]\n" + text
+
+    if not cast_map:
         return text
-    return "[narrator]\n" + text
+    return _promote_quotes(text, cast_map)
 
 
 def cast_of(entities) -> list:

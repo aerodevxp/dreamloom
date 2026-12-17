@@ -521,11 +521,29 @@ def entries_block(rows, budget):
 
 
 def speaker_directive(cast, scene, free_turn=True):
+    """The tag grammar, and the one rule that keeps attribution from being lost.
+
+    The failure this guards is a reply whose speakers are named only in the prose — “Get
+    back,” Raph said — with the quote itself carrying no tag. The name is right there and a
+    reader has no trouble, but nothing in the markup says who spoke, so the beat is read as
+    unattributed narration and arrives at the next turn that way too.
+
+    So the rule is stated as an obligation rather than an option, with the tag as the thing
+    that carries attribution and the prose name demoted to a supplement. The exceptions are
+    made narrow and one-sided: a speaker carrying straight on may keep one tag, and re-tagging
+    is always allowed, so the safe move is never the wrong one. Narration is the mirror case
+    and is told to stay under a single tag, or the model starts re-tagging description instead.
+
+    `speech.normalize_reply` repairs what still slips through on the way in, so this paragraph
+    is the first line of defence rather than the only one.
+    """
     names = [c.strip() for c in cast or () if c and c.strip()]
     if not names:
         return ""
     text = (
-        "Speaker tags — how every beat is attributed.\n\n"
+        "Speaker tags — how every beat is attributed. The tag is what carries the "
+        "attribution: a quote without one has no speaker when the reply is read, and reaches "
+        "the next turn that way. This is a rule, not a habit.\n\n"
         "Begin every beat on a new line, with its tag first and nothing before it:\n\n"
         "[narrator]\n"
         "The yard is empty. A shutter bangs somewhere above.\n\n"
@@ -534,14 +552,21 @@ def speaker_directive(cast, scene, free_turn=True):
         "Use [narrator] for description, environment, action, and any line that is not spoken "
         "by one character. Use [char:Name] for a line that character speaks or performs, with "
         "the name exactly as listed. Use [asleep:Name] for a beat about a character who is "
-        "asleep. One tag per beat: keep a continuous run of narration, or a continuous run of a "
-        "single speaker — however many paragraphs it runs to — under one tag instead of "
-        "re-tagging each line. Never put a tag mid-line, never nest tags, and never tag anyone "
-        f"outside this list: {', '.join(names)}.\n\n"
-        "Do not lean on tags alone to make dialogue attributable. Inside a [narrator] beat, "
-        "put a dialogue tag carrying the speaker's name against the quote — “Get back,” Raph "
-        "said — or open the line on a dash under a [char:Name] beat. A quote with no name "
-        "anywhere near it is read as narration and loses its speaker, so name them."
+        "asleep.\n\n"
+        "EVERY RUN OF SPEECH BY ONE OF THESE CHARACTERS GETS ITS OWN [char:Name] BEAT, however "
+        "short it is. A line, a half-line, a single word: if one of them says it, it opens with "
+        "their tag. Naming them in the prose as well is good — “Get back,” Raph said — but the "
+        "prose name never stands in for the tag. Three of them trading lines is three tags, one "
+        "per run, not one tag and two bare quotes.\n"
+        "The single exception is the same speaker carrying straight on without interruption. "
+        "Even then a second tag on the next line is never wrong, so re-tag rather than assume. "
+        "A continuous run of narration is the mirror case: it stays under one [narrator] tag, "
+        "with no re-tagging between sentences.\n"
+        "Never put a tag mid-line, never nest tags, and never tag anyone outside this list: "
+        f"{', '.join(names)}.\n\n"
+        "Before you move on from a beat, check each quote in it: is the name in the tag, or in "
+        "the prose pressed right against the quote? If it is in neither, the beat is wrong — go "
+        "back and add the tag."
     )
     if normalize_mode(scene.get("mode")) == "character":
         who = (scene.get("player") or "").strip()
