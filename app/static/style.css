@@ -345,20 +345,82 @@ button.danger {
 
 /* ---------- entry colour ---------- */
 
-/* The colour field on the entity editor: a real colour input, the palette as one-tap swatches,
-   and an opt-out back to the automatic colour. The input stays the only field that submits —
-   the swatches are shortcuts into it — so a shade outside the palette is still one the
-   browser's own picker can give. */
-.color-row { display: flex; align-items: center; gap: 0.6rem; }
-input[type="color"] {
-  flex: none;
-  width: 3.2rem;
-  height: 2.2rem;
-  padding: 0.15rem;
-  cursor: pointer;
-  background: rgba(6, 3, 12, 0.55);
+/* Three channels rather than the OS colour wheel. A wheel hands back an opaque hex the page
+   has to decode before it can be judged; a channel shows its own number, so "less red" is a
+   value you can see and set. The value that submits is `rgb(r, g, b)` — the numbers on screen
+   are the numbers stored.
+
+   The chip beside the sliders is the shade itself, live, because three numbers are not a
+   colour until they are drawn. It rides the same `--pick` custom property as each track's
+   accent, so nothing here has to be reconstructed from a string. */
+.rgb-pick {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(6, 3, 12, 0.4);
+  transition: opacity 0.2s ease, border-color 0.2s ease;
 }
-input[type="color"]:disabled { opacity: 0.45; cursor: default; }
+.rgb-pick:hover { border-color: var(--line-strong); }
+.rgb-pick.is-off { opacity: 0.45; }
+.rgb-pick.is-off:hover { border-color: var(--line); }
+.rgb-chip {
+  flex: none;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--pick, var(--accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.rgb-sliders { display: grid; gap: 0.15rem; flex: 1; min-width: 0; }
+.rgb-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.rgb-row > span {
+  flex: none;
+  width: 0.7rem;
+  text-align: center;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+/* A range input inherits the shared boxed field look, which is wrong for it: no padding, no
+   border, no fill — only the track. */
+.rgb-row input[type="range"] {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 1.1rem;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+.rgb-row input[type="range"]:focus-visible { box-shadow: none; }
+.rgb-row input[type="range"]:disabled { cursor: default; }
+/* Each track leans toward its own channel, so the row is identifiable before the letter is
+   read, without losing the shade that is actually being built. */
+.rgb-r input[type="range"] { accent-color: color-mix(in srgb, #f87171 78%, var(--pick, var(--accent))); }
+.rgb-g input[type="range"] { accent-color: color-mix(in srgb, #4ade80 78%, var(--pick, var(--accent))); }
+.rgb-b input[type="range"] { accent-color: color-mix(in srgb, #60a5fa 78%, var(--pick, var(--accent))); }
+.rgb-row output {
+  flex: none;
+  width: 2rem;
+  text-align: right;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
 .swatch-picks { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .swatch-pick {
   flex: none;
@@ -1998,6 +2060,13 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   .beat.as-char:has(> .avatar) { grid-template-columns: 2.1rem minmax(0, 1fr); column-gap: 0.5rem; }
   .avatar { width: 1.5rem; height: 1.5rem; }
   .avatar.lg { width: 5rem; height: 5rem; font-size: 1.75rem; }
+
+  /* The channels keep their numbers but give up some width: a 2rem readout and a 2.4rem chip
+     are what a phone cannot spare. */
+  .rgb-pick { gap: 0.55rem; padding: 0.45rem 0.5rem; }
+  .rgb-chip { width: 2rem; height: 2rem; }
+  .rgb-row { gap: 0.4rem; }
+  .rgb-row output { width: 1.7rem; }
 
   /* Send keeps its word for assistive tech and shows an arrow instead; the box is sized as a
      tap target rather than by the hidden text. */

@@ -36,6 +36,10 @@ log = logging.getLogger("uvicorn.error")
 REALM = "Dreamloom"
 
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
+# The picker posts channels, and that is the shape normally seen here. Hex is still read because
+# the palette, the automatic colour and every row stored before the picker changed are hex — a
+# shade already on a row is never rewritten just to match a new control.
+RGB = re.compile(r"rgb\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*\)", re.I)
 
 _realm_serial = 0
 _logout_at = 0.0
@@ -342,18 +346,46 @@ def label_scene(scene):
     return scene
 
 
+def _channel(value, base=10):
+    try:
+        number = int(value, base)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(255, number))
+
+
+def parse_color(value):
+    """Normalise a submitted colour to `rgb(r, g, b)`, or None for "no opinion".
+
+    The picker posts three channels, so that is the shape normally seen here. A `#rrggbb` is
+    still accepted and converted, because the automatic colour, the palette and every row
+    written before the picker changed are hex, and a stored shade is not rewritten just to suit
+    a new control.
+
+    Anything else returns None, which the db layer already reads as *leave it alone* on update
+    and *pick one for me* on insert — so a browser that submits nothing, or a hand-edited junk
+    value, can never blank a colour.
+    """
+    text = (value or "").strip()
+    match = HEX.fullmatch(text)
+    if match:
+        body = text[1:]
+        return "rgb({}, {}, {})".format(*(_channel(body[i:i + 2], 16) for i in (0, 2, 4)))
+    match = RGB.fullmatch(text)
+    if match:
+        return "rgb({}, {}, {})".format(*(_channel(part) for part in match.groups()))
+    return None
+
+
 def resolve_color(conn, world_id, value, auto):
     """The colour to store for an entry.
 
-    `auto` takes the next free shade off the palette. A real `#rrggbb` from the colour input is
-    lowercased and kept. Anything else means "no opinion" and returns None, which the db layer
-    already reads as *leave it alone* on update and *pick one for me* on insert — so a browser
-    that submits nothing, or a hand-edited junk value, can never blank a colour.
+    `auto` takes the next free shade off the palette. Anything the picker submits is normalised
+    by `parse_color` first, so one column holds one shape whatever the browser sends.
     """
     if auto:
         return db.next_color(conn, world_id)
-    value = (value or "").strip()
-    return value.lower() if HEX.fullmatch(value) else None
+    return parse_color(value)
 
 
 def world_timelines(conn, world_id):
@@ -1638,7 +1670,7 @@ def save_source(world_id: int, text: str = Form("")):
 async def import_extract(request: Request, world_id: int):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-        source = world["source_text"]
+        source = world["source_text镇"]
         running = running_import(conn, world_id)
 
     if running:

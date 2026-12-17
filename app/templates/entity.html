@@ -48,13 +48,29 @@
   </p>
 
   {% set held_color = (entity.color if entity else '') or '' %}
-  <label>Colour
-    <span class="color-row">
-      <input type="color" id="entity-color" name="color"
-             value="{{ held_color or '#a78bfa' }}" aria-label="Entry colour">
-      <span class="muted tiny">{% if held_color %}{{ held_color }}{% else %}automatic{% endif %}</span>
-    </span>
-  </label>
+  <p class="tiny-label" id="colour-label">Colour</p>
+  <div class="rgb-pick" id="rgb-pick" role="group" aria-labelledby="colour-label">
+    <span class="rgb-chip" id="rgb-chip" aria-hidden="true"></span>
+    <div class="rgb-sliders">
+      <label class="rgb-row rgb-r">
+        <span aria-hidden="true">R</span>
+        <input type="range" id="rgb-r" min="0" max="255" step="1" aria-label="Red channel">
+        <output id="rgb-r-out" for="rgb-r">—</output>
+      </label>
+      <label class="rgb-row rgb-g">
+        <span aria-hidden="true">G</span>
+        <input type="range" id="rgb-g" min="0" max="255" step="1" aria-label="Green channel">
+        <output id="rgb-g-out" for="rgb-g">—</output>
+      </label>
+      <label class="rgb-row rgb-b">
+        <span aria-hidden="true">B</span>
+        <input type="range" id="rgb-b" min="0" max="255" step="1" aria-label="Blue channel">
+        <output id="rgb-b-out" for="rgb-b">—</output>
+      </label>
+    </div>
+  </div>
+  <input type="hidden" name="color" id="entity-color" value="{{ held_color }}" aria-hidden="true" tabindex="-1">
+  <p class="muted tiny" id="rgb-value"></p>
   <div class="swatch-picks">
     {% for c in palette %}
       <button type="button" class="swatch-pick" data-color="{{ c }}" style="--who: {{ c }}"
@@ -66,10 +82,11 @@
     Let the world pick
   </label>
   <p class="muted tiny">
-    The colour tints this entry's dialogue beats, its avatar ring and its dot in the cast list,
-    keeping two people on stage apart at a glance. Characters are what it is really for — the
-    other kinds just carry it in the entity list. “Let the world pick” takes the next free
-    shade from the palette, and can be reticked at any time to drop a choice you have gone off.
+    Channels are RGB, 0 to 255, and the chip beside them is the shade they make. The colour
+    tints this entry's dialogue beats, its avatar ring and its dot in the cast list, keeping two
+    people on stage apart at a glance. Characters are what it is really for — the other kinds
+    just carry it in the entity list. “Let the world pick” takes the next free shade from the
+    palette, and can be reticked at any time to drop a choice you have gone off.
   </p>
 
   {% for f in spec %}
@@ -124,28 +141,104 @@
 {% endif %}
 
 <script>
-/* The swatches are shortcuts into the colour input, not fields of their own: the input stays
-   the thing that submits, so a shade outside the palette is still reachable through the
-   browser's own picker. Picking a swatch is a choice, so it also clears “let the world pick”. */
+/* The colour control is three RGB channels rather than the OS colour wheel: the value that
+   posts is `rgb(r, g, b)`, so the number a channel shows is the number that is stored and the
+   shade is never re-encoded behind the reader's back. The hidden field is the only thing that
+   submits — the sliders are unnamed — and it is written on every change, so autosave never
+   reads a stale colour.
+
+   The palette swatches stay shortcuts into that same value: each is parsed back to channels,
+   so a tap moves the sliders instead of posting a second kind of colour. Both shapes are
+   accepted server-side, because every row written before this was hex.
+
+   Nothing is committed until the picker is actually touched. An untouched field keeps whatever
+   the row held — empty meaning "automatic" — so seeding the sliders with a neutral shade cannot
+   silently turn a world-chosen colour into a fixed one. */
 const colorInput = document.getElementById("entity-color");
 const autoBox = document.getElementById("entity-auto");
+const picker = document.getElementById("rgb-pick");
+const chip = document.getElementById("rgb-chip");
+const readout = document.getElementById("rgb-value");
 
-for (const chip of document.querySelectorAll(".swatch-pick")) {
-  chip.addEventListener("click", () => {
-    if (!colorInput) return;
-    colorInput.value = chip.dataset.color;
-    if (autoBox) autoBox.checked = false;
-    colorInput.disabled = false;
-    /* A swatch click changes the field without an event on the form, so autosave would never
-       hear about it. The colour input is nudged to say so. */
-    colorInput.dispatchEvent(new Event("input", { bubbles: true }));
+const channels = ["r", "g", "b"].map((key) => ({
+  key,
+  range: document.getElementById("rgb-" + key),
+  out: document.getElementById("rgb-" + key + "-out"),
+}));
+
+let touched = false;
+
+function clamp(n) {
+  return Math.max(0, Math.min(255, Math.round(Number(n) || 0)));
+}
+
+/* Read either shape out of a stored value. Returns null for anything unusable, which is what
+   keeps an "automatic" entry automatic. */
+function parseColor(text) {
+  const raw = (text || "").trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(raw);
+  if (hex) {
+    const body = hex[1].length === 3 ? hex[1].replace(/./g, (c) => c + c) : hex[1];
+    return [0, 2, 4].map((i) => parseInt(body.slice(i, i + 2), 16));
+  }
+  const rgb = /^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/i.exec(raw);
+  if (rgb) return [rgb[1], rgb[2], rgb[3]].map(clamp);
+  return null;
+}
+
+function value() {
+  return "rgb(" + channels.map((c) => clamp(c.range.value)).join(", ") + ")";
+}
+
+function render() {
+  const css = value();
+  const off = !!(autoBox && autoBox.checked);
+
+  picker.style.setProperty("--pick", css);
+  picker.classList.toggle("is-off", off);
+
+  for (const c of channels) {
+    c.out.textContent = c.range.value;
+    c.range.disabled = off;
+  }
+
+  readout.textContent = off
+    ? "automatic — the world picks a free shade"
+    : touched ? css : "pick a shade, or leave it for the world";
+}
+
+/* A slider fires `input` on its own, which autosave already hears, so it only has to write the
+   value. A swatch does not, so it goes through here and nudges the hidden field to say so. */
+function commit() {
+  touched = true;
+  colorInput.value = value();
+  render();
+  colorInput.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+for (const c of channels) {
+  c.range.addEventListener("input", () => {
+    touched = true;
+    colorInput.value = value();
+    render();
   });
 }
 
-if (colorInput && autoBox) {
-  const sync = () => { colorInput.disabled = autoBox.checked; };
-  autoBox.addEventListener("change", sync);
-  sync();
+for (const swatch of document.querySelectorAll(".swatch-pick")) {
+  swatch.addEventListener("click", () => {
+    const rgb = parseColor(swatch.dataset.color);
+    if (!rgb) return;
+    if (autoBox) autoBox.checked = false;
+    channels.forEach((c, i) => { c.range.value = rgb[i]; });
+    commit();
+  });
 }
+
+if (autoBox) autoBox.addEventListener("change", render);
+
+/* Seed from the row, or from a neutral shade when it holds nothing — without committing. */
+const seed = parseColor(colorInput.value) || [167, 139, 250];
+channels.forEach((c, i) => { c.range.value = seed[i]; });
+render();
 </script>
 {% endblock %}

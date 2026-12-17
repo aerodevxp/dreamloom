@@ -93,19 +93,25 @@ MODES = ("narrator", "character")
 THUMB_TABLES = {"world": "world", "timeline": "timeline", "scene": "scene", "entity": "entity"}
 THUMB_COLUMNS = {"entity": ("avatar", "avatar_prompt")}
 
+# Stored as `rgb(r, g, b)`, which is exactly what the entity colour picker submits, so a palette
+# pick and a hand-mixed shade are the same kind of value in the same column. The strings are
+# only ever read back into CSS, so hex would render identically — it just would not compare
+# equal to a picked value, and the "next free colour" scan below is a string comparison, not a
+# colour-space one. (`main.parse_color` still accepts hex and normalises it, so nothing written
+# before the picker changed has to be rewritten.)
 PALETTE = [
-    "#a78bfa",
-    "#7fd1ae",
-    "#f2a65a",
-    "#6fb6f2",
-    "#e88fb4",
-    "#c3d95c",
-    "#9f8ce0",
-    "#5fc9c0",
-    "#f08f7a",
-    "#8fc7e8",
-    "#d3a4f0",
-    "#b9c47a",
+    "rgb(167, 139, 250)",
+    "rgb(127, 209, 174)",
+    "rgb(242, 166, 90)",
+    "rgb(111, 182, 242)",
+    "rgb(232, 143, 180)",
+    "rgb(195, 217, 92)",
+    "rgb(159, 140, 224)",
+    "rgb(95, 201, 192)",
+    "rgb(240, 143, 122)",
+    "rgb(143, 199, 232)",
+    "rgb(211, 164, 240)",
+    "rgb(185, 196, 122)",
 ]
 
 SCENE_TABLE = """
