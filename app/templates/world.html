@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ world.name }}{% endblock %}
 {% block body %}
+<link rel="stylesheet" href="/static/entities.css">
 {% if failure %}
   <section class="card">
     <h2>Cleanup after import failed</h2>
@@ -67,34 +68,100 @@
   </div>
 </section>
 
-<section class="card">
-  <h2>Entities ({{ entities|length }})</h2>
-  <p class="muted tiny">Only two things remove an entry: its own delete button, and a tick on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>. A refresh never does. The marker is the entry's importance — <code>always</code> is pinned into every turn, <code>low</code> is the first to fall off when the world outgrows the context budget.</p>
-  <table>
-  {% for e in entities %}
-    <tr>
-      <td class="muted">
-        {{ e.kind }}
-        {% if e.importance and e.importance != 'normal' %} · <strong>{{ e.importance }}</strong>{% endif %}
-      </td>
-      <td>
-        {% if e.kind == 'npc' %}
-          <span class="swatch" style="--who: {{ e.color or colors.get(e.name|lower) or 'var(--accent)' }}"></span>
-        {% endif %}
-        <a href="/worlds/{{ world.id }}/entities/{{ e.id }}"><strong>{{ e.name }}</strong></a>
-      </td>
-      <td class="muted small-cell">{{ (e.look or e.content or '')|truncate(70) }}</td>
-      <td>
-        <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete"
-              onsubmit='return confirm({{ ("Delete " ~ e.name ~ "?")|tojson }})'>
-          <button class="link">delete</button>
-        </form>
-      </td>
-    </tr>
-  {% else %}
-    <tr><td colspan="4" class="muted">No entities yet.</td></tr>
+{% set icons = {'npc': '🎭', 'location': '📍', 'faction': '⚔', 'item': '🗝', 'lore': '📖', 'rule': '⚖'} %}
+{% set labels = {'npc': 'Cast', 'location': 'Locations', 'faction': 'Factions', 'item': 'Items', 'lore': 'Lore', 'rule': 'Rules'} %}
+{% set order = ['npc', 'location', 'faction', 'item', 'lore', 'rule'] %}
+
+<section class="card" id="entities">
+  <div class="entity-head">
+    <h2>Entities <span class="count-pill" id="ent-total">{{ entities|length }}</span></h2>
+    <p class="muted tiny">
+      Only two things remove an entry: its own delete button, and a tick on
+      <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>. A refresh never does. The badge
+      is the entry's importance — <code>always</code> is pinned into every turn, <code>low</code>
+      is the first to fall off when the world outgrows the context budget.
+    </p>
+  </div>
+
+  {% if entities %}
+  <div class="entity-tools">
+    <label class="entity-search-wrap">
+      <span class="ico" aria-hidden="true">⌕</span>
+      <input type="search" id="ent-search" class="entity-search"
+             placeholder="Search names, keywords, kinds…" autocomplete="off"
+             spellcheck="false" aria-controls="entity-groups" aria-label="Search entries">
+    </label>
+    <button type="button" class="ghost" id="ent-clear" hidden>Clear</button>
+    <span class="muted tiny" id="ent-found" aria-live="polite"></span>
+  </div>
+
+  <div class="kind-filter" role="group" aria-label="Filter by kind">
+    <button type="button" class="pill on" data-kind="" aria-pressed="true">All <span>{{ entities|length }}</span></button>
+    {% for k in order %}
+      {% set found = entities|selectattr('kind', 'equalto', k)|list %}
+      {% if found %}
+        <button type="button" class="pill" data-kind="{{ k }}" aria-pressed="false"><span class="kind-mark kind-{{ k }}" aria-hidden="true">{{ icons[k] }}</span>{{ labels[k] }} <span>{{ found|length }}</span></button>
+      {% endif %}
+    {% endfor %}
+    <p class="muted tiny kbd-hint"><kbd>/</kbd> search · <kbd>Esc</kbd> clear</p>
+  </div>
+
+  <div class="entity-groups" id="entity-groups">
+  {% for k in order %}
+    {% set group = entities|selectattr('kind', 'equalto', k)|list|sort(attribute='name') %}
+    {% if group %}
+      <section class="entity-group" data-group="{{ k }}">
+        <h3 class="entity-group-head">
+          <span class="kind-mark kind-{{ k }}" aria-hidden="true">{{ icons[k] }}</span>
+          {{ labels[k] }}
+          <span class="group-count">{{ group|length }}</span>
+          <a class="group-add" href="/worlds/{{ world.id }}/entities/new?kind={{ k }}"
+             title="Add a {{ k }}" aria-label="Add a {{ k }}">＋</a>
+        </h3>
+        <div class="entity-list">
+        {% for e in group %}
+          {% set look = e.get('look') or '' %}
+          {% set body = e.get('content') or '' %}
+          <article class="entity-card"
+                   data-kind="{{ e.kind }}"
+                   data-search="{{ (e.name ~ ' ' ~ e.keywords ~ ' ' ~ e.kind ~ ' ' ~ look ~ ' ' ~ body ~ ' ' ~ (e.importance or ''))|lower|e }}">
+            {% if e.kind == 'npc' %}
+              <span class="swatch" style="--who: {{ e.color or colors.get(e.name|lower) or 'var(--accent)' }}"></span>
+            {% endif %}
+            <div class="entity-main">
+              <p class="entity-name">
+                <a href="/worlds/{{ world.id }}/entities/{{ e.id }}" data-name="{{ e.name|e }}">{{ e.name }}</a>
+                {% if e.importance and e.importance != 'normal' %}
+                  <span class="badge badge-{{ e.importance }}">{{ e.importance }}</span>
+                {% endif %}
+              </p>
+              {% if e.keywords %}
+                <p class="entity-keys">
+                  {% for kw in e.keywords.split(',') if kw.strip() %}<span class="key">{{ kw.strip() }}</span>{% endfor %}
+                </p>
+              {% endif %}
+              {% set snippet = look or body %}
+              {% if snippet %}<p class="entity-snippet">{{ snippet|truncate(120) }}</p>{% endif %}
+            </div>
+            <div class="entity-actions">
+              <a class="edit-link" href="/worlds/{{ world.id }}/entities/{{ e.id }}">edit</a>
+              <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete"
+                    onsubmit='return confirm({{ ("Delete " ~ e.name ~ "?")|tojson }})'>
+                <button class="link">delete</button>
+              </form>
+            </div>
+          </article>
+        {% endfor %}
+        </div>
+      </section>
+    {% endif %}
   {% endfor %}
-  </table>
+  </div>
+
+  <p class="muted entity-empty" id="ent-empty" hidden>Nothing here matches that search.</p>
+  {% else %}
+    <p class="muted entity-empty">No entities yet. Pick a kind above to add the first one.</p>
+  {% endif %}
 </section>
 
 <section class="card" id="prompt">
@@ -173,4 +240,5 @@
 </section>
 
 <script src="/static/guard.js" defer></script>
+{% if entities %}<script src="/static/entities.js" defer></script>{% endif %}
 {% endblock %}
