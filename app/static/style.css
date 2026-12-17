@@ -793,6 +793,11 @@ body.sheet-open { overflow: hidden; }
   box-shadow: 0 12px 30px rgba(4, 2, 10, 0.35);
 }
 .msg-body { white-space: pre-wrap; }
+/* A beat carrying any allowlisted tag drops pre-wrap: the model's own markup supplies the
+   breaks, and pre-wrap would instead preserve the indentation it put around its tags as
+   ragged leading spaces. `overflow-wrap` stays, so one unbroken token still cannot widen the
+   column. A beat with no tag in it is untouched and keeps every newline exactly as written. */
+.msg-body[data-html] { white-space: normal; overflow-wrap: anywhere; }
 .msg.user {
   background: linear-gradient(135deg, rgba(90, 62, 158, 0.42), rgba(46, 32, 84, 0.42));
   border-color: rgba(183, 156, 248, 0.26);
@@ -895,6 +900,51 @@ tr:last-child td { border-bottom: none; }
    border already does the same job. */
 .q { font-style: italic; }
 .beat.as-char .q { font-style: normal; color: var(--who, var(--accent)); }
+
+/* The tag set a beat may carry, styled to sit in the surface rather than shout over it. Kept
+   narrow on purpose: these are the shapes that read inside a paragraph, and a model that
+   reaches for something else keeps its text while the tag itself falls away. */
+.msg-body b, .msg-body strong { color: #f6efff; }
+.msg-body em, .msg-body i { color: #e4d8f5; }
+.msg-body code {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  padding: 0.05rem 0.3rem;
+  border-radius: 6px;
+  background: rgba(6, 3, 12, 0.6);
+  border: 1px solid var(--line);
+}
+.msg-body pre {
+  margin: 0.4rem 0;
+  padding: 0.6rem;
+  border-radius: 10px;
+  background: rgba(6, 3, 12, 0.6);
+  border: 1px solid var(--line);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg-body pre code { padding: 0; border: none; background: none; }
+.msg-body p { margin: 0 0 0.5rem; }
+.msg-body p:last-child { margin-bottom: 0; }
+.msg-body ul, .msg-body ol { margin: 0.3rem 0 0.5rem; padding-left: 1.3rem; }
+.msg-body li { margin-bottom: 0.15rem; }
+.msg-body blockquote {
+  margin: 0.4rem 0;
+  padding-left: 0.7rem;
+  border-left: 2px solid var(--line-strong);
+  color: #d9cfe9;
+  font-style: italic;
+}
+.msg-body hr { border: none; border-top: 1px solid var(--line); margin: 0.6rem 0; }
+.msg-body small { font-size: 0.85em; color: var(--muted); }
+.msg-body sub, .msg-body sup { font-size: 0.75em; }
+/* A span the model styled itself only overrides what it actually named, so an unstyled one
+   stays inline and takes nothing from the surface around it. */
+.msg-body span { display: inline; }
+/* A quoted run is italic by default, but inside a styled span the model's own emphasis should
+   still win over that. */
+.msg-body .q em, .msg-body .q i { font-style: italic; }
 
 /* ---------- preset editor ---------- */
 

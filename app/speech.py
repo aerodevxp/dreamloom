@@ -14,13 +14,16 @@ Layer 2 is why a reply that forgets to tag still reads as speakers, and why old 
 gain structure. Parsing happens off the stored text at render time, never at write time, so
 nothing depends on the schema.
 
-Every segment also carries `parts`: the text cut into quoted and unquoted runs, so the
-renderer can colour the dialogue by speaker and leave the prose alone. A segment that is
-wholly spoken — a tagged beat, a dash line, the player's own turn — marks all of it quoted,
-because there is no prose inside it to leave alone.
+A third layer sits under both and touches only the *rendering*: each run of prose is sanitised
+against a small tag allowlist (emphasis, `br`, lists, quote, code) so the model can style a line
+without being trusted with raw HTML. The splitting above never sees the tags — a `<p>` inside a
+beat stays inside it — and anything outside the allowlist is escaped to text or dropped, tag
+with its text kept.
 """
 
+import html
 import re
+from html.parser import HTMLParser
 
 TAG = re.compile(r"[ \t]*\[[^\[\]\n]{1,80}\][ \t]*")
 QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»')
@@ -52,6 +55,111 @@ VERB_BONUS = 45
 # A name *after* the quote is a slightly weaker signal than one before it.
 TRAILING_PENALTY = 18
 
+# The one thing the model can reach the reader with that a plain text node cannot: emphasis, a
+# line break, a list, a quote, inline code. Deliberately short. A tag outside this set is
+# dropped and its text kept, which reads better than the literal angle brackets did — and it
+# keeps a half-understood tag set from silently eating `<` in prose.
+ALLOWED = {
+    "b", "strong", "i", "em", "u", "s", "small", "sub", "sup", "span",
+    "br", "hr", "p", "ul", "ol", "li", "blockquote", "code", "pre",
+}
+
+VOID = {"br", "hr"}
+
+MAX_STYLE = 240
+
+# Inline styles are the one place the model could reach past the tag set, so they are parsed by
+# hand rather than trusted. Layout properties only: no `position`, no `url(...)`, so a style can
+# never take a beat out of the flow, cover the page, or fetch anything.
+STYLE_PROPS = {
+    "color", "background", "background-color", "font-style", "font-weight", "font-size",
+    "text-decoration", "letter-spacing", "opacity", "text-align",
+}
+
+
+def _style(raw):
+    kept = []
+    for decl in (raw or "").split(";"):
+        name, _, value = decl.partition(":")
+        name = name.strip().lower()
+        value = value.strip()
+        if name not in STYLE_PROPS or not value:
+            continue
+        if any(bad in value for bad in ("url(", "expression", "<", ">")):
+            continue
+        kept.append(f"{name}: {value}"[:MAX_STYLE])
+    return "; ".join(kept)
+
+
+class _Clean(HTMLParser):
+    """Rebuild one run of prose with only the allowlisted tags.
+
+    A parser rather than a regex sweep because tags have to be *balanced* to be safe: an
+    unclosed `<b>` would run its bold to the end of the beat, and an unclosed `<span>` cannot
+    leak past the beat (each part is rendered on its own) but would still look wrong. So the
+    open stack is tracked and everything left open at the end is closed here.
+    """
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out = []
+        self.open = []
+        self.seen = False
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag not in ALLOWED:
+            return
+        self.seen = True
+        if tag in VOID:
+            self.out.append(f"<{tag}>")
+            return
+        if tag == "span":
+            style = _style(dict(attrs).get("style"))
+            self.out.append(f'<span style="{style}">' if style else "<span>")
+        else:
+            self.out.append(f"<{tag}>")
+        self.open.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        tag = tag.lower()
+        if tag in ALLOWED and tag in VOID:
+            self.seen = True
+            self.out.append(f"<{tag}>")
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag not in ALLOWED or tag in VOID or tag not in self.open:
+            return
+        # Close anything opened after this tag first, so the output nests the way it was read.
+        while self.open:
+            held = self.open.pop()
+            self.out.append(f"</{held}>")
+            if held == tag:
+                break
+
+    def handle_data(self, data):
+        self.out.append(html.escape(data, quote=False))
+
+    def result(self):
+        while self.open:
+            self.out.append(f"</{self.open.pop()}>")
+        return "".join(self.out)
+
+
+def markup(text):
+    """Sanitise one run of prose. Returns (html, has_tags)."""
+    if not text:
+        return "", False
+    clean = _Clean()
+    clean.feed(text.replace("\r\n", "\n"))
+    clean.close()
+    return clean.result(), clean.seen
+
+
+def looks_tagged(text):
+    return bool(text) and "<" in text and ">" in text
+
 
 def _cast_map(cast):
     return {c.strip().lower(): c.strip() for c in cast or () if c and c.strip()}
@@ -61,34 +169,46 @@ def _bare(text):
     return EMPHASIS.sub("", text).strip(" \"“”«»—–…").strip()
 
 
+def _piece(raw, quoted):
+    text, tagged = markup(raw)
+    return {"text": text, "quoted": quoted, "html": tagged}
+
+
 def _parts(chunk, spoken=False):
-    """Cut one beat into quoted and unquoted runs for the renderer.
+    """Cut one beat into quoted and unquoted runs for the renderer, each already sanitised.
 
     `spoken` means the beat *is* dialogue rather than prose that happens to contain some, so
     any text not inside quotes is still spoken and is marked quoted too. Without it a dash
     line — which carries no quote marks at all — would render untinted.
+
+    The split happens on the raw text and the runs are sanitised one at a time, so a tag that
+    straddles a quote boundary (`<em>"hi"</em>`) loses its span rather than leaking an unclosed
+    tag into the beat. The common shape — the tag inside the quotes — is unaffected.
     """
     parts = []
     pos = 0
     for match in QUOTED.finditer(chunk):
         before = chunk[pos:match.start()]
         if before:
-            parts.append({"text": before, "quoted": spoken})
-        parts.append({"text": match.group(0), "quoted": True})
+            parts.append(_piece(before, spoken))
+        parts.append(_piece(match.group(0), True))
         pos = match.end()
     rest = chunk[pos:]
     if rest:
-        parts.append({"text": rest, "quoted": spoken})
-    return parts or [{"text": chunk, "quoted": spoken}]
+        parts.append(_piece(rest, spoken))
+    return [p for p in parts if p["text"]] or [_piece(chunk, spoken)]
 
 
 def _segment(speaker, name, text, spoken=False):
+    body, tagged = markup(text)
+    parts = _parts(text, spoken)
     return {
         "speaker": speaker,
         "name": name,
-        "text": text,
+        "text": body,
         "spoken": spoken,
-        "parts": _parts(text, spoken),
+        "html": tagged or any(p["html"] for p in parts),
+        "parts": parts,
     }
 
 
@@ -233,7 +353,12 @@ def _tagged_segments(text, cast_map):
 
 
 def parse(text, cast=(), fallback=""):
-    """Split prose into ordered segments: {"speaker", "name", "text", "spoken", "parts"}."""
+    """Split prose into ordered segments: {"speaker", "name", "text", "spoken", "html", "parts"}.
+
+    The tag grammar and the blank-line split are the whole contract and do not change: HTML
+    never takes part in the split, so a `<p>` inside a beat stays inside it. Only the runs of
+    prose that come back are sanitised for the renderer.
+    """
     text = (text or "").replace("\r\n", "\n")
     if not text.strip():
         return []

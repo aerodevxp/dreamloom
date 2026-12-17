@@ -57,7 +57,7 @@
         {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
         <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint %} style="--who: {{ tint }}"{% endif %}>
           <span class="who">{% if seg.speaker == 'char' %}{{ seg.name }}{% else %}Narrator{% endif %}</span>
-          <div class="msg-body">{% for part in seg.parts %}{% if part.quoted %}<span class="q">{{ part.text }}</span>{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
+          <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% if part.quoted %}<span class="q">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
         </div>
       {% endfor %}
       {% if not pending %}
@@ -329,15 +329,30 @@ function beat(seg) {
   who.textContent = seg.speaker === "char" ? seg.name : "Narrator";
   const body = document.createElement("div");
   body.className = "msg-body";
+  if (seg.html) body.dataset.html = "1";
   for (const part of seg.parts || [{ text: seg.text, quoted: false }]) {
-    if (part.quoted) {
-      const q = document.createElement("span");
-      q.className = "q";
-      q.textContent = part.text;
-      body.append(q);
-    } else {
-      body.append(document.createTextNode(part.text));
+    /* A part arrives already sanitised by the server, so it is set as markup only when it has
+       a tag in it. Everything else stays a text node, which keeps the plain prose byte-identical
+       to before and means a stray `<` in dialogue can never eat the rest of the line. */
+    /* A quote still has to keep its marks. The server strips them into the run, so the wrapper
+       span puts them back and carries the speaker colour. */
+    const quoted = part.quoted;
+    const wrap = document.createElement("span");
+    if (quoted) wrap.className = "q";
+    if (part.html) wrap.innerHTML = part.text;
+    else wrap.textContent = quoted ? part.text : "";
+    if (quoted) {
+      /* The quote marks are curly in the source and were removed by the split, so they are
+         restored here rather than kept in the text. */
+      const marked = quoted ? "\u201c" + (wrap.textContent || wrap.innerHTML) + "\u201d" : null;
+      if (marked !== null) {
+        if (part.html) wrap.innerHTML = "\u201c" + part.text + "\u201d";
+        else wrap.textContent = "\u201c" + part.text + "\u201d";
+      }
     }
+    if (quoted) body.append(wrap);
+    else if (part.html) body.append(wrap);
+    else body.append(document.createTextNode(part.text));
   }
   el.append(who, body);
   return el;
