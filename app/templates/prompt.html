@@ -41,10 +41,11 @@
     <li><div><strong>Cast</strong> <span class="muted">— each NPC's look, personality and voice</span></div></li>
     <li><div><strong>Speaker tags</strong> <span class="muted">— only when the world has NPCs</span></div></li>
     <li><div><strong>Sleep</strong> <span class="muted">— naming who is asleep, and holding them asleep until something wakes them</span></div></li>
-    <li><div><strong>Formatting</strong> <span class="muted">— the tag, style and animation allowlist for marking up a beat</span></div></li>
+    <li><div><strong>Formatting</strong> <span class="muted">— the tag, style and animation allowlist, plus the <code>**bold**</code> and <code>*italic*</code> shorthands</span></div></li>
   </ul>
   <p class="muted tiny">The cast block carries only look, personality and voice. Secrets and notes arrive through <code>lookup_world</code> instead, so the prompt is a description rather than a dossier.</p>
   <p class="muted tiny">Formatting is sanitised on the way out against <code>speech.ALLOWED</code> and <code>speech.STYLE_PROPS</code>: an unknown tag is dropped and its text kept, and motion only works by a keyframe name that exists in <code>style.css</code>.</p>
+  <p class="muted tiny">Asterisks are converted in <code>speech._inline</code> before the sanitiser runs, so a shorthand obeys the same allowlist as a real tag. A pair must sit against non-space and cannot cross a line break; anything unpaired stays literal.</p>
 </section>
 
 <section class="card">

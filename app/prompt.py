@@ -459,9 +459,11 @@ def style_directive():
     moves = "; ".join(f"`{name}` — {blurb}" for name, blurb in STYLE_MOVES.items())
     return (
         "Formatting prose. Beats are rendered as HTML, so a word can carry weight, colour, "
-        "size and motion. Write markup, not markdown — asterisks for bold are shown as "
-        "asterisks.\n"
-        f"Tags allowed: {tags}. Anything else is dropped and its text kept.\n"
+        "size and motion. Two shorthands work and are the quickest way in: `**word**` for bold "
+        "and `*word*` for italic. An asterisk that pairs with nothing stays a literal "
+        "asterisk.\n"
+        f"Real tags work too, and this is the whole set: {tags}. A tag outside it is dropped "
+        "and its text kept.\n"
         "Styling goes in a `style` attribute and only these properties survive: color, "
         "background, background-color, font-style, font-weight, font-size, font-family, "
         "font-variant, text-decoration, text-transform, letter-spacing, word-spacing, "
@@ -472,14 +474,16 @@ def style_directive():
         "`style=\"animation: flicker 1.4s ease-in-out 3\"` — keep durations around a second or "
         "two, and use a small count unless the thing is genuinely unending. Anything that "
         "moves or scales also needs `display: inline-block`, or the transform is ignored.\n"
-        "Put the tag *inside* the quote marks, not around them: a quote is split out of its "
-        "paragraph as its own beat and a tag straddling that split loses its span.\n"
+        "Put the formatting inside the quote marks, not around them: a quote is split out of "
+        "its paragraph as its own beat and a tag or a pair of asterisks straddling that split "
+        "loses its span.\n"
         "Meaning first, decoration second. One or two devices in a beat, and plenty of beats "
-        "left plain so the marked ones land. `strong` for force and stress; `em` for a whisper, "
-        "an interior word, a title read aloud; `mark` for the one word that hits; `small` for "
-        "an aside, a half-heard line, a voice going out; colour only where a light, an element "
-        "or a mood is actually present. Do not paint a whole paragraph, do not animate every "
-        "beat, and never let styling stand in for a word that should simply be there."
+        "left plain so the marked ones land. `strong` or `**` for force and stress; `em` or `*` "
+        "for a whisper, an interior word, a title read aloud; `mark` for the one word that "
+        "hits; `small` for an aside, a half-heard line, a voice going out; colour only where a "
+        "light, an element or a mood is actually present. Do not paint a whole paragraph, do "
+        "not animate every beat, and never let styling stand in for a word that should simply "
+        "be there."
     )
 
 

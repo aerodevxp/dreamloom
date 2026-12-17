@@ -14,13 +14,14 @@ Layer 2 is why a reply that forgets to tag still reads as speakers, and why old 
 gain structure. Parsing happens off the stored text at render time, never at write time, so
 nothing depends on the schema.
 
-A third layer sits under both and touches only the *rendering*: each run of prose is sanitised
-against a small tag allowlist (emphasis, `mark`, `br`, lists, quote, code) so the model can
-style a line without being trusted with raw HTML. Any allowlisted tag may also carry a `style`
-attribute, filtered to a property allowlist that includes `animation` — the keyframe names it
-may use all live in style.css, so motion is a fixed vocabulary rather than arbitrary CSS. The
-splitting above never sees the tags — a `<p>` inside a beat stays inside it — and anything
-outside the allowlist is escaped to text or dropped, tag with its text kept.
+A third layer sits under both and touches only the *rendering*: markdown emphasis is converted
+to tags first, then each run of prose is sanitised against a small tag allowlist (emphasis,
+`mark`, `br`, lists, quote, code) so the model can style a line without being trusted with raw
+HTML. Any allowlisted tag may also carry a `style` attribute, filtered to a property allowlist
+that includes `animation` — the keyframe names it may use all live in style.css, so motion is a
+fixed vocabulary rather than arbitrary CSS. The splitting above never sees the tags — a `<p>`
+inside a beat stays inside it — and anything outside the allowlist is escaped to text or
+dropped, tag with its text kept.
 """
 
 import html
@@ -35,6 +36,16 @@ DASH_LINE = re.compile(r"(?m)^[ \t]*[—–][ \t]*[^\n]+$")
 DASH_LEAD = re.compile(r"^[ \t]*[—–][ \t]*")
 PARAGRAPH = re.compile(r"\n[ \t]*\n")
 EMPHASIS = re.compile(r"\*{1,3}")
+
+# Markdown emphasis shorthands. Models reach for these far more readily than for tags, so
+# `**x**` and `*x*` become the allowlisted tags before the sanitiser runs — the same sanitiser,
+# so a shorthand is no more trusted than an angle bracket. Asterisks must sit against
+# non-space, and no pair crosses a line break, so a lone `*` or a `**` scene break stays
+# literal. No `_underscore_`: names and filenames are full of underscores.
+MARKUP = re.compile(r"<[^<>]*>")
+BOLD_ITALIC = re.compile(r"\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*")
+BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
+ITALIC = re.compile(r"\*(?=\S)(.+?)(?<=\S)\*")
 
 # Verbs that introduce speech. A name beside one of these is almost certainly the speaker,
 # which is worth more than a name that merely sits nearer the quote in the middle of an
@@ -163,12 +174,38 @@ class _Clean(HTMLParser):
         return "".join(self.out)
 
 
+def _inline(text):
+    """Rewrite markdown emphasis as tags, and line breaks as `<br>`.
+
+    Any tags already in the run are masked out first — a placeholder cannot be mistaken for
+    an asterisk — so a pair is free to wrap one, and the tags are restored verbatim
+    afterwards. Newlines become `br` here rather than surviving as text because a run that
+    gains markup loses `pre-wrap` on the way out (see `.msg-body[data-html]`), and without
+    this a styled paragraph would collapse onto one line.
+    """
+    if not text:
+        return text
+
+    held = []
+
+    def stash(match):
+        held.append(match.group(0))
+        return f"\x00{len(held) - 1}\x00"
+
+    masked = MARKUP.sub(stash, text)
+    masked = BOLD_ITALIC.sub(r"<strong><em>\1</em></strong>", masked)
+    masked = BOLD.sub(r"<strong>\1</strong>", masked)
+    masked = ITALIC.sub(r"<em>\1</em>", masked)
+    masked = masked.replace("\n", "<br>")
+    return re.sub(r"\x00(\d+)\x00", lambda m: held[int(m.group(1))], masked)
+
+
 def markup(text):
     """Sanitise one run of prose. Returns (html, has_tags)."""
     if not text:
         return "", False
     clean = _Clean()
-    clean.feed(text.replace("\r\n", "\n"))
+    clean.feed(_inline(text.replace("\r\n", "\n")))
     clean.close()
     return clean.result(), clean.seen
 
