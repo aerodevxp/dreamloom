@@ -37,10 +37,6 @@ REALM = "Dreamloom"
 
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
-# Below this many words a typed avatar prompt is a stub and gets drafted first. At or above it
-# the typed text is already doing the describing, so it is used as written.
-AVATAR_SHORT_WORDS = 100
-
 _realm_serial = 0
 _logout_at = 0.0
 LOGOUT_WINDOW = 60.0
@@ -484,18 +480,14 @@ def _with(url, key, value):
     return f"{url}{joiner}{key}={quote(str(value)[:300])}"
 
 
-def _words(text):
-    return len((text or "").split())
-
-
 async def _image_prompt(world, target, row, cast_rows, looks, typed):
     """The prompt an image model is actually given, from whatever the form supplied.
 
     Settled with no model call when the typed text is already at or over the word floor. An
-    empty box invents a scene the story could hold; anything shorter is expanded. Every
-    drafting branch can fail, so the fallback chain runs drafted → typed → a suggestion built
-    from the entry's typed fields: a dead text endpoint still draws something rather than
-    failing the job.
+    empty box invents a picture this place could hold rather than a caption for the entry;
+    anything shorter is expanded. Every drafting branch can fail, so the fallback chain runs
+    drafted → typed → a suggestion built from the entry's typed fields: a dead text endpoint
+    still draws something rather than failing the job.
 
     `looks` is passed in rather than read here: the caller already holds an open session for
     the row and the cast, and opening a second one for four strings would be silly.
@@ -522,30 +514,27 @@ async def _avatar_prompt(world, entity, cast_rows, typed):
     result *always*, whatever produced the rest: appearance is the one part of a portrait that
     must never depend on a model's willingness, so it is sent verbatim even when the player
     wrote a long prompt of their own and even when drafting fails and the raw text stands in.
+
+    The tail the drafter's answer is wrapped in carries no labels. "Appearance:" and "Accent
+    colour: #a78bfa" are headings and hex codes — neither is visible — so the look is appended
+    bare and the colour is dropped. What is left is description and one line of framing.
     """
+    long_typed = bool(typed) and not prompt.is_short(typed)
     drafted = ""
-    if typed and _words(typed) >= AVATAR_SHORT_WORDS:
-        drafted = ""
-    elif llm.can_image():
+    if not long_typed and llm.can_image():
         try:
             drafted = await llm.draft_image_prompt("entity", world, entity, cast_rows, typed)
         except Exception:
             log.exception("avatar prompt draft failed for entity %s", entity.get("id"))
 
-    core = drafted.strip() or typed or (
-        f"Head-and-shoulders portrait of {entity['name']}, a {entity['kind']}."
-    )
+    core = drafted.strip() or typed or f"{entity['name']}, a {entity['kind']}"
     bits = [core]
 
     appearance = (entity.get("look") or "").strip()
     if appearance:
-        bits.append("Appearance, fixed — keep all of it:\n" + appearance)
+        bits.append(appearance)
 
-    colour = (entity.get("color") or "").strip()
-    if colour:
-        bits.append(f"Palette accent: {colour}")
-
-    bits.append("Square framing, one character, no text.")
+    bits.append("Head and shoulders, square frame, no text.")
     return "\n\n".join(bits)
 
 

@@ -126,54 +126,71 @@ def drop(name):
         log.warning("could not remove thumb %s", name)
 
 
+# The style tail, and the only part of a suggestion that is not read off the row. Medium,
+# light and the two things an image model likes to clutter a picture with are all that belong
+# here — everything else is in the scene. The wording is deliberately adjective-only, because
+# "a painterly illustration of…" reintroduces exactly the framing this avoids.
 PROMPT_TAIL = (
-    "Painterly illustration, cinematic light, no text, no lettering, no watermark, "
-    "no frame or border."
+    "Painterly, cinematic light, deep focus, weathered surfaces, no text, no lettering, "
+    "no watermark, no frame or border."
 )
+
+# How much of any one field a suggestion will carry. A description is a paragraph of setting,
+# not a camera note, so it is capped: left whole it buries the place and the people, which are
+# the two things the picture is actually of.
+SETTING_CHARS = 320
+
+# Roughly the prompt ceiling every endpoint accepts. The tail is measured out first so a long
+# body cannot cut the "no text" guards off the end.
+PROMPT_CHARS = 1200
+
+
+def _clip(text, limit=SETTING_CHARS):
+    """One field, flattened to a single line and cut on a word boundary."""
+    flat = " ".join((text or "").split())
+    if len(flat) <= limit:
+        return flat
+    return flat[:limit].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
 def suggest(target, row, world, looks=()):
-    """A first-pass image prompt built from typed fields, never from prose.
+    """A first-pass picture built from typed fields, never from prose about the row.
 
-    `look` is the whole reason the field exists: a description of what is actually visible
-    beats a stitched-together summary of who somebody is. Personality is deliberately excluded
-    — a guarded, funny person is still a person — and only `look`-bearing fields are read.
+    Written as what a camera would see. Nothing here says what kind of document this is — no
+    "illustration of the world", no "story arc", no "scene from" — and no name is put in
+    quotation marks, because a quoted string invites an image model to render lettering into
+    the picture. The world's name is not visible so it is not stated; the place, the moment,
+    the people and the setting all are, so they are.
 
-    `looks` carries the cast's own look lines for a scene, so people in the picture are drawn
-    as written rather than as the model guesses from a title.
+    Order is most specific first: the row's own location and its people lead, its title
+    follows as a caption at most, and the wide setting trails as backdrop. That inversion is
+    the whole point of the function — a world description first turns every picture into an
+    establishing shot of nothing in particular.
+
+    `look` is the reason the field exists. Personality is left out (a guarded, funny person is
+    still a person) and only description that could be photographed is read.
     """
-    tone = (world.get("tone") or "").strip()
-    style = f" Tone: {tone}." if tone else ""
-    name = (world.get("name") or "an unnamed world").strip()
+    bits = []
 
-    if target == "world":
-        head = f'An establishing illustration of the world "{name}".'
-        body = (world.get("description") or "").strip()
-        scene = ""
+    if target == "scene":
+        bits.append(_clip(row.get("location")))
+        bits.append(_clip(row.get("summary")))
+        bits.append(_clip(row.get("title"), 120))
     elif target == "timeline":
-        head = f'An illustration of a story arc in the world "{name}".'
-        body = (row.get("title") or "").strip()
-        scene = (world.get("description") or "").strip()
-    else:
-        head = f'An illustration of a scene from the world "{name}".'
-        body = " ".join(
-            part for part in (
-                (row.get("title") or "").strip(),
-                (row.get("location") or "").strip(),
-                (row.get("look") or "").strip(),
-                (row.get("summary") or "").strip(),
-            ) if part
-        )
-        scene = (world.get("description") or "").strip()
+        bits.append(_clip(row.get("location")))
+        bits.append(_clip(row.get("time"), 80))
+        bits.append(_clip(row.get("agenda")))
+        bits.append(_clip(row.get("title"), 120))
 
-    parts = [head]
-    if body:
-        parts.append(body)
-    if scene and scene != body:
-        parts.append(scene)
-    people = [look.strip() for look in looks if (look or "").strip()]
-    if people and target != "world":
-        parts.append("In frame, described: " + "; ".join(people) + ".")
-    parts.append(style.strip())
-    parts.append(PROMPT_TAIL)
-    return " ".join(p for p in parts if p).strip()[:1200]
+    bits.append(_clip(world.get("description")))
+    bits.append(_clip(world.get("tone"), 120))
+
+    if target != "world":
+        people = [_clip(look, 160) for look in looks if (look or "").strip()]
+        if people:
+            bits.append("; ".join(people) + ".")
+
+    body = " ".join(b for b in bits if b).strip()
+    if len(body) < 24:
+        body = (body + " A wide open landscape, no figures.").strip()
+    return (body[:PROMPT_CHARS - len(PROMPT_TAIL) - 2].strip() + " " + PROMPT_TAIL).strip()

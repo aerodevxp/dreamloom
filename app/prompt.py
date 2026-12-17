@@ -89,6 +89,10 @@ STYLE_MOVES = {
     "draw": "letter-spacing widening — a word drawn out, dread, an incantation",
 }
 
+# Below this many words a typed image prompt is a stub and is expanded before it is sent. At
+# or above it the player is already describing the picture, so no model is spent on it.
+SHORT_PROMPT_WORDS = 100
+
 
 def _number(key, fallback, low, high):
     """Read a numeric setting without assuming the key exists in the settings spec.
@@ -118,6 +122,16 @@ def refresh():
 def normalize_mode(mode):
     mode = (mode or "").strip().lower()
     return mode if mode in MODE_DIRECTIVES else "narrator"
+
+
+def is_short(text):
+    """Whether a typed image prompt is a note to be expanded rather than a description.
+
+    Under the floor the box is a stub — "a harbour at night", "her, angry" — and a drafter
+    turns it into a picture. At or above it the player has already said what they want, so it
+    goes out as written.
+    """
+    return len((text or "").split()) < SHORT_PROMPT_WORDS
 
 
 def _stamped(previous):
