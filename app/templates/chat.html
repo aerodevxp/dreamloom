@@ -65,11 +65,13 @@
         <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
           <input type="hidden" name="message_id" value="{{ m.id }}">
           <input type="hidden" name="resume" value="1">
-          <button class="link" title="Delete this message and everything after it, then regenerate">⟲ retry from here</button>
+          <input type="hidden" name="keep" value="1">
+          <button class="link" title="Keep this message, delete everything after it, then regenerate">⟲ retry from here</button>
         </form>
         <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
           <input type="hidden" name="message_id" value="{{ m.id }}">
           <input type="hidden" name="resume" value="0">
+          <input type="hidden" name="keep" value="0">
           <button class="link" title="Delete this message and everything after it">✂ cut to here</button>
         </form>
         <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
@@ -328,6 +330,16 @@ function beat(seg) {
   return el;
 }
 
+/* Following the stream is opt-in after the first jump: while the reader sits near the bottom
+   the page keeps up, and the moment they scroll off to reread something it stops pulling them
+   back down. The initial landing is unconditional because otherwise a fresh reply on a long
+   transcript would stream entirely below the fold. */
+const NEAR_BOTTOM = 120;
+let stick = true;
+addEventListener("scroll", () => {
+  stick = window.innerHeight + window.scrollY >= document.body.scrollHeight - NEAR_BOTTOM;
+}, { passive: true });
+
 const povBox = document.querySelector(".pov");
 const povSummary = povBox.querySelector("summary");
 const povState = document.getElementById("pov-state");
@@ -491,7 +503,7 @@ function paint(segments) {
   for (const seg of segments) frag.append(beat(seg));
   if (!frag.childNodes.length) return;
   target.replaceChildren(frag);
-  window.scrollTo(0, document.body.scrollHeight);
+  if (stick) window.scrollTo(0, document.body.scrollHeight);
 }
 
 if (jobState === "error") {

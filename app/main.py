@@ -2553,7 +2553,16 @@ def rewind_scene(
     scene_id: int,
     message_id: int = Form(...),
     resume: str = Form("0"),
+    keep: str = Form("0"),
 ):
+    """Drop a scene's tail, from the clicked beat or from just after it.
+
+    `keep` is what "retry from here" sends: the message it was pressed on survives and only the
+    turns behind it go, so a retry can never eat the beat being reacted to. The reply that
+    follows is then regenerated from whatever now sits last, including a kept assistant line —
+    that reads as a continuation rather than a replacement, which is the honest shape when the
+    turn being kept is one you liked. "Cut to here" leaves `keep` off and takes the beat too.
+    """
     with db.session() as conn:
         world_or_404(conn, world_id)
         timeline_or_404(conn, world_id, timeline_id)
@@ -2562,11 +2571,11 @@ def rewind_scene(
             return RedirectResponse(
                 scene_url(world_id, timeline_id, scene_id), status_code=303
             )
-        db.rewind(conn, scene_id, message_id)
+        db.rewind(conn, scene_id, message_id, keep=keep == "1")
         last = db.last_message(conn, scene_id)
 
     job_id = None
-    if resume == "1" and last and last["role"] == "user":
+    if resume == "1" and last:
         job_id = start_chat(world_id, timeline_id, scene_id)
     return RedirectResponse(
         scene_url(world_id, timeline_id, scene_id, job_id), status_code=303

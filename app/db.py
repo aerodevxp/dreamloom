@@ -1187,9 +1187,16 @@ def last_message(conn, scene_id):
     )
 
 
-def rewind(conn, scene_id, message_id):
+def rewind(conn, scene_id, message_id, keep=False):
+    """Drop a scene's tail, either from the message or from just after it.
+
+    `keep` is what the "retry from here" button sends: the beat it was pressed on survives and
+    only the turns behind it go, so retrying can never eat the message being reacted to.
+    "Cut to here" leaves it off and takes the clicked beat with the rest.
+    """
+    comparison = ">" if keep else ">="
     cur = conn.execute(
-        "DELETE FROM message WHERE scene_id = ? AND id >= ?", (scene_id, message_id)
+        f"DELETE FROM message WHERE scene_id = ? AND id {comparison} ?", (scene_id, message_id)
     )
     return cur.rowcount
 
