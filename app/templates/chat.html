@@ -63,7 +63,10 @@
         <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
           {% if seg.speaker == 'char' %}<img class="avatar" src="/avatars/{{ world.id }}?name={{ seg.name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% endif %}
           {% if seg.speaker == 'char' %}<span class="who">{{ seg.name }}</span>{% endif %}
-          <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% if part.quoted %}<span class="q">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.action %}<span class="act">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
+          {# The marks are the theme's own pair, put back here because the split takes them off
+             the run. The streamed beats use the identical pair, so a line does not change shape
+             when the server's markup replaces it. #}
+          <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% if part.quoted %}<span class="q">“{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}”</span>{% elif part.action %}<span class="act">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
         </div>
       {% endfor %}
       {% if not pending %}
@@ -382,18 +385,19 @@ function beat(seg) {
        part of that kind, so nothing in it is ever bubbled. */
     const quoted = part.quoted;
     const action = !quoted && !!part.action;
-    /* A quote still has to keep its marks. The server strips them into the run, so the wrapper
-       span puts them back and carries the speaker colour. */
+    /* A quote still has to keep its marks. The server strips them at the split, so the wrapper
+       span puts the same pair back — the identical pair the template uses, which is what stops
+       a line changing shape when the saved markup replaces the live one. */
     const wrap = document.createElement("span");
     if (quoted) wrap.className = "q";
     else if (action) wrap.className = "act";
-    if (part.html) wrap.innerHTML = part.text;
-    else wrap.textContent = part.text;
     if (quoted) {
-      /* The quote marks are curly in the source and were removed by the split, so they are
-         restored here rather than kept in the text. */
       if (part.html) wrap.innerHTML = "\u201c" + part.text + "\u201d";
       else wrap.textContent = "\u201c" + part.text + "\u201d";
+    } else if (part.html) {
+      wrap.innerHTML = part.text;
+    } else {
+      wrap.textContent = part.text;
     }
     if (quoted || action || part.html) body.append(wrap);
     else body.append(document.createTextNode(part.text));
@@ -584,7 +588,11 @@ function settle() {
 function fail(message) {
   if (closed) return;
   settle();
-  target.replaceChildren();
+  /* A reply that half-arrived is stored, so the prose that already streamed stays exactly where
+     it is — clearing the target instead is what made a beat that had been on screen for ten
+     seconds look like it had never been written. Only the "Generating…" placeholder is swept
+     out, and the empty placeholder bubble hides itself through `.msg.streaming:empty`. */
+  for (const p of target.querySelectorAll(".gen-placeholder")) p.remove();
   genToast.hidden = false;
   genToast.classList.add("bad");
   genLabel.textContent = "Generation failed: " + (message || "unknown error");

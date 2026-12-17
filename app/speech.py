@@ -30,6 +30,12 @@ decided here rather than guessed in the template, and the two are mutually exclu
 is never also an action. A block opened by a tool tag has no role at all: it is not a beat of
 story, so it is carried whole, and the quote marks inside it are values rather than speech.
 
+The marks around a quote are the one thing the split *removes*, and both renderers put the same
+pair back: the theme's own `“ ”`, taken from here so the streamed beats and the server's markup
+are identical down to the character. Keeping them in the run instead meant the client wrapped
+an already-wrapped string, every bubble reflowed on the last render, and a line that had been
+live for ten seconds visibly changed under the reader.
+
 Layer 2's scoring is also reused as a *write*-time repair by `normalize_reply`: a quote the
 paragraph already names exactly once is promoted into a real `[char:Name]` beat before the
 reply is stored, so an attribution the renderer could only infer becomes one the model reads
@@ -42,6 +48,13 @@ from html.parser import HTMLParser
 
 TAG = re.compile(r"[ \t]*\[[^\[\]\n]{1,80}\][ \t]*")
 QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»')
+# The pair a quote is written in, and the pair both renderers hang back on it. Filled from here
+# rather than typed twice, so a change to one cannot leave the live view disagreeing with the
+# saved one.
+OPEN = "\u201c"
+CLOSE = "\u201d"
+MARKS_OPEN = OPEN + '"‘«'
+MARKS_CLOSE = CLOSE + '"’»'
 # A line that opens on a dash is dialogue in the trade-paperback convention. Only the en and
 # em dashes: a bare hyphen at line start is far more likely to be a bullet.
 DASH_LINE = re.compile(r"(?m)^[ \t]*[—–][ \t]*[^\n]+$")
@@ -249,15 +262,32 @@ def _bare(text):
     return EMPHASIS.sub("", text).strip(" \"“”«»—–…").strip()
 
 
+def _unmark(raw):
+    """Drop the pair a quote was written in, keeping what is inside.
+
+    Both renderers hang the same pair back on, so the marks are only ever removed here — which
+    is what makes a streamed beat and the saved one byte-identical. A run that opens and closes
+    on the same mark family loses both; anything odd is left exactly as it came in, so a lone
+    apostrophe or an em dash at the front survives.
+    """
+    text = (raw or "").strip()
+    if len(text) >= 2 and text[0] in MARKS_OPEN and text[-1] in MARKS_CLOSE:
+        inner = text[1:-1]
+        if inner.strip():
+            return inner
+    return text
+
+
 def _piece(raw, quoted=False, plain=None):
     """One sanitised run.
 
-    `quoted` marks speech that carried marks (they are stripped here and restored by the
-    renderer). `plain` says what an unquoted run is: `None` for narration, `STILL_SPEECH` for
-    prose that is speech with no marks to split on, `ACTION` for the speaker's own doing. The
-    two roles never both apply, because a run either had marks or it did not.
+    `quoted` marks speech that carried marks — those are stripped here and the renderer hangs
+    its own pair back on. `plain` says what an unquoted run is: `None` for narration,
+    `STILL_SPEECH` for prose that is speech with no marks to split on, `ACTION` for the
+    speaker's own doing. The two roles never both apply, because a run either had marks or it
+    did not.
     """
-    text, tagged = markup(raw)
+    text, tagged = markup(_unmark(raw) if quoted else raw)
     said = quoted or plain == STILL_SPEECH
     return {
         "text": text,
@@ -502,7 +532,7 @@ def parse(text, cast=(), fallback=""):
     out = []
     for segment in _tagged_segments(text, cast_map):
         body = segment["text"]
-        if not body.strip():
+        if not body.strip() and segment["speaker"] != "char":
             continue
         if segment["speaker"] == "state":
             # A tool block, kept unsplit. It runs until the next recognised tag, so whatever
@@ -519,7 +549,11 @@ def parse(text, cast=(), fallback=""):
             continue
         out.extend(_prose_beats(body, cast_map, fallback))
 
-    return [s for s in out if s["text"].strip()]
+    # An empty beat is normally dropped — a tag nobody has written into yet is nothing to show.
+    # A *character* beat is the exception: its tag already answers "who is speaking", so
+    # dropping it makes the face and the name blink out from under a line that is one token
+    # away. Kept, a half-arrived beat holds its place instead of flickering.
+    return [s for s in out if s["text"].strip() or s["speaker"] == "char"]
 
 
 def parse_message(text, cast=(), default=""):
@@ -621,6 +655,11 @@ def normalize_reply(text: str, cast=()) -> str:
     fallback. The second lifts a quoted line into its own `[char:Name]` beat wherever the
     paragraph already names exactly one cast member close enough to be certain — `_attribute`'s
     own score decides, and a quote nothing names is left inline.
+
+    A beat the model already tagged is never touched by either pass — not rewritten, not
+    re-attributed, not moved. That includes `[char:Name]` for whoever the player is currently
+    speaking for: the player's own voice being theirs to write does not make a line the model
+    has already given them removable.
 
     The point is that attribution stops being a display-time guess. A forgotten tag used to
     cost the beat its speaker on screen *and* on every later turn, because the stored prose is

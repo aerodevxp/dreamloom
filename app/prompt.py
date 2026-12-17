@@ -29,10 +29,13 @@ MODE_LABELS = {"narrator": "narrator", "character": "character"}
 # the entries, and the ones the player has spoken for before. A character the player used to
 # play is not retired when they stop playing them: they are ordinary cast again.
 #
-# Character mode is the one place a voice is held back, and only while the player is actively
-# using it — see `player_just_spoke` and the free-turn clause in `point_of_view`. Waiting for
-# a player who has not taken a turn in produces a reply of pure scenery and the scene stalls,
-# so on a second reply in a row {who} is handed back as well.
+# Character mode holds a voice back less than it used to. Suppressing {who} outright read as
+# "that character is off the page": the model would open on them, remember the rule, and back
+# away — leaving a scene where the player has to move everything or nothing happens. So {who}
+# may speak, briefly and only with something new, and the *preference* against answering for
+# them is stated rather than the ban. On a free turn — no new turn from the player, an empty
+# box, a retry — {who} is plainly the model's, because otherwise nobody moves and the scene
+# stalls.
 MODE_DIRECTIVES = {
     "narrator": (
         "Point of view: the player is the narrator and speaks for the world. Every character "
@@ -43,8 +46,10 @@ MODE_DIRECTIVES = {
     "character": (
         "Point of view: the player speaks for {who}. Write the world around them — the other "
         "characters, the environment, the consequences — and leave what {who} says and does to "
-        "the player. Nobody else is held back: any character the player has spoken for before "
-        "is ordinary cast now, yours to play like the rest."
+        "the player. {who} is not off the page, though: when the scene turns to them, or the "
+        "player leaves the box empty, a short [char:{who}] beat of something new is right. "
+        "Nobody else is held back: any character the player has spoken for before is ordinary "
+        "cast now, yours to play like the rest."
     ),
 }
 
@@ -285,9 +290,12 @@ def point_of_view(scene, free_turn=True):
 
     Narration opens all of them: the player is the world's narrator, so holding any character
     back would just leave the model describing a room until someone else moves. Character mode
-    holds only `{who}`, and only while the player is using them — on a free turn the same
-    character is handed back too, because a second reply in a row with nobody moving reads as
-    the scene having stopped.
+    leans on `{who}` being the player's, without closing them off — a scene where the played
+    character may never be moved by the model is a scene that stalls the moment the player
+    stops typing.
+
+    On a free turn the same character is handed over outright, because a second reply in a row
+    with nobody moving reads as the scene having stopped.
 
     Whichever mode this is, the standing rule is the same and is stated with it: what the
     player has already written is never written again. Handing a voice over is not licence to
@@ -305,9 +313,9 @@ def point_of_view(scene, free_turn=True):
     if mode == "character" and who and free_turn:
         directive += (
             f" There is no new turn from the player since your last beat, so this is a second "
-            f"reply in a row and {who} is yours as well: move them, answer as them, let them "
-            f"act. Write only what has not been written yet — do not repeat, replay or "
-            f"paraphrase the beat already on the page, and do not put a line back in their "
+            f"reply in a row and {who} is plainly yours as well: move them, answer as them, "
+            f"let them act. Write only what has not been written yet — do not repeat, replay "
+            f"or paraphrase the beat already on the page, and do not put a line back in their "
             f"mouth that they have already said."
         )
     return directive + "\n\n" + TURN_LABELS
@@ -534,6 +542,11 @@ def speaker_directive(cast, scene, free_turn=True):
     is always allowed, so the safe move is never the wrong one. Narration is the mirror case
     and is told to stay under a single tag, or the model starts re-tagging description instead.
 
+    The played character is *not* excluded. Holding them back entirely read as them leaving the
+    scene: the model would open on a beat for them, remember the rule, and retreat into
+    scenery. So they are allowed, with the constraint that the line must be new — and on a free
+    turn they are openly the model's, because otherwise nobody moves.
+
     `speech.normalize_reply` repairs what still slips through on the way in, so this paragraph
     is the first line of defence rather than the only one.
     """
@@ -570,14 +583,17 @@ def speaker_directive(cast, scene, free_turn=True):
     )
     if normalize_mode(scene.get("mode")) == "character":
         who = (scene.get("player") or "").strip()
-        if who:
-            if free_turn:
-                text += (
-                    f" {who} is yours this turn, so a [char:{who}] beat is allowed here — but "
-                    "only for something they have not said or done already."
-                )
-            else:
-                text += f" Do not write [char:{who}] beats; the player supplies those."
+        if who and free_turn:
+            text += (
+                f" {who} is yours this turn, so a [char:{who}] beat is expected — for something "
+                "they have not said or done already."
+            )
+        elif who:
+            text += (
+                f" {who} is the player's to move, but do not leave them mute: if the scene turns "
+                f"to them, a short [char:{who}] beat of a new line or gesture is right. Never "
+                "repeat one they have already given."
+            )
     return text
 
 
