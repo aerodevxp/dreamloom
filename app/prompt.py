@@ -21,15 +21,30 @@ HISTORY_FLOOR = 0.3
 
 MODE_LABELS = {"narrator": "narrator", "character": "character"}
 
+# Who owns which voice.
+#
+# Two rules, and only one of them is absolute: a line the player has already written is theirs
+# and is never written again. Everything else is negotiable. The narrator is the player for the
+# whole world, so every character is the model's to play — the ones in the scene, the ones in
+# the entries, and the ones the player has spoken for before. A character the player used to
+# play is not retired when they stop playing them: they are ordinary cast again.
+#
+# Character mode is the one place a voice is held back, and only while the player is actively
+# using it — see `player_just_spoke` and the free-turn clause in `point_of_view`. Waiting for
+# a player who has not taken a turn in produces a reply of pure scenery and the scene stalls,
+# so on a second reply in a row {who} is handed back as well.
 MODE_DIRECTIVES = {
     "narrator": (
-        "Point of view: the player is the narrator and speaks for the world. They describe "
-        "places, events and what characters do. Write the speech and action of every character "
-        "except the ones the player is currently voicing, and keep the world reacting."
+        "Point of view: the player is the narrator and speaks for the world. Every character "
+        "is yours to play — anyone in the scene, anyone in the entries, anyone the player has "
+        "spoken for before or is speaking for now. Their lines are theirs and stand; "
+        "everything else is yours to move, answer and push against."
     ),
     "character": (
-        "Point of view: the player speaks only for {who}. Write the world around them — NPCs, "
-        "environment, consequences — and never decide what {who} says or does."
+        "Point of view: the player speaks for {who}. Write the world around them — the other "
+        "characters, the environment, the consequences — and leave what {who} says and does to "
+        "the player. Nobody else is held back: any character the player has spoken for before "
+        "is ordinary cast now, yours to play like the rest."
     ),
 }
 
@@ -217,12 +232,46 @@ def render(text, ctx):
     return text
 
 
-def point_of_view(scene):
+def player_just_spoke(history):
+    """Whether the turn being answered follows something the player just wrote.
+
+    History is the transcript as stored, read before the new assistant message exists, so its
+    last row is whatever the player's most recent act was. `user` means they have just spoken
+    and their character is still theirs; an `assistant` tail (or an empty scene) means this
+    reply follows the model's own last beat — an empty box pressed to Send, a retry, a second
+    press before the first answer — and the player has nobody on stage but has asked anyway.
+    """
+    if not history:
+        return False
+    return (history[-1].get("role") or "") == "user"
+
+
+def point_of_view(scene, free_turn=True):
+    """Whose voices are open this turn.
+
+    Narration opens all of them: the player is the world's narrator, so holding any character
+    back would just leave the model describing a room until someone else moves. Character mode
+    holds only `{who}`, and only while the player is using them — on a free turn the same
+    character is handed back too, because a second reply in a row with nobody moving reads as
+    the scene having stopped.
+
+    Whichever mode this is, the standing rule is the same and is stated with it: what the
+    player has already written is never written again. Handing a voice over is not licence to
+    re-run the beat that is already there.
+    """
     mode = normalize_mode(scene.get("mode"))
     directive = MODE_DIRECTIVES[mode]
+    who = (scene.get("player") or "").strip()
     if "{who}" in directive:
-        who = (scene.get("player") or "").strip() or "their character"
-        directive = directive.replace("{who}", who)
+        directive = directive.replace("{who}", who or "their character")
+    if mode == "character" and who and free_turn:
+        directive += (
+            f" There is no new turn from the player since your last beat, so this is a second "
+            f"reply in a row and {who} is yours as well: move them, answer as them, let them "
+            f"act. Write only what has not been written yet — do not repeat, replay or "
+            f"paraphrase the beat already on the page, and do not put a line back in their "
+            f"mouth that they have already said."
+        )
     return directive
 
 
@@ -433,7 +482,7 @@ def entries_block(rows, budget):
     return ENTRY_INTRO + "\n\n".join(lines), budget
 
 
-def speaker_directive(cast, scene):
+def speaker_directive(cast, scene, free_turn=True):
     names = [c.strip() for c in cast or () if c and c.strip()]
     if not names:
         return ""
@@ -459,7 +508,13 @@ def speaker_directive(cast, scene):
     if normalize_mode(scene.get("mode")) == "character":
         who = (scene.get("player") or "").strip()
         if who:
-            text += f" Do not write [char:{who}] beats; the player supplies those."
+            if free_turn:
+                text += (
+                    f" {who} is yours this turn, so a [char:{who}] beat is allowed here — but "
+                    "only for something they have not said or done already."
+                )
+            else:
+                text += f" Do not write [char:{who}] beats; the player supplies those."
     return text
 
 
@@ -633,11 +688,16 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     cadence, cast, tags, sleep and formatting — are not part of any preset. They survive a
     preset, a raw override and a deleted section, because they are the contract rather than the
     house style.
+
+    Whether the player has just taken a turn is read off the raw history before it is trimmed,
+    and decides how much of the cast the prompt opens up — see `player_just_spoke`. It is
+    computed once here so the point of view and the tag rules cannot disagree about it.
     """
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
     ctx["story_before"] = before
     ctx["story_after"] = after
+    free_turn = not player_just_spoke(history)
 
     if world["use_raw_prompt"]:
         system = render(world["raw_prompt"], ctx)
@@ -646,7 +706,7 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
         parts += [render(e["content"], ctx) for e in extras if e["enabled"]]
         system = "\n\n".join(p for p in parts if p.strip())
 
-    extra_parts = [point_of_view(current or {})]
+    extra_parts = [point_of_view(current or {}, free_turn)]
     extra_parts.append(length_directive(current or {}))
     extra_parts.append(when_directive(current or {}))
     extra_parts.append(clock_directive(current or {}))
@@ -660,7 +720,7 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     cast_text = cast_block(cast_rows)
     if cast_text:
         extra_parts.append(cast_text)
-    speaker = speaker_directive(cast, current or {})
+    speaker = speaker_directive(cast, current or {}, free_turn)
     if speaker:
         extra_parts.append(speaker)
     extra_parts.append(sleep_directive())
