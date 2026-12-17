@@ -1246,11 +1246,6 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 .pov[open] .pov-pop { display: grid; }
 .pov-cast { display: grid; gap: 0.4rem; }
 .pov-panel { display: grid; gap: 0.6rem; }
-/* A rule between the quick chips and the full form, only when both are there. */
-.pov-cast + .pov-panel {
-  border-top: 1px solid var(--line);
-  padding-top: 0.65rem;
-}
 .cast-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .cast-chips form { margin: 0; }
 .chip {
@@ -1272,6 +1267,43 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   background: rgba(183, 156, 248, 0.16);
   border-color: var(--accent);
   color: #f4ecff;
+}
+
+/* The "Custom…" reveal, sat at the bottom of the cast list after the narrator chip. A details
+   rather than a script-toggled box, so the name field is reachable with JS off: the summary is
+   styled as one more chip — a disclosure, not a submit — and the panel it opens is the form
+   that actually names someone. It is lit only while the played name is off the cast list,
+   which is exactly when it is the thing worth reopening. */
+.pov-custom { display: grid; gap: 0.55rem; }
+.pov-custom > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  justify-self: start;
+  width: fit-content;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+.pov-custom > summary::-webkit-details-marker { display: none; }
+.pov-custom > summary::after { content: "▾"; font-size: 0.7rem; color: var(--muted); }
+.pov-custom[open] > summary::after { content: "▴"; }
+.pov-custom > summary:hover { border-color: var(--line-strong); }
+.pov-custom[open] > summary, .pov-custom > summary.on {
+  border-color: var(--accent);
+  color: #f4ecff;
+}
+.pov-custom form {
+  border-top: 1px solid var(--line);
+  padding-top: 0.6rem;
 }
 .pov-panel label { gap: 0.3rem; }
 .pov-panel button { justify-self: start; }

@@ -99,18 +99,20 @@
       <textarea name="content" rows="1" placeholder="Write… (empty box + Send asks for a reply)" {% if not pending %}autofocus{% endif %}></textarea>
     </form>
 
+    {% set lower_cast = cast|map('lower')|list %}
+    {% set custom = playing and ((scene.player or '')|lower) not in lower_cast %}
     <details class="pov{% if playing %} playing{% endif %}">
       <summary title="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
                aria-label="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
                {% if pov_tint %}style="--who: {{ pov_tint }}"{% endif %}>🎭</summary>
 
       <div class="pov-pop">
-        {% if cast %}
-          <div class="pov-cast">
+        <div class="pov-cast">
+          {% if cast %}
             <p class="muted tiny">Tap a character to play them straight away.</p>
             <div class="cast-chips">
               {% for name in cast %}
-                {% set on = scene.mode == 'character' and (scene.player or '')|lower == name|lower %}
+                {% set on = playing and ((scene.player or '')|lower == name|lower) %}
                 <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
                   <input type="hidden" name="mode" value="character">
                   <input type="hidden" name="player" value="{{ name }}">
@@ -118,28 +120,27 @@
                 </form>
               {% endfor %}
             </div>
-          </div>
-        {% endif %}
-
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
-          <label>You play
-            <select name="mode">
-              {% if scene.mode == 'character' %}
-                <option value="narrator">the narrator — you speak for the world</option>
-                <option value="character" selected>one character — the model runs the world</option>
-              {% else %}
-                <option value="narrator" selected>the narrator — you speak for the world</option>
-                <option value="character">one character — the model runs the world</option>
-              {% endif %}
-            </select>
-          </label>
-          {% if cast %}
-            <label>Or type any name<input name="player" value="{{ scene.player }}" placeholder="Name"></label>
           {% else %}
-            <p class="muted tiny">No entries in this world yet. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add an NPC</a>.</p>
+            <p class="muted tiny">Nobody is in this world yet — <a href="/worlds/{{ world.id }}/entities/new?kind=npc">add an NPC</a>, or narrate, or name someone yourself.</p>
+            <div class="cast-chips"></div>
           {% endif %}
-          <button>Save</button>
-        </form>
+
+          <div class="cast-chips">
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
+              <input type="hidden" name="mode" value="narrator">
+              <button type="submit" class="chip{% if not playing %} on{% endif %}" data-mode="narrator" aria-pressed="{{ 'true' if not playing else 'false' }}">Narrator</button>
+            </form>
+          </div>
+
+          <details class="pov-custom"{% if custom %} open{% endif %}>
+            <summary{% if custom %} class="on"{% endif %}>Custom…</summary>
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
+              <input type="hidden" name="mode" value="character">
+              <label>Play as<input name="player" value="{{ scene.player }}" placeholder="A name" autocomplete="off"></label>
+              <button>Start playing</button>
+            </form>
+          </details>
+        </div>
       </div>
     </details>
 
@@ -330,8 +331,9 @@ function beat(seg) {
 const povBox = document.querySelector(".pov");
 const povSummary = povBox.querySelector("summary");
 const povState = document.getElementById("pov-state");
-const povSelect = povBox.querySelector('select[name="mode"]');
 const povInput = povBox.querySelector('input[name="player"]');
+const povCustom = povBox.querySelector(".pov-custom");
+const povCustomChip = povCustom ? povCustom.querySelector("summary") : null;
 
 function paintUser(mid, segments) {
   const msg = document.querySelector('.msg.user[data-mid="' + mid + '"]');
@@ -345,6 +347,9 @@ function paintUser(mid, segments) {
 
 function applyPov(d) {
   const playing = d.mode === "character" && d.player;
+  const who = (d.player || "").toLowerCase();
+  let named = false;
+
   povBox.classList.toggle("playing", !!playing);
   if (playing && d.tint) povSummary.style.setProperty("--who", d.tint);
   else povSummary.style.removeProperty("--who");
@@ -355,14 +360,28 @@ function applyPov(d) {
   povSummary.setAttribute("aria-label", label);
   povState.textContent = playing ? "playing " + d.player : "narrating";
 
-  if (povSelect) povSelect.value = d.mode;
   if (povInput) povInput.value = d.player || "";
 
-  const who = (d.player || "").toLowerCase();
+  /* The narrator chip and the cast chips are both toggles on the same state, so only one can
+     ever be lit. The Custom disclosure is not one: it is lit only when the current name is not
+     on the cast list, i.e. when it is the thing that would have to be reopened to change it. */
   for (const chip of povBox.querySelectorAll(".chip")) {
-    const on = d.mode === "character" && chip.dataset.name.toLowerCase() === who;
+    let on = false;
+    if (chip.dataset.mode === "narrator") {
+      on = d.mode !== "character";
+    } else if (chip.dataset.name) {
+      on = d.mode === "character" && chip.dataset.name.toLowerCase() === who;
+      if (on) named = true;
+    } else {
+      continue;
+    }
     chip.classList.toggle("on", on);
     chip.setAttribute("aria-pressed", String(on));
+  }
+
+  if (povCustom) {
+    povCustom.open = false;
+    if (povCustomChip) povCustomChip.classList.toggle("on", !!playing && !named);
   }
 
   for (const [mid, segs] of Object.entries(d.user_beats || {})) paintUser(mid, segs);
