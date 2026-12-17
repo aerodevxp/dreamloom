@@ -1,5 +1,15 @@
 {% extends "base.html" %}
 {% block title %}{{ scene.title }} · {{ timeline.title }} · {{ world.name }}{% endblock %}
+{% block head %}
+<script>
+/* The scene is arrived at from the bottom. A restored position is therefore always the wrong
+   one — it is wherever the reader happened to be mid-transcript last time, not the newest
+   beat. Switching the restoration off has to happen here, in the head, and not in the script
+   at the foot of the body: by then the browser has already restored. The scroll itself is
+   driven further down. */
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+</script>
+{% endblock %}
 {% block bodyclass %}rp{% endblock %}
 {% block body %}
 <div class="scene-bar">
@@ -423,15 +433,66 @@ function beat(seg) {
   return el;
 }
 
-/* Following the stream is opt-in after the first jump: while the reader sits near the bottom
-   the page keeps up, and the moment they scroll off to reread something it stops pulling them
-   back down. The initial landing is unconditional because otherwise a fresh reply on a long
-   transcript would stream entirely below the fold. */
+/* Following the stream is opt-in: it holds until the reader asks otherwise, and a layout shift
+   on its own never counts as asking. Only three things move the flag — a wheel, a finger or a
+   key — and the position is then read on the scroll that follows them.
+
+   Plain `scroll` events are deliberately not the trigger. The page grows under the reader all
+   the time (a font swapping in, an avatar decoding, a reply arriving) and the browser's own
+   scroll anchoring nudges `scrollTop` when it does. Reading those nudges as intent is what let
+   the landing quietly unstick itself a moment after it ran, leaving the reader short of the
+   bottom with no way to know the page had given up.
+
+   The scroller is read from the document rather than assumed: `body` carries `overflow-x:
+   hidden`, and which element actually scrolls is not worth guessing at. */
 const NEAR_BOTTOM = 120;
+const scroller = document.scrollingElement || document.documentElement;
 let stick = true;
+let userMoved = false;
+
+const atBottom = () =>
+  scroller.scrollHeight - scroller.scrollTop - window.innerHeight <= NEAR_BOTTOM;
+
+function jump() {
+  scroller.scrollTop = scroller.scrollHeight;
+  /* An engine that scrolls the body instead of the root gets the same number. */
+  document.body.scrollTop = scroller.scrollHeight;
+  window.scrollTo(0, scroller.scrollHeight);
+}
+
+/* One call is not enough on its own: at this point the layout is still settling, and a single
+   jump measures a page the stylesheet and the fonts have not finished with. So it jumps, jumps
+   again on the next frame once that frame has been laid out, and is repeated on `load`. */
+function toLatest() {
+  jump();
+  requestAnimationFrame(() => { if (stick) jump(); });
+}
+
+for (const ev of ["wheel", "touchmove"]) {
+  addEventListener(ev, () => { userMoved = true; }, { passive: true });
+}
+addEventListener("keydown", () => { userMoved = true; });
 addEventListener("scroll", () => {
-  stick = window.innerHeight + window.scrollY >= document.body.scrollHeight - NEAR_BOTTOM;
+  if (userMoved) stick = atBottom();
 }, { passive: true });
+
+/* The other half: anything that makes the stage taller drags the view back down for as long as
+   the flag holds, so a late layout or a reply streaming in never grows below the fold. Each
+   jump waits for a frame so it lands after the resize that caused it. */
+let watcher = null;
+function watchStage() {
+  if (!("ResizeObserver" in window)) return;
+  const stage = document.querySelector(".stage");
+  if (!stage) return;
+  if (watcher) watcher.disconnect();
+  watcher = new ResizeObserver(() => requestAnimationFrame(() => { if (stick) jump(); }));
+  watcher.observe(stage);
+}
+
+/* The restoration flag is set in the head block above, before the browser could act on it. */
+toLatest();
+addEventListener("load", () => { if (stick) toLatest(); });
+watchStage();
 
 const povBox = document.querySelector(".pov");
 const povSummary = povBox.querySelector("summary");
@@ -575,7 +636,9 @@ if (target) {
   target = live;
   live.hidden = false;
 }
-window.scrollTo(0, document.body.scrollHeight);
+/* A reload into a running job is still an arrival at the scene, so it lands at the end too. */
+toLatest();
+watchStage();
 
 let closed = false;
 
@@ -608,7 +671,9 @@ function fail(message) {
    touched, and the `?job=` is dropped so a later refresh does not re-attach a finished job.
 
    The stage holds no listeners of its own — everything is delegated from the document — so
-   nothing is lost by replacing it. A fetch or parse that fails still falls back to the reload. */
+   nothing is lost by replacing it. The one thing that cannot survive the swap is the resize
+   watch, which was aimed at the old subtree, so it is pointed at the fresh one here. A fetch
+   or parse that fails still falls back to the reload. */
 async function finish() {
   if (closed) return;
   settle();
@@ -621,9 +686,10 @@ async function finish() {
     const here = document.querySelector(".stage");
     if (!fresh || !here) throw new Error("no stage to swap");
     here.replaceWith(fresh);
+    watchStage();
     window.scrollTo(0, y);
     history.replaceState(history.state, "", location.pathname);
-    if (stick) window.scrollTo(0, document.body.scrollHeight);
+    if (stick) jump();
   } catch (err) {
     console.warn("[dreamloom] could not settle the turn in place — reloading", err);
     location.reload();
@@ -647,7 +713,7 @@ function paint(segments) {
   for (const seg of segments) frag.append(beat(seg));
   if (!frag.childNodes.length) return;
   target.replaceChildren(frag);
-  if (stick) window.scrollTo(0, document.body.scrollHeight);
+  if (stick) jump();
 }
 
 if (jobState === "error") {
