@@ -19,6 +19,7 @@ from .prompt import (
     MODE_LABELS,
     assemble,
     normalize_mode,
+    opened_on,
     suggest_brief,
     suggest_opened,
     suggest_when,
@@ -53,6 +54,16 @@ class _Cancelled(Exception):
 
 def reason(exc):
     return str(exc) or exc.__class__.__name__
+
+
+def day_of_when(text):
+    """The day a handwritten timeframe names, kept whole.
+
+    `db.day_of` truncates at the first comma because it feeds a stamp that is already half
+    built; a typed timeframe is often "the festival, 12 May", where both halves belong to the
+    day and neither should be dropped when a stamp is re-anchored onto it.
+    """
+    return " ".join((text or "").split())[:80] or "today"
 
 
 def spawn(coro):
@@ -956,10 +967,27 @@ async def run_split(job_id, entity_id):
 
 
 async def run_scene(job_id, world_id, timeline_id, title, when, brief):
+    """Plan and open a scene inside whatever the form already settled.
+
+    Every field the form already carried is passed to the model as fixed, and the fields it is
+    asked to invent are framed against them: the agenda has to be the brief's own pressure and
+    the opening stamp has to land on the typed timeframe's day. Without that the model planned
+    a scene purely from the previous scene's summary, and the brief arrived as a caption on a
+    scene nobody had asked for.
+
+    The same rules are enforced here rather than trusted to the model. A urlencoded form's
+    `when` can be in any year the prose likes, and `db.add_scene` resolves a year disagreement
+    by overwriting the *timeframe* with the opening stamp's day — so a typed timeframe is
+    re-anchored onto the stamp first and the disagreement never arises.
+    """
+    typed_when = (when or "").strip()
+    typed_brief = (brief or "").strip()
     want = ["where", "opened_at", "agenda"]
-    for name, value in (("title", title), ("when", when), ("brief", brief)):
+    for name, value in (("title", title), ("when", typed_when), ("brief", typed_brief)):
         if not value:
             want.append(name)
+    given = {"title": (title or "").strip(), "when": typed_when, "brief": typed_brief}
+
     try:
         with db.session() as conn:
             world = world_or_404(conn, world_id)
@@ -970,19 +998,33 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
         if previous is not None:
             await refresh_summary(previous["id"])
 
-        plan = await llm.plan_scene(world, timeline, previous, cast, want)
+        plan = await llm.plan_scene(world, timeline, previous, cast, want, given)
 
         title = (title or plan.get("title") or "").strip()[:80]
-        when = (when or plan.get("when") or "").strip()[:80]
-        brief = (brief or plan.get("brief") or "").strip()[:400]
+        when = (typed_when or plan.get("when") or "").strip()[:80]
+        brief = (typed_brief or plan.get("brief") or "").strip()[:400]
         where = (plan.get("where") or "").strip()[:120]
         opened = (plan.get("opened_at") or "").strip()[:120]
         agenda = (plan.get("agenda") or "").strip()[:200]
+
+        # A brief the player typed already says what the scene is for, so it stands in for an
+        # agenda the model declined to give — and an agenda taken from their own words is not
+        # invented spoiler, so it is not blurred.
+        from_model = bool(agenda)
+        if not agenda and typed_brief:
+            agenda = typed_brief
+
         if not when:
             when = suggest_when(previous["when_at"] if previous else timeline["time"])
         if not brief:
             brief = suggest_brief()
-        if not opened:
+        if typed_when:
+            if not opened:
+                opened = opened_on(when)
+            elif db.day_of(opened).lower() != day_of_when(when).lower():
+                # The clock time stays the model's; the day belongs to the handwriting.
+                opened = db.move_day(opened, day_of_when(when))
+        elif not opened:
             opened = suggest_opened(previous["opened_at"] if previous else when)
 
         with db.session() as conn:
@@ -996,7 +1038,7 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
                 opened_at=opened,
                 time=opened,
                 agenda=agenda or None,
-                agenda_ai=1 if agenda else None,
+                agenda_ai=(1 if from_model else 0) if agenda else None,
             )
             db.set_state(
                 conn, scene["id"], scene["location"], scene["time"], scene["agenda"],
@@ -2244,6 +2286,13 @@ def create_scene(
     when: str = Form(""),
     brief: str = Form(""),
 ):
+    """Open a scene, straight through when a title and timeframe were typed.
+
+    A fully typed scene never touches the model, so what was typed is exactly what is stored.
+    The opening stamp is placed on the typed timeframe's own day, and the typed brief becomes
+    the agenda — it is the same statement of intent, and it is not hidden as an invented
+    spoiler because the player wrote it.
+    """
     title = title.strip()
     when = when.strip()
     brief = brief.strip()
@@ -2259,17 +2308,23 @@ def create_scene(
             return RedirectResponse(
                 f"/worlds/{world_id}/scenes-draft/{running['id']}", status_code=303
             )
-        if title and when and brief:
+        # A title and a timeframe are enough to skip the model. The brief is not required:
+        # waiting on a model that may be down just to name a scene that already has its title
+        # and its moment is what made this feel broken, and a blank brief is filled in later
+        # from the scene's own settings.
+        if title and when:
             previous = db.current_scene(conn, timeline_id)
             previous_id = previous["id"] if previous else None
-            opened = suggest_opened(when)
+            opened = opened_on(when)
             scene = db.add_scene(
                 conn, timeline_id, title, when_at=when, brief=brief,
-                opened_at=opened, time=opened, agenda_ai=0,
+                opened_at=opened, time=opened,
+                agenda=brief or None,
+                agenda_ai=0 if brief else None,
             )
             db.set_state(
                 conn, scene["id"], scene["location"], scene["time"], scene["agenda"],
-                agenda_ai=0,
+                agenda_ai=scene["agenda_ai"],
             )
             scene_id = scene["id"]
         else:

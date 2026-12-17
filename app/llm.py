@@ -259,11 +259,17 @@ SPLIT_SYSTEM = (
 SCENE_SYSTEM = (
     "You are planning the next scene of an ongoing roleplay. You get the world, the previous "
     "scene's state and the scene this one follows, and you invent only the parts of the new "
-    "scene that were left blank.\n"
+    "scene that were left blank. Anything listed as written by hand is fixed: it is what the "
+    "player wants, so never rewrite it and never plan around it — plan inside it.\n"
     "You always open the scene, even when its title, timeframe and brief were typed by hand: "
     "`where` is the concrete location it opens in, `opened_at` is the moment it opens and "
     "`agenda` is what is meant to happen in it. All three are consistent with the previous "
-    "scene and free to move on from it.\n"
+    "scene and free to move on from it, and all three serve a handwritten brief and timeframe "
+    "when there are any.\n"
+    "A handwritten brief is the scene's purpose, so the agenda is that brief's own pressure: "
+    "the same intention, said as a thing about to happen, not a second idea of your own. A "
+    "handwritten timeframe is the scene's day, so `opened_at` carries that date — never a day "
+    "before or after it, and never a different year.\n"
     "`opened_at` always carries a weekday, a date and a clock time, at or after the previous "
     "scene's clock. `when` and `opened_at` are one moment at two grains and must carry the "
     "same date and year; `when` is the coarser of the two. The agenda is the scene's pressure, "
@@ -743,7 +749,17 @@ def _json_object(text):
     return data if isinstance(data, dict) else {}
 
 
-async def plan_scene(world, timeline, previous, cast, want):
+async def plan_scene(world, timeline, previous, cast, want, given=None):
+    """Plan the parts of a new scene that were left blank, inside the parts that were typed.
+
+    `given` carries the hand-typed title, timeframe and brief. They are stated back at the
+    model as fixed on their own lines rather than being left implicit in `want`, so a small
+    model can see them as constraints: the agenda has to be the brief's pressure rather than a
+    new idea, `where` has to be where the brief happens, and the opening stamp has to land on
+    the typed timeframe's date. Without them the model read the previous scene's summary and
+    invented a scene of its own, and the brief only arrived afterwards as a caption on it.
+    """
+    given = given or {}
     lines = [
         f"World: {world['name']}",
         f"Description: {world['description'] or '—'}",
@@ -765,7 +781,34 @@ async def plan_scene(world, timeline, previous, cast, want):
         ]
     if cast:
         lines += ["", "Cast: " + ", ".join(cast)]
+
+    fixed = [
+        (label, given.get(key))
+        for key, label in (("title", "Title"), ("when", "When"), ("brief", "Brief"))
+        if given.get(key)
+    ]
+    if fixed:
+        lines += ["", "Written by hand — fixed, do not rewrite them:"]
+        lines += [f"{label}: {value}" for label, value in fixed]
+
+    notes = []
+    if given.get("brief") and "agenda" in want:
+        notes.append(
+            "The agenda is the pressure inside that brief, said plainly as what is meant to "
+            "happen here. It must be readable out of the brief, not a new idea."
+        )
+    if given.get("brief") or given.get("title"):
+        notes.append("`where` is the concrete place that brief happens in.")
+    if given.get("when") and "opened_at" in want:
+        notes.append(
+            "`opened_at` opens on that timeframe's own day — the same date, with a weekday "
+            "and a clock time — never a day before or after it."
+        )
+
     lines += ["", "Fill in only these fields: " + ", ".join(want)]
+    if notes:
+        lines += ["", "How the invented fields must relate to what was typed:"]
+        lines += [f"- {note}" for note in notes]
     prompt = "\n".join(lines)
 
     async with httpx.AsyncClient(timeout=120) as client:

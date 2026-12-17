@@ -124,6 +124,23 @@ def suggest_opened(previous):
     return f"{stamp.strftime('%A')} {stamp.isoformat()}, {random.choice(CLOCK_FALLBACKS)}"
 
 
+def opened_on(when):
+    """An opening stamp on the timeframe's own day.
+
+    A handwritten timeframe is the anchor, so the clock must not wander onto another date the
+    way `suggest_opened`'s 0-to-2 day offset would — a scene dated Friday that opens on Sunday
+    is a contradiction the prose then has to honour. Where the timeframe carries an ISO date
+    the stamp uses that date and its weekday; otherwise the timeframe is carried as the day,
+    comma and all, because both halves of "the festival, 12 May" belong to it.
+    """
+    day = " ".join(str(when or "").split()) or "today"
+    clock = random.choice(CLOCK_FALLBACKS)
+    base = _stamped(day)
+    if base:
+        return f"{base.strftime('%A')} {base.isoformat()}, {clock}"
+    return f"{day}, {clock}"
+
+
 def suggest_brief():
     return random.choice(BRIEF_FALLBACKS)
 
