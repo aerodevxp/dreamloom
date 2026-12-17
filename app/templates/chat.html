@@ -49,7 +49,10 @@
 <section class="stage">
   {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
   {% for m in messages %}
-    {% set fb = scene.player if m.role == 'user' else '' %}
+    {# A player turn is read from its own frozen speaker, not from who is being played now, so
+       switching voice never rewrites the beats already on the page. Rows written before the
+       column existed carry nothing and fall back to the scene's current player. #}
+    {% set fb = (m.speaker or scene.player) if m.role == 'user' else '' %}
     <div class="msg {{ m.role }}" data-mid="{{ m.id }}">
       {% if pending and not failed and pending.message_id == m.id %}
         <p class="gen-placeholder">Generating…</p>
@@ -130,7 +133,7 @@
       <div class="pov-pop">
         <div class="pov-cast">
           {% if cast %}
-            <p class="muted tiny">Tap a character to play them straight away.</p>
+            <p class="muted tiny">Tap a character to play them straight away. Beats already on the page keep whoever wrote them.</p>
             <div class="cast-chips">
               {% for name in cast %}
                 {% set on = playing and ((scene.player or '')|lower == name|lower) %}
@@ -433,6 +436,9 @@ const povInput = povBox.querySelector('input[name="player"]');
 const povCustom = povBox.querySelector(".pov-custom");
 const povCustomChip = povCustom ? povCustom.querySelector("summary") : null;
 
+/* Repaint one already-sent player beat. The server re-parses each row under its own stored
+   speaker, so a switch only changes the turns that were narration before the column existed —
+   the ones stamped with a name come back exactly as they were. */
 function paintUser(mid, segments) {
   const msg = document.querySelector('.msg.user[data-mid="' + mid + '"]');
   if (!msg) return;

@@ -240,6 +240,7 @@ CREATE TABLE IF NOT EXISTS message (
     scene_id INTEGER NOT NULL REFERENCES scene(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
+    speaker TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -452,6 +453,7 @@ CREATE TABLE message_new (
     scene_id INTEGER NOT NULL REFERENCES scene(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
+    speaker TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
@@ -470,6 +472,10 @@ def _rebuild_message():
         log.warning("message has timeline_id but no scene_id — leaving it alone")
         return False
 
+    # `speaker` may not exist yet on a database old enough to still carry `timeline_id`; the
+    # column is re-added below by init_db, so here it is only carried across when present.
+    carried = "speaker" if "speaker" in cols else "''"
+
     conn = connect()
     conn.isolation_level = None
     try:
@@ -480,9 +486,9 @@ def _rebuild_message():
             "WHERE scene_id IS NULL;"
             "DELETE FROM message WHERE scene_id IS NULL;"
             + MESSAGE_TABLE
-            + """
-INSERT INTO message_new (id, scene_id, role, content, created)
-    SELECT id, scene_id, role, content, created FROM message;
+            + f"""
+INSERT INTO message_new (id, scene_id, role, content, created, speaker)
+    SELECT id, scene_id, role, content, created, {carried} FROM message;
 DROP TABLE message;
 ALTER TABLE message_new RENAME TO message;
 CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id);
@@ -637,6 +643,18 @@ def init_db():
         _ensure_column(conn, "entity", "font", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "entity", "importance", "TEXT NOT NULL DEFAULT 'normal'")
         _ensure_column(conn, "scene", "agenda_ai", "INTEGER NOT NULL DEFAULT 0")
+
+        # Who typed a player turn, frozen on the row. Before this the scene's current player
+        # was applied to every past user message at render time, so switching voice rewrote the
+        # whole transcript's attribution. The backfill below snapshots the scene's player onto
+        # the rows that exist now — the best guess available, and from then on they never move.
+        if _ensure_column(conn, "message", "speaker", "TEXT NOT NULL DEFAULT ''"):
+            conn.execute(
+                "UPDATE message SET speaker = COALESCE("
+                "(SELECT NULLIF(s.player, '') FROM scene s WHERE s.id = message.scene_id), '') "
+                "WHERE role = 'user' AND (SELECT s.mode FROM scene s "
+                "WHERE s.id = message.scene_id) = 'character'"
+            )
 
         # The typed entity columns. Every one is additive and defaulted to '', so an older row
         # simply has empty fields and its old `content` still reads.
@@ -1221,10 +1239,17 @@ def cancel_job(job_id):
         return cur.rowcount > 0
 
 
-def add_message(conn, scene_id, role, content=""):
+def add_message(conn, scene_id, role, content="", speaker=""):
+    """Write one turn.
+
+    `speaker` is the character a player message was typed as, frozen on the row. Empty means
+    narration — and, on an assistant reply, that it carries its own `[tag]` attribution in the
+    prose instead. It is deliberately *not* copied from the scene: the scene's player changes,
+    and a past turn was made by whoever held the pen at the time.
+    """
     cur = conn.execute(
-        "INSERT INTO message (scene_id, role, content) VALUES (?, ?, ?)",
-        (scene_id, role, content),
+        "INSERT INTO message (scene_id, role, content, speaker) VALUES (?, ?, ?, ?)",
+        (scene_id, role, content, (speaker or "").strip()),
     )
     return cur.lastrowid
 
@@ -1357,7 +1382,8 @@ def set_summary(conn, scene_id, summary):
 def scene_messages(conn, scene_id, limit=40):
     found = rows(
         conn.execute(
-            "SELECT role, content FROM message WHERE scene_id = ? ORDER BY id", (scene_id,)
+            "SELECT role, content, speaker FROM message WHERE scene_id = ? ORDER BY id",
+            (scene_id,),
         )
     )
     return found[-limit:]
@@ -1426,8 +1452,9 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
             earlier.get("reply_paragraphs"),
         )
         conn.execute(
-            "INSERT INTO message (scene_id, role, content, created) "
-            "SELECT ?, role, content, created FROM message WHERE scene_id = ? ORDER BY id",
+            "INSERT INTO message (scene_id, role, content, speaker, created) "
+            "SELECT ?, role, content, speaker, created FROM message WHERE scene_id = ? "
+            "ORDER BY id",
             (copy["id"], earlier["id"]),
         )
 
@@ -1438,8 +1465,9 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
         scene.get("reply_paragraphs"),
     )
     conn.execute(
-        "INSERT INTO message (scene_id, role, content, created) "
-        "SELECT ?, role, content, created FROM message WHERE scene_id = ? AND id < ? ORDER BY id",
+        "INSERT INTO message (scene_id, role, content, speaker, created) "
+        "SELECT ?, role, content, speaker, created FROM message WHERE scene_id = ? AND id < ? "
+        "ORDER BY id",
         (fork["id"], scene["id"], message_id or (1 << 62)),
     )
     return new_timeline, fork["id"]
@@ -1473,8 +1501,9 @@ def branch_timeline(conn, world_id, timeline):
             scene.get("reply_paragraphs"),
         )
         conn.execute(
-            "INSERT INTO message (scene_id, role, content, created) "
-            "SELECT ?, role, content, created FROM message WHERE scene_id = ? ORDER BY id",
+            "INSERT INTO message (scene_id, role, content, speaker, created) "
+            "SELECT ?, role, content, speaker, created FROM message WHERE scene_id = ? "
+            "ORDER BY id",
             (copy["id"], scene["id"]),
         )
     if not scenes(conn, new_id):

@@ -1269,6 +1269,11 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     entries always make it, the low-importance tail is what gives way, and the transcript only
     gets what is left.
 
+    History is read with each player turn's own `speaker` so the assembler can label it. The
+    scene's current player is only a fallback for rows written before the column existed; every
+    turn made since carries the name it was typed as, so a scene that switches voice mid-way
+    still reads correctly to the model.
+
     Cancelling is checked in the stream callback rather than polled: the job id sits in
     `_cancel`, and the next chunk raises so the connection to the model unwinds instead of
     running to completion. Whatever prose arrived is kept — a stopped turn is a short reply,
@@ -1292,7 +1297,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             extras = presets.effective_extras(conn, world_id, timeline_id, scene_id)
             history = db.rows(
                 conn.execute(
-                    "SELECT role, content FROM message WHERE scene_id = ? ORDER BY id",
+                    "SELECT role, content, speaker FROM message WHERE scene_id = ? ORDER BY id",
                     (scene_id,),
                 )
             )
@@ -1754,16 +1759,20 @@ async def job_stream(job_id: int, cursor: int = 0):
                 message_id = job["message_id"]
                 cast = db.cast(conn, job["world_id"])
                 text = ""
+                speaker = ""
                 if message_id:
                     row = db.one(
-                        conn.execute("SELECT content FROM message WHERE id = ?", (message_id,))
+                        conn.execute(
+                            "SELECT content, speaker FROM message WHERE id = ?", (message_id,)
+                        )
                     )
                     text = (row or {}).get("content") or ""
+                    speaker = (row or {}).get("speaker") or ""
 
             if text != last:
                 last = text
                 yield "event: segments\ndata: " + json.dumps(
-                    {"segments": speech.parse(text, cast)}
+                    {"segments": speech.parse_message(text, cast, speaker)}
                 ) + "\n\n"
 
             if status in ("done", "cancelled"):
@@ -2603,6 +2612,10 @@ def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int)
 
     `fonts` is name → font family for whoever in this world has chosen a voice, already
     resolved from the stored key to the stylesheet's own stack.
+
+    Every user message carries its own `speaker`, so the transcript is read from the rows.
+    `scene.player` is still passed implicitly by the template as a fallback for rows written
+    before the column existed.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -2659,15 +2672,20 @@ def post_message(
 ):
     """Take the player's turn, and by default answer it.
 
+    Who the turn was typed as is stamped onto the row here, from the scene as it stands at this
+    moment — so later switching the point of view leaves this message attributed to whoever
+    wrote it. Empty in narrator mode, which is narration.
+
     An empty box with Send is a request for a reply on its own, so the two are decided apart:
     `content` writes a message only when there is one, and `action` decides whether a turn
     follows. "Add without generating" saves and stops.
     """
     text = content.strip()
     with db.session() as conn:
-        scene_or_404(conn, timeline_id, scene_id)
+        scene = scene_or_404(conn, timeline_id, scene_id)
         if text:
-            db.add_message(conn, scene_id, "user", text)
+            who = (scene.get("player") or "").strip() if scene["mode"] == "character" else ""
+            db.add_message(conn, scene_id, "user", text, who)
 
     if action == "add":
         return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
@@ -2690,10 +2708,11 @@ def edit_message(
 ):
     """Rewrite one message in place.
 
-    Only the text changes — the row keeps its id, its role and its place, so nothing else in
-    the transcript shifts. An assistant reply is normalised on the way in for the same reason
-    `run_chat` normalises one on the way out: an edit that strips the opening `[narrator]`
-    should not leave a beat with no speaker.
+    Only the text changes — the row keeps its id, its role, its place and its speaker, so
+    nothing else in the transcript shifts and an edited line does not silently change hands. An
+    assistant reply is normalised on the way in for the same reason `run_chat` normalises one on
+    the way out: an edit that strips the opening `[narrator]` should not leave a beat with no
+    speaker.
 
     A blank box keeps whatever is already stored rather than writing an empty beat, because an
     empty message renders as a blank bubble with nothing to click.
@@ -2787,12 +2806,15 @@ async def set_scene_mode(
     mode: str = Form("narrator"),
     player: str = Form(""),
 ):
-    """Switch who the player speaks for, and repaint what they have already typed.
+    """Switch who the player speaks for from now on.
 
-    The picker is a fetch, so this answers with JSON: the mode, the name, the colour for it and
-    the player's own past messages re-parsed under the new attribution. Without the re-parse a
-    message typed while narrating would keep reading as narration after the switch. A plain
-    form post still works — it gets a redirect and a reload instead.
+    Only the scene changes; the messages already written keep the speaker they were stamped
+    with. The repaint that comes back re-parses each of the player's past beats under *its own*
+    speaker, falling back to the new player only for rows written before the column existed —
+    so switching to Raph no longer rewrites a narrated turn into Raph's.
+
+    The picker is a fetch, so this answers with JSON. A plain form post still works — it gets a
+    redirect and a reload instead.
     """
     mode = db.normalize_mode(mode)
     player = player.strip() if mode == "character" else ""
@@ -2807,7 +2829,7 @@ async def set_scene_mode(
         voice = cast_font_css(conn, world_id, player) if player else {}
         mine = db.rows(
             conn.execute(
-                "SELECT id, content FROM message WHERE scene_id = ? AND role = 'user' "
+                "SELECT id, content, speaker FROM message WHERE scene_id = ? AND role = 'user' "
                 "ORDER BY id",
                 (scene_id,),
             )
@@ -2821,7 +2843,9 @@ async def set_scene_mode(
                 "tint": tint,
                 "voice": voice,
                 "user_beats": {
-                    str(row["id"]): speech.parse_message(row["content"], cast, player)
+                    str(row["id"]): speech.parse_message(
+                        row["content"], cast, row["speaker"] or player
+                    )
                     for row in mine
                 },
             }

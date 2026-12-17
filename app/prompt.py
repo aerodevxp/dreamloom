@@ -48,6 +48,19 @@ MODE_DIRECTIVES = {
     ),
 }
 
+# How a player turn is labelled on its way to the model. The label travels with the turn that
+# was stamped with it, so a scene that starts as narration and later switches to a character
+# reads to the model as a switch rather than as the whole transcript having been that character
+# all along. The rule under it matters as much as the label: without it the model tries to
+# *perform* the prefix, or treats a changed label as a new entrant.
+TURN_LABELS = (
+    "The player's own turns arrive labelled with the name they were speaking for — `Narrator:` "
+    "when they were narrating, or a character's name when they were playing them. The label "
+    "belongs to that one turn: a different label on a later turn means the player switched "
+    "voice, not that somebody new walked in, and a `Narrator:` turn is the player describing "
+    "the world rather than any character acting. Never repeat the label in the prose."
+)
+
 STAMPED = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
 WHEN_FALLBACKS = [
@@ -246,6 +259,27 @@ def player_just_spoke(history):
     return (history[-1].get("role") or "") == "user"
 
 
+def label_turns(history, fallback=""):
+    """Prefix every player turn with the name it was typed as.
+
+    The speaker is frozen on each row, so this is a replay of what the player actually did
+    rather than a restatement of the scene's current setting. `fallback` — the scene's player
+    right now — only covers rows written before the column existed.
+
+    Assistant turns are left alone: they carry their own `[tag]` attribution in the prose, and
+    prefixing them would double it. A turn with no speaker and no fallback is labelled
+    `Narrator:`, which is exactly what a narrating player is.
+    """
+    out = []
+    for m in history:
+        if (m.get("role") or "") != "user":
+            out.append({"role": m.get("role") or "assistant", "content": m.get("content") or ""})
+            continue
+        who = (m.get("speaker") or fallback or "").strip() or "Narrator"
+        out.append({"role": "user", "content": f"{who}: {m.get('content') or ''}"})
+    return out
+
+
 def point_of_view(scene, free_turn=True):
     """Whose voices are open this turn.
 
@@ -258,6 +292,10 @@ def point_of_view(scene, free_turn=True):
     Whichever mode this is, the standing rule is the same and is stated with it: what the
     player has already written is never written again. Handing a voice over is not licence to
     re-run the beat that is already there.
+
+    The turn-label rule rides along here rather than in the tag section, because it is about
+    reading the transcript, not about writing beats — and it is what stops a mid-scene switch
+    of voice from being read as an error, or as a stranger arriving.
     """
     mode = normalize_mode(scene.get("mode"))
     directive = MODE_DIRECTIVES[mode]
@@ -272,7 +310,7 @@ def point_of_view(scene, free_turn=True):
             f"paraphrase the beat already on the page, and do not put a line back in their "
             f"mouth that they have already said."
         )
-    return directive
+    return directive + "\n\n" + TURN_LABELS
 
 
 LENGTHS = {
@@ -692,12 +730,17 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     Whether the player has just taken a turn is read off the raw history before it is trimmed,
     and decides how much of the cast the prompt opens up — see `player_just_spoke`. It is
     computed once here so the point of view and the tag rules cannot disagree about it.
+
+    Every player turn is labelled with the name it was typed as before any of that, by
+    `label_turns` — so the model reads a switch of voice in the transcript itself rather than
+    inferring the whole scene from the current setting.
     """
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
     ctx["story_before"] = before
     ctx["story_after"] = after
     free_turn = not player_just_spoke(history)
+    history = label_turns(history, (current or {}).get("player") or "")
 
     if world["use_raw_prompt"]:
         system = render(world["raw_prompt"], ctx)

@@ -230,7 +230,10 @@ EXTRACT_SYSTEM = (
 SUMMARY_SYSTEM = (
     "You keep the running notes of a roleplay. Summarise the scene in 2 to 4 sentences of "
     "plain prose: who is present, where, when, and what changed or was decided. Fold in the "
-    "previous summary if one is given. No dialogue, no second person, no commentary."
+    "previous summary if one is given. No dialogue, no second person, no commentary. Every "
+    "player turn arrives labelled with the name they were speaking for — `Narrator:` or a "
+    "character's name — and the label is not spoken aloud; read it as attribution for that "
+    "turn only, and never carry it into the summary."
 )
 
 MERGE_SYSTEM = (
@@ -570,7 +573,16 @@ async def generate_stream(messages, lookup, state, on_delta):
 
 
 async def summarize(title, previous, messages):
-    lines = "\n\n".join(f"{m['role']}: {m['content']}" for m in messages)
+    """The scene's running summary.
+
+    Each turn is named by its speaker where one is recorded, so a summariser is not left
+    guessing which of two voices in a transcript is the player's and which is the character
+    they were playing. An assistant turn has no speaker of its own and falls back to its role.
+    """
+    lines = "\n\n".join(
+        f"{(m.get('speaker') or m.get('role') or '')}: {m.get('content') or ''}"
+        for m in messages
+    )
     prompt = f"Scene title: {title}\n"
     if previous.strip():
         prompt += f"\nSummary so far:\n{previous.strip()}\n"
