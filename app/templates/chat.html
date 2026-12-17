@@ -61,18 +61,26 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   {% for m in messages %}
     {# A player turn is read from its own frozen speaker, not from who is being played now, so
        switching voice never rewrites the beats already on the page. Rows written before the
-       column existed carry nothing and fall back to the scene's current player. #}
+       column existed carry nothing and fall back to the scene's current player. The speaker is
+       also carried on the row as `data-fb`, because a repainted turn has to put the same name
+       plate back on a narrated quote that the server would have drawn. #}
     {% set fb = (m.speaker or scene.player) if m.role == 'user' else '' %}
-    <div class="msg {{ m.role }}" data-mid="{{ m.id }}">
+    <div class="msg {{ m.role }}" data-mid="{{ m.id }}"{% if fb %} data-fb="{{ fb }}"{% endif %}>
       {% if pending and not failed and pending.message_id == m.id %}
         <p class="gen-placeholder">Generating…</p>
       {% endif %}
       {% for seg in m.content|speech(cast, fb) %}
         {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
         {% set voice = fonts.get(seg.name|lower) if seg.speaker == 'char' else '' %}
+        {# A name plate is not optional in front of a speech run. A character beat wears their
+           own name; a narrated quote has no cast member of its own, so it wears the player
+           whose turn it was and then "Narrator" as the last resort. Narration with no quote in
+           it wears nothing, which is what keeps plain prose from being labelled. #}
+        {% set spoken = seg.parts|selectattr('quoted')|list|length %}
+        {% set plate = seg.name if seg.speaker == 'char' else ((seg.name or fb or 'Narrator') if spoken else '') %}
         <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
           {% if seg.speaker == 'char' %}<img class="avatar" src="/avatars/{{ world.id }}?name={{ seg.name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% endif %}
-          {% if seg.speaker == 'char' %}<span class="who">{{ seg.name }}</span>{% endif %}
+          {% if plate %}<span class="who">{{ plate }}</span>{% endif %}
           {# The marks are the theme's own pair, put back here because the split takes them off
              the run. The streamed beats use the identical pair, so a line does not change shape
              when the server's markup replaces it. #}
@@ -128,6 +136,14 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   <span class="dot"></span>
   <span id="gen-label">{% if failed %}Generation failed: {{ pending.message or 'unknown error' }}{% else %}Generating…{% endif %}</span>
   {% if pending %}<span class="job-tag">job #{{ pending.id }} · {{ pending.status }}</span>{% endif %}
+  {# Stop is a flag, not a dropped connection: the reply already asked for is still written and
+     whatever arrived is kept, but the turn is filed as cancelled instead of done. It only
+     appears on a running turn, because on a finished one there is nothing left to flag. #}
+  {% if pending and pending.status == 'running' %}
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/cancel">
+      <button class="link stop" title="Stop — keeps whatever has arrived">Stop</button>
+    </form>
+  {% endif %}
 </div>
 
 <div class="dock">
@@ -371,7 +387,9 @@ const WORLD_ID = {{ world.id }};
    server-side, so a beat only has to look its speaker up and hand the string to CSS. */
 const FONTS = {{ fonts|tojson }};
 
-function beat(seg) {
+/* `fallback` is the turn's own speaker, passed by the caller. It only ever reaches a narrated
+   quote, which has no cast member of its own and would otherwise be a bubble with no name. */
+function beat(seg, fallback = "") {
   const el = document.createElement("div");
   el.className = "beat" + (seg.speaker === "char" ? " as-char" : "");
   /* The speaker rides into the DOM as `data-kind` unchanged, so a `[set_state]` block survives
@@ -382,10 +400,12 @@ function beat(seg) {
   const voice = seg.speaker === "char" ? FONTS[who] : null;
   if (tint) el.style.setProperty("--who", tint);
   if (voice) el.style.setProperty("--font", voice);
+  const parts = seg.parts || [{ text: seg.text, quoted: false }];
+  const spoken = parts.some((p) => p.quoted);
   const body = document.createElement("div");
   body.className = "msg-body";
   if (seg.html) body.dataset.html = "1";
-  for (const part of seg.parts || [{ text: seg.text, quoted: false }]) {
+  for (const part of parts) {
     /* A part arrives already sanitised by the server, so it is set as markup only when it has
        a tag in it. Everything else stays a text node, which keeps the plain prose byte-identical
        to before and means a stray `<` in dialogue can never eat the rest of the line. */
@@ -412,9 +432,23 @@ function beat(seg) {
     if (quoted || action || part.html) body.append(wrap);
     else body.append(document.createTextNode(part.text));
   }
-  /* Narration is the resting state, so it wears no label — only a character beat says who it
-     is. The tint and the left border still tell the two apart. A character beat also asks for
-     their avatar; a 404 removes the element, so nobody without a picture keeps the layout. */
+  /* The name plate, matching the template's own rule exactly: a character's name on their
+     beat, the fallback on a narrated quote, and nothing at all on plain narration. A speech
+     run is never left without one, because a bubble that does not say whose it is is only
+     half a beat.
+
+     Narration otherwise wears no label — only a beat with somebody's words in it is named.
+     The tint and the left border still tell the two kinds apart. A character beat also asks
+     for their avatar; a 404 removes the element, so nobody without a picture keeps the
+     layout. */
+  const plate = seg.speaker === "char"
+    ? (seg.name || "")
+    : (spoken ? (seg.name || fallback || "Narrator") : "");
+  const label = document.createElement("span");
+  if (plate) {
+    label.className = "who";
+    label.textContent = plate;
+  }
   if (seg.speaker === "char") {
     const face = document.createElement("img");
     face.className = "avatar";
@@ -423,11 +457,11 @@ function beat(seg) {
     face.decoding = "async";
     face.src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(seg.name || "");
     face.addEventListener("error", () => face.remove());
-    const label = document.createElement("span");
-    label.className = "who";
-    label.textContent = seg.name;
-    el.append(face, label, body);
+    el.append(face);
+    if (plate) el.append(label);
+    el.append(body);
   } else {
+    if (plate) el.append(label);
     el.append(body);
   }
   return el;
@@ -477,8 +511,8 @@ addEventListener("scroll", () => {
 }, { passive: true });
 
 /* The other half: anything that makes the stage taller drags the view back down for as long as
-   the flag holds, so a late layout or a reply streaming in never grows below the fold. Each
-   jump waits for a frame so it lands after the resize that caused it. */
+   the flag holds, so a late layout or a reply landing never grows below the fold. Each jump
+   waits for a frame so it lands after the resize that caused it. */
 let watcher = null;
 function watchStage() {
   if (!("ResizeObserver" in window)) return;
@@ -503,13 +537,15 @@ const povCustomChip = povCustom ? povCustom.querySelector("summary") : null;
 
 /* Repaint one already-sent player beat. The server re-parses each row under its own stored
    speaker, so a switch only changes the turns that were narration before the column existed —
-   the ones stamped with a name come back exactly as they were. */
+   the ones stamped with a name come back exactly as they were. The row's own `data-fb` is
+   handed to the renderer so a narrated quote keeps the plate it had. */
 function paintUser(mid, segments) {
   const msg = document.querySelector('.msg.user[data-mid="' + mid + '"]');
   if (!msg) return;
   const tools = msg.querySelector(".msg-tools");
+  const fallback = msg.dataset.fb || "";
   const frag = document.createDocumentFragment();
-  for (const seg of segments) frag.append(beat(seg));
+  for (const seg of segments) frag.append(beat(seg, fallback));
   msg.replaceChildren(frag);
   if (tools) msg.append(tools);
 }
@@ -629,6 +665,14 @@ const genToast = document.getElementById("gen");
 const genLabel = document.getElementById("gen-label");
 const live = document.getElementById("live");
 
+/* No streaming. The turn is held as a "Generating…" placeholder and the whole reply appears
+   in one piece when it is done: `finish()` below fetches the finished page and swaps the
+   transcript in, so the reader never watches a half-written paragraph grow and never sees the
+   beats of a line that is still being decided. The stream is still opened, because `done` and
+   `error` are the two things it is needed for; only its `segments` events go unpainted.
+
+   The target is still resolved, because a failed turn leaves whatever half-arrived on screen
+   and a pending regenerate has to know which message to clean up after. */
 let target = pendingMid ? document.querySelector('.msg[data-mid="' + pendingMid + '"]') : null;
 if (target) {
   live.hidden = true;
@@ -667,7 +711,7 @@ function fail(message) {
    A reload is what used to happen here, and a reload lands at the top of the document — which
    reads as being yanked back to the first message at the exact moment the reply arrives. So
    the page is fetched once instead and only the transcript's own subtree is replaced: the
-   beats become the server's markup (tools, tags and all), the window's scroll is never
+   beats become the server's markup (plates, tools, tags and all), the window's scroll is never
    touched, and the `?job=` is dropped so a later refresh does not re-attach a finished job.
 
    The stage holds no listeners of its own — everything is delegated from the document — so
@@ -708,19 +752,10 @@ async function probe() {
   return false;
 }
 
-function paint(segments) {
-  const frag = document.createDocumentFragment();
-  for (const seg of segments) frag.append(beat(seg));
-  if (!frag.childNodes.length) return;
-  target.replaceChildren(frag);
-  if (stick) jump();
-}
-
 if (jobState === "error") {
   fail({{ pending.message|tojson }});
 } else {
   const source = new EventSource("/jobs/" + jobId + "/stream");
-  source.addEventListener("segments", (e) => paint(JSON.parse(e.data).segments));
   source.addEventListener("done", () => { source.close(); finish(); });
   source.addEventListener("error", (e) => {
     if (!e.data) return;

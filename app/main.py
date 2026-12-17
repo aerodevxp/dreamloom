@@ -55,10 +55,6 @@ MAX_CARDS = 20
 MAX_IMPORT_BYTES = 24 * 1024 * 1024
 
 
-class _Cancelled(Exception):
-    """Raised from inside the stream callback to drop the model connection mid-turn."""
-
-
 def reason(exc):
     return str(exc) or exc.__class__.__name__
 
@@ -1261,8 +1257,23 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
 
 
 async def run_chat(job_id, world_id, timeline_id, scene_id):
-    """Stream a reply. The preset is resolved here, inside the job, so a selector change
-    between the POST and the turn is honoured.
+    """Ask for the whole reply in one call, and write it only once it has finished.
+
+    Nothing is streamed to the page any more. The turn is held as a placeholder and the whole
+    reply lands in one piece, so the reader never watches a half-written paragraph grow and
+    never sees the beats of a line that is still being decided. The job's message row is
+    created empty up front so the page has something to hold the placeholder in; it is filled
+    once, here, at the end.
+
+    What that costs is the interruptible half of a turn. There is no per-chunk callback to
+    raise from, so a cancel cannot drop the model connection mid-sentence: it is read on both
+    sides of the call instead — before it, so a cancel posted while the prompt was being
+    assembled never spends a model call at all, and again after it returns. Whatever prose
+    arrived is kept either way, because a stopped turn is a short reply rather than a lost one;
+    only an empty one is dropped.
+
+    The preset is resolved here, inside the job, so a selector change between the POST and the
+    turn is honoured.
 
     The world's entries are loaded ranked by importance and handed to the assembler, which
     spends the context budget on them before it spends a character on history: the pinned
@@ -1273,15 +1284,8 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     scene's current player is only a fallback for rows written before the column existed; every
     turn made since carries the name it was typed as, so a scene that switches voice mid-way
     still reads correctly to the model.
-
-    Cancelling is checked in the stream callback rather than polled: the job id sits in
-    `_cancel`, and the next chunk raises so the connection to the model unwinds instead of
-    running to completion. Whatever prose arrived is kept — a stopped turn is a short reply,
-    not a lost one — and only an empty one is dropped.
     """
     message_id = None
-    buf = []
-    last = 0.0
 
     try:
         with db.session() as conn:
@@ -1311,24 +1315,19 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
 
         db.set_job_message(job_id, message_id)
 
-        def on_delta(piece):
-            nonlocal last
-            if job_id in _cancel:
-                raise _Cancelled
-            buf.append(piece)
-            now = time.monotonic()
-            if now - last > 0.15:
-                last = now
-                db.set_message_content(message_id, "".join(buf))
-
         lookup = make_lookup(world_id)
         state = make_state(scene_id)
-        try:
-            reply = await llm.generate_stream(messages, lookup, state, on_delta)
-            final = speech.normalize_reply(reply or "".join(buf), cast)
-        except _Cancelled:
-            _cancel.discard(job_id)
-            final = speech.normalize_reply("".join(buf), cast)
+
+        reply = ""
+        stopped = job_id in _cancel
+        if not stopped:
+            reply = await llm.generate(messages, lookup, state)
+            stopped = job_id in _cancel
+
+        _cancel.discard(job_id)
+        final = speech.normalize_reply(reply, cast)
+
+        if stopped:
             if final.strip():
                 db.set_message_content(message_id, final)
             else:
@@ -1337,7 +1336,6 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             log.info("chat job %s cancelled with %d chars kept", job_id, len(final))
             return
 
-        _cancel.discard(job_id)
         db.set_message_content(message_id, final)
         log.info("chat job %s wrote %d chars into message %s", job_id, len(final), message_id)
     except Exception as exc:
@@ -1378,7 +1376,7 @@ def resume_chat(world_id, timeline_id, scene_id):
     """Start a turn, or hand back the one already running.
 
     Two sends in a row are one turn: the second would only be a second assistant message
-    answering half a transcript, so it re-attaches to the job that is already streaming and the
+    answering half a transcript, so it re-attaches to the job that is already running and the
     page follows that instead.
     """
     job_id = start_chat(world_id, timeline_id, scene_id)
@@ -2603,8 +2601,8 @@ def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int)
     """The scene itself: its transcript, its state, and everything needed to steer it.
 
     The whole page comes off the row on every load, `pending` included — so a turn that is
-    still streaming re-attaches to its own message after a refresh instead of starting a
-    second reply, and a turn that failed shows the error it failed with.
+    still running re-attaches to its own message after a refresh instead of starting a second
+    reply, and a turn that failed shows the error it failed with.
 
     `thumb_action` and `thumb_ai` are handed over rather than set in the template: the drawer
     includes `_thumb.html`, which reads both, and a `{% set %}` inside the include could not
@@ -2694,6 +2692,31 @@ def post_message(
         scene_url(world_id, timeline_id, scene_id, resume_chat(world_id, timeline_id, scene_id)),
         status_code=303,
     )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/cancel")
+def cancel_chat(world_id: int, timeline_id: int, scene_id: int):
+    """Ask the running turn to stop.
+
+    A flag rather than a dropped connection, because with nothing streamed there is no
+    per-chunk callback to raise from. The set is read on both sides of the model call: before
+    it, which saves the call outright if the press beat it there, and after it returns, which
+    keeps the prose that did arrive and files the turn as cancelled rather than done. Either
+    way what was written stays on the page.
+
+    Only a running chat job is flagged. A finished one is no longer in `pending_chat`, so a
+    Stop pressed a moment too late does nothing and cannot leave a stale id in the set to be
+    read by some later job that happens to reuse the number.
+    """
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        running = db.pending_chat(conn, scene_id)
+
+    if running:
+        _cancel.add(running["id"])
+        log.info("chat job %s flagged for cancel (scene=%s)", running["id"], scene_id)
+
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 
 
 @app.post(

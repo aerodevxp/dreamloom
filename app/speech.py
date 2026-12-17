@@ -38,10 +38,11 @@ are identical down to the character. Keeping them in the run instead meant the c
 an already-wrapped string, every bubble reflowed on the last render, and a line that had been
 live for ten seconds visibly changed under the reader.
 
-Layer 2's scoring is also reused as a *write*-time repair by `normalize_reply`: a quote the
-paragraph already names exactly once is promoted into a real `[char:Name]` beat before the
-reply is stored, so an attribution the renderer could only infer becomes one the model reads
-back on every later turn.
+Layer 2's scoring is also reused as a *write*-time repair by `normalize_reply`, so an
+attribution the renderer could only infer becomes one the model reads back on every later turn.
+That repair has two votes: the score itself, and — for a line that names exactly one cast
+member and no verb — that name. Neither vote falls back to the last speaker or to the scene's
+player, because those are guesses worth keeping out of storage.
 """
 
 import html
@@ -452,6 +453,39 @@ def _attribute(paragraph, spans, start, end, cast_map):
     return best_name
 
 
+def _line_bounds(text, start, end):
+    """The line the span at [start, end) sits on, as a slice of boundaries."""
+    left = text.rfind("\n", 0, start) + 1
+    right = text.find("\n", end)
+    if right < 0:
+        right = len(text)
+    return left, right
+
+
+def _line_attribute(body, start, end, cast_map):
+    """The one cast name sharing this quote's line, when the score found nothing.
+
+    A fallback for the line that names its speaker without a speech verb — `Wren, quiet: “You
+    took your time”` scores badly on distance to a verb, so it used to be left inline where it
+    then rendered as narration and lost its speaker on the way into storage. A line naming
+    exactly one cast member is about as certain as a score, and much narrower than carrying the
+    last speaker over, which would write a guess into the transcript.
+
+    Two names on the line is a conversation, so nothing is returned and the score (or the
+    renderer) keeps it. A name *inside* the quote is excluded — that is usually the person
+    being spoken to, and `“Raph, get back”` said by Wren would otherwise attribute itself to
+    Raph.
+    """
+    left, right = _line_bounds(body, start, end)
+    around = body[left:start] + "\n" + body[end:right]
+    hits = {
+        name
+        for name_low, name in cast_map.items()
+        if re.search(r"\b" + re.escape(name_low) + r"\b", around, re.I)
+    }
+    return hits.pop() if len(hits) == 1 else ""
+
+
 def _paragraph_beats(paragraph, cast_map, fallback, last, out):
     """Turn one paragraph into beats. Returns the speaker to carry forward.
 
@@ -618,12 +652,21 @@ def _promote_body(body, cast_map):
     Returns None when nothing in the run could be attributed, so the caller can leave the
     original text — and its surrounding whitespace — exactly as it was.
 
-    Only the score's own verdict counts here; there is no fallback to the last speaker or to
-    the scene's player. Those are the renderer's job — it applies them to every untagged quote
-    in the message already — and promoting on them would write a guess into storage, where it
-    would then be read back as though the model had said it. Narration between the lifted beats
-    keeps its own `[narrator]` tag, so a sentence introducing a line stays plain description
-    rather than becoming an aside inside the speaker's beat.
+    Two votes decide a quote, and both are read out of the prose in front of them. The score is
+    the first: a name sitting against a speech verb owns the quote outright. Failing that, a
+    line naming exactly one cast member owns every quote on it, which is what catches `Wren,
+    quiet: “You took your time”` — a name with no verb is a weak signal to the score and used
+    to be left inline, where the beat then rendered as narration and lost its speaker on the
+    way into storage.
+
+    Neither vote is the renderer's fallback. There is no carrying the last speaker over and no
+    dropping to the scene's player, because both of those are guesses and promoting a guess
+    writes it into the transcript, where the next turn then reads it back as though the model
+    had said it.
+
+    Narration between the lifted beats keeps its own `[narrator]` tag, so a sentence
+    introducing a line stays plain description rather than becoming an aside inside the
+    speaker's beat.
     """
     spans = _spans(body)
     if not spans:
@@ -632,7 +675,9 @@ def _promote_body(body, cast_map):
     runs = []
     pos = 0
     for start, end, kind in spans:
-        name = _attribute(body, spans, start, end, cast_map)
+        name = _attribute(body, spans, start, end, cast_map) or _line_attribute(
+            body, start, end, cast_map
+        )
         if not name:
             continue
         before = body[pos:start].strip()
@@ -674,9 +719,9 @@ def normalize_reply(text: str, cast=()) -> str:
     Two passes, both narrow. The first only ever pins the opening beat: a reply that starts on
     prose with no tag is narration, and is stamped as such rather than left to the renderer's
     fallback. The second lifts a quoted line into its own `[char:Name]` beat wherever the
-    paragraph already names exactly one cast member close enough to be certain — `_attribute`'s
-    own score decides, and a quote nothing names is left inline, where the renderer still
-    attributes it to whoever spoke last rather than to nobody.
+    prose already says who is speaking — `_attribute`'s score, or, when that finds no verb to
+    work with, a line naming exactly one cast member. A quote nothing identifies is left
+    inline, where the renderer still attributes it to whoever spoke last rather than to nobody.
 
     A beat the model already tagged is never touched by either pass — not rewritten, not
     re-attributed, not moved. That includes `[char:Name]` for whoever the player is currently
