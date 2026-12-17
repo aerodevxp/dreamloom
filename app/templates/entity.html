@@ -89,6 +89,23 @@
     palette, and can be reticked at any time to drop a choice you have gone off.
   </p>
 
+  {% set held_font = (entity.font if entity else '') or '' %}
+  <label>Dialogue font
+    <select name="font" id="entity-font">
+      {% for f in fonts %}
+        <option value="{{ f.key }}"{% if f.key == held_font %} selected{% endif %}
+                {% if f.stack %}style="font-family: {{ f.stack }}"{% endif %}>{{ f.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <p class="font-preview" id="font-preview">“Forty years of rain, and the door still sticks.”</p>
+  <p class="muted tiny">
+    The face this character's dialogue is set in, in every scene they appear in. Two people in
+    a conversation are told apart by shape as well as colour, which matters most when the beats
+    are long. The default is Lexend, then the system's own readable face — a character only
+    needs one of these if they should feel distinct.
+  </p>
+
   {% for f in spec %}
     <label>{{ f.label }}
       {% if f.kind == 'text' %}
@@ -240,5 +257,24 @@ if (autoBox) autoBox.addEventListener("change", render);
 const seed = parseColor(colorInput.value) || [167, 139, 250];
 channels.forEach((c, i) => { c.range.value = seed[i]; });
 render();
+
+/* The font picker's preview. The stack itself is handed over from the server so this file
+   never holds a second copy of the list — picking an option is the only thing that moves the
+   sample, and autosave carries the value on from there. */
+const fontSelect = document.getElementById("entity-font");
+const fontPreview = document.getElementById("font-preview");
+const FONT_STACKS = {{ font_stacks|tojson }};
+
+function sampleFont() {
+  if (!fontSelect || !fontPreview) return;
+  const stack = FONT_STACKS[fontSelect.value];
+  if (stack) fontPreview.style.fontFamily = stack;
+  else fontPreview.style.removeProperty("font-family");
+}
+
+if (fontSelect) {
+  fontSelect.addEventListener("change", sampleFont);
+  sampleFont();
+}
 </script>
 {% endblock %}

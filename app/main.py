@@ -27,7 +27,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-17-rename"
+BUILD = "2026-12-17-voice"
 
 KINDS = db.KINDS
 
@@ -386,6 +386,20 @@ def resolve_color(conn, world_id, value, auto):
     if auto:
         return db.next_color(conn, world_id)
     return parse_color(value)
+
+
+def cast_font_css(conn, world_id, player=""):
+    """Lowercased name → CSS family, only for the people who chose a voice.
+
+    The key is what is stored; the family is looked up here, so the template and the streaming
+    script both receive something `font-family` will accept and neither has to know the table.
+    A character without a choice is absent and falls through to the transcript's default.
+    """
+    return {
+        name: db.FONT_STACKS[key]
+        for name, key in db.cast_fonts(conn, world_id, player).items()
+        if key in db.FONT_STACKS
+    }
 
 
 def world_timelines(conn, world_id):
@@ -1670,7 +1684,7 @@ def save_source(world_id: int, text: str = Form("")):
 async def import_extract(request: Request, world_id: int):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-        source = world["source_text镇"]
+        source = world["source_text"]
         running = running_import(conn, world_id)
 
     if running:
@@ -1840,6 +1854,7 @@ async def import_commit(request: Request, world_id: int, job_id: int = Form(0)):
                 "name": name,
                 "keywords": (form.get(f"keywords_{i}") or "").strip(),
                 "importance": form.get(f"importance_{i}") or "normal",
+                "font": db.normalize_font(form.get(f"font_{i}")),
                 "values": values,
             })
         written = set(db.add_entities(conn, world_id, entries)) if entries else set()
@@ -2017,6 +2032,8 @@ def entity_new(request: Request, world_id: int, kind: str = "npc"):
         kinds=KINDS,
         importances=db.IMPORTANCE,
         palette=db.PALETTE,
+        fonts=db.FONT_CHOICES,
+        font_stacks=db.FONT_STACKS,
         error=None,
         saved=False,
         split=None,
@@ -2049,6 +2066,8 @@ def entity_edit(
         kinds=KINDS,
         importances=db.IMPORTANCE,
         palette=db.PALETTE,
+        fonts=db.FONT_CHOICES,
+        font_stacks=db.FONT_STACKS,
         error=None,
         saved=saved,
         split=split,
@@ -2068,6 +2087,7 @@ async def add_entity(
     importance: str = Form("normal"),
     color: str = Form(""),
     auto_color: str = Form(""),
+    font: str = Form(""),
 ):
     kind = db.normalize_kind(kind)
     form = await request.form()
@@ -2087,6 +2107,8 @@ async def add_entity(
                 kinds=KINDS,
                 importances=db.IMPORTANCE,
                 palette=db.PALETTE,
+                fonts=db.FONT_CHOICES,
+                font_stacks=db.FONT_STACKS,
                 error="A name is required.",
                 saved=False,
                 split=None,
@@ -2103,6 +2125,7 @@ async def add_entity(
             values,
             color=resolve_color(conn, world_id, color, auto_color),
             importance=importance,
+            font=font,
         )
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}", status_code=303)
 
@@ -2117,6 +2140,7 @@ async def update_entity(
     importance: str = Form("normal"),
     color: str = Form(""),
     auto_color: str = Form(""),
+    font: str = Form(""),
 ):
     """Save an entry. The kind may change, so the row is rewritten against the *new* kind's
     columns and anything the old kind had that the new one does not is left in place."""
@@ -2134,6 +2158,7 @@ async def update_entity(
             keywords.strip(),
             color=resolve_color(conn, world_id, color, auto_color),
             importance=importance,
+            font=font,
         )
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}?saved=1", status_code=303)
 
@@ -2564,6 +2589,9 @@ def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int)
     `thumb_action` and `thumb_ai` are handed over rather than set in the template: the drawer
     includes `_thumb.html`, which reads both, and a `{% set %}` inside the include could not
     put them there.
+
+    `fonts` is name → font family for whoever in this world has chosen a voice, already
+    resolved from the stored key to the stylesheet's own stack.
     """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
@@ -2576,6 +2604,7 @@ def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int)
         )
         cast = db.cast(conn, world_id)
         colors = db.cast_colors(conn, world_id, scene.get("player") or "")
+        fonts = cast_font_css(conn, world_id, scene.get("player") or "")
         entities = db.entities(conn, world_id)
         preset, preset_source = presets.resolve(conn, world, timeline, scene)
         available = [
@@ -2594,6 +2623,7 @@ def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int)
         messages=messages,
         cast=cast,
         colors=colors,
+        fonts=fonts,
         entities=entities,
         preset=preset,
         preset_source=preset_source,
@@ -2716,6 +2746,7 @@ async def set_scene_mode(
         )
         cast = db.cast(conn, world_id)
         tint = db.color_for(conn, world_id, player) if player else ""
+        voice = cast_font_css(conn, world_id, player) if player else {}
         mine = db.rows(
             conn.execute(
                 "SELECT id, content FROM message WHERE scene_id = ? AND role = 'user' "
@@ -2730,6 +2761,7 @@ async def set_scene_mode(
                 "mode": mode,
                 "player": player,
                 "tint": tint,
+                "voice": voice,
                 "user_beats": {
                     str(row["id"]): speech.parse_message(row["content"], cast, player)
                     for row in mine

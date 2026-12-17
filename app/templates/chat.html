@@ -44,6 +44,7 @@
 {% set failed = pending and pending.status == 'error' %}
 {% set playing = scene.mode == 'character' and scene.player %}
 {% set pov_tint = colors.get((scene.player or '')|lower) if playing else '' %}
+{% set pov_font = fonts.get((scene.player or '')|lower) if playing else '' %}
 
 <section class="stage">
   {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
@@ -55,7 +56,8 @@
       {% endif %}
       {% for seg in m.content|speech(cast, fb) %}
         {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
-        <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint %} style="--who: {{ tint }}"{% endif %}>
+        {% set voice = fonts.get(seg.name|lower) if seg.speaker == 'char' else '' %}
+        <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
           {% if seg.speaker == 'char' %}<img class="avatar" src="/avatars/{{ world.id }}?name={{ seg.name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% endif %}
           {% if seg.speaker == 'char' %}<span class="who">{{ seg.name }}</span>{% endif %}
           <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% if part.quoted %}<span class="q">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.action %}<span class="act">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
@@ -107,7 +109,7 @@
     <details class="pov{% if playing %} playing{% endif %}">
       <summary title="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
                aria-label="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
-               {% if pov_tint %}style="--who: {{ pov_tint }}"{% endif %}>🎭</summary>
+               {% if pov_tint %}style="--who: {{ pov_tint }}{% if pov_font %}; --font: {{ pov_font }}{% endif %}"{% elif pov_font %}style="--font: {{ pov_font }}"{% endif %}>🎭</summary>
 
       <div class="pov-pop">
         <div class="pov-cast">
@@ -119,7 +121,7 @@
                 <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
                   <input type="hidden" name="mode" value="character">
                   <input type="hidden" name="player" value="{{ name }}">
-                  <button type="submit" class="chip{% if on %} on{% endif %}" data-name="{{ name }}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>{{ name }}</button>
+                  <button type="submit" class="chip{% if on %} on{% endif %}" data-name="{{ name }}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %} style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}{% if fonts.get(name|lower) %}; --font: {{ fonts.get(name|lower) }}{% endif %}"><span class="swatch"></span>{{ name }}</button>
                 </form>
               {% endfor %}
             </div>
@@ -303,7 +305,7 @@
         <li>
           <img class="avatar" src="/avatars/{{ world.id }}?name={{ name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
           <span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>
-          <strong>{{ name }}</strong>
+          <strong{% if fonts.get(name|lower) %} style="font-family: {{ fonts.get(name|lower) }}"{% endif %}>{{ name }}</strong>
         </li>
       {% endfor %}
       </ul>
@@ -332,6 +334,9 @@ const colors = {{ colors|tojson }};
 /* The world id is all an avatar URL needs: the route resolves the speaker name against a live
    row, so a replaced picture shows up on reload instead of being frozen into the markup. */
 const WORLD_ID = {{ world.id }};
+/* Name → font family, for whoever in this world has chosen a voice. Already resolved
+   server-side, so a beat only has to look its speaker up and hand the string to CSS. */
+const FONTS = {{ fonts|tojson }};
 
 function beat(seg) {
   const el = document.createElement("div");
@@ -339,8 +344,11 @@ function beat(seg) {
   /* The speaker rides into the DOM as `data-kind` unchanged, so a `[set_state]` block survives
      the stream as a state beat and does not lose its styling on the way in. */
   el.dataset.kind = seg.speaker || "narrator";
-  const tint = seg.speaker === "char" ? colors[(seg.name || "").toLowerCase()] : null;
+  const who = (seg.name || "").toLowerCase();
+  const tint = seg.speaker === "char" ? colors[who] : null;
+  const voice = seg.speaker === "char" ? FONTS[who] : null;
   if (tint) el.style.setProperty("--who", tint);
+  if (voice) el.style.setProperty("--font", voice);
   const body = document.createElement("div");
   body.className = "msg-body";
   if (seg.html) body.dataset.html = "1";
@@ -381,10 +389,10 @@ function beat(seg) {
     face.decoding = "async";
     face.src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(seg.name || "");
     face.addEventListener("error", () => face.remove());
-    const who = document.createElement("span");
-    who.className = "who";
-    who.textContent = seg.name;
-    el.append(face, who, body);
+    const label = document.createElement("span");
+    label.className = "who";
+    label.textContent = seg.name;
+    el.append(face, label, body);
   } else {
     el.append(body);
   }
@@ -426,6 +434,9 @@ function applyPov(d) {
   povBox.classList.toggle("playing", !!playing);
   if (playing && d.tint) povSummary.style.setProperty("--who", d.tint);
   else povSummary.style.removeProperty("--who");
+  /* The trigger speaks in the played character's own voice too, so the glyph reads as them. */
+  if (playing && d.voice && d.voice[who]) povSummary.style.setProperty("--font", d.voice[who]);
+  else povSummary.style.removeProperty("--font");
 
   const label = playing ? "Playing " + d.player + " — change who you play"
                         : "Who you play in this scene";

@@ -114,6 +114,50 @@ PALETTE = [
     "rgb(185, 196, 122)",
 ]
 
+# Voices. A character may speak in a face of their own, so two people in a scene are told
+# apart by type as well as by colour — that is the whole reason this is a per-entry column
+# rather than one global setting. Only the key is stored; the actual CSS stack lives here, so
+# a row can never carry a family the stylesheet has not defined and a browser never has to
+# fetch a font (every stack is local, biggest fallbacks last).
+#
+# The list is ordered by how hard it works at legibility. Lexend and Atkinson Hyperlegible
+# were both designed for readers who lose their place, which is the default for the transcript
+# too — nobody should have to be assigned a readable face to get one. Verdana, Tahoma and
+# Trebuchet sit next because their wide counters survive a phone at speed, the serifs are
+# there for people who find them calmer, Comic Neue for anyone who reads better in it, and
+# the monospace last for a character who should feel like a terminal.
+FONT_STACKS = {
+    "lexend": '"Lexend", "Atkinson Hyperlegible", "Segoe UI", Verdana, system-ui, sans-serif',
+    "atkinson": '"Atkinson Hyperlegible", "Segoe UI", Verdana, system-ui, sans-serif',
+    "verdana": 'Verdana, "DejaVu Sans", Geneva, sans-serif',
+    "tahoma": 'Tahoma, "DejaVu Sans", Verdana, sans-serif',
+    "trebuchet": '"Trebuchet MS", "DejaVu Sans", "Segoe UI", sans-serif',
+    "comic": '"Comic Neue", "Comic Sans MS", "Comic Sans", "Segoe UI", sans-serif',
+    "georgia": 'Georgia, "Iowan Old Style", "Palatino Linotype", serif',
+    "iowan": '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
+    "charter": '"Charter", "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif',
+    "courier": 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace',
+}
+
+FONT_LABELS = {
+    "lexend": "Lexend — the default",
+    "atkinson": "Atkinson Hyperlegible",
+    "verdana": "Verdana — wide and steady",
+    "tahoma": "Tahoma",
+    "trebuchet": "Trebuchet MS",
+    "comic": "Comic Neue",
+    "georgia": "Georgia",
+    "iowan": "Iowan Old Style",
+    "charter": "Charter",
+    "courier": "Monospace",
+}
+
+# The picker's rows, in reading order, with the default first so "leave it alone" is one click.
+FONT_CHOICES = [{"key": "", "label": "Default — Lexend or the system's own", "stack": ""}] + [
+    {"key": key, "label": FONT_LABELS[key], "stack": stack}
+    for key, stack in FONT_STACKS.items()
+]
+
 SCENE_TABLE = """
 CREATE TABLE IF NOT EXISTS scene (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -166,6 +210,7 @@ CREATE TABLE IF NOT EXISTS entity (
     importance TEXT NOT NULL DEFAULT 'normal',
     {ENTITY_COLS},
     color TEXT NOT NULL DEFAULT '',
+    font TEXT NOT NULL DEFAULT '',
     avatar TEXT NOT NULL DEFAULT '',
     avatar_prompt TEXT NOT NULL DEFAULT ''
 );
@@ -247,6 +292,16 @@ def normalize_mode(mode):
 def normalize_importance(value):
     value = (value or "").strip().lower()
     return value if value in IMPORTANCE else "normal"
+
+
+def normalize_font(value):
+    """A stored voice, or "" for "whatever the transcript uses".
+
+    Only a key from FONT_STACKS survives, so a hand-edited row can never inject a font stack
+    the stylesheet has not defined — the column holds a name, and the CSS owns the family.
+    """
+    key = " ".join(str(value or "").split()).strip().lower()
+    return key if key in FONT_STACKS else ""
 
 
 def rank_importance(value):
@@ -579,6 +634,7 @@ def init_db():
         _ensure_column(conn, "job", "message_id", "INTEGER")
         _ensure_column(conn, "job", "entity_id", "INTEGER")
         _ensure_column(conn, "entity", "color", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "entity", "font", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "entity", "importance", "TEXT NOT NULL DEFAULT 'normal'")
         _ensure_column(conn, "scene", "agenda_ai", "INTEGER NOT NULL DEFAULT 0")
 
@@ -719,6 +775,40 @@ def cast_colors(conn, world_id, player=""):
     return {name.lower(): color_for(conn, world_id, name) for name in names}
 
 
+def font_for(conn, world_id, name):
+    """The stored voice for a name, case-insensitively. "" when they have none."""
+    name = (name or "").strip()
+    if not name:
+        return ""
+    row = one(
+        conn.execute(
+            "SELECT font FROM entity WHERE world_id = ? AND lower(name) = lower(?) "
+            "ORDER BY id LIMIT 1",
+            (world_id, name),
+        )
+    )
+    return normalize_font((row or {}).get("font"))
+
+
+def cast_fonts(conn, world_id, player=""):
+    """Lowercased name → font key, only for the people who chose one.
+
+    A character with no face of their own is simply absent, so the template's lookup fails and
+    the transcript's default applies. Anything that comes back is already a key the stylesheet
+    knows, because it went in through `normalize_font`.
+    """
+    found = {
+        (r["name"] or "").lower(): normalize_font(r["font"])
+        for r in conn.execute(
+            "SELECT name, font FROM entity WHERE world_id = ? AND font != ''", (world_id,)
+        ).fetchall()
+    }
+    who = (player or "").strip()
+    if who:
+        found.setdefault(who.lower(), font_for(conn, world_id, who))
+    return {name: key for name, key in found.items() if key}
+
+
 def entities(conn, world_id):
     return rows(
         conn.execute(
@@ -803,11 +893,11 @@ def search(conn, world_id, like, limit=8):
 
 
 def add_entity(conn, world_id, kind, name, keywords="", values=None, color=None,
-               importance="normal"):
+               importance="normal", font=None):
     values = values or {}
     kind = normalize_kind(kind)
     table = fields.keys(kind)
-    columns = ["world_id", "kind", "name", "keywords", "importance"] + table + ["color"]
+    columns = ["world_id", "kind", "name", "keywords", "importance"] + table + ["color", "font"]
     params = [
         world_id,
         kind,
@@ -816,6 +906,7 @@ def add_entity(conn, world_id, kind, name, keywords="", values=None, color=None,
         normalize_importance(importance),
         *[str(values.get(key) or "").strip() for key in table],
         color if color is not None else next_color(conn, world_id),
+        normalize_font(font),
     ]
     placeholders = ", ".join("?" for _ in columns)
     cur = conn.execute(
@@ -836,8 +927,8 @@ def add_entities(conn, world_id, entries):
         columns = fields.keys(kind)
         cur = conn.execute(
             f"INSERT INTO entity (world_id, kind, name, keywords, importance, "
-            f"{', '.join(columns)}, color) "
-            f"VALUES (?, ?, ?, ?, ?, {', '.join('?' for _ in columns)}, ?)",
+            f"{', '.join(columns)}, color, font) "
+            f"VALUES (?, ?, ?, ?, ?, {', '.join('?' for _ in columns)}, ?, ?)",
             (
                 world_id,
                 kind,
@@ -846,13 +937,14 @@ def add_entities(conn, world_id, entries):
                 normalize_importance(entry.get("importance")),
                 *[str(values.get(key) or "").strip() for key in columns],
                 color,
+                normalize_font(entry.get("font")),
             ),
         )
         ids.append(cur.lastrowid)
     return ids
 
 
-def update_entity(conn, entity_id, values, keywords, color=None, importance=None):
+def update_entity(conn, entity_id, values, keywords, color=None, importance=None, font=None):
     """Rewrite an entity against the *current* kind's columns.
 
     `values` may carry a `kind`; when it does, the row is relabelled and rewritten against the
@@ -868,6 +960,9 @@ def update_entity(conn, entity_id, values, keywords, color=None, importance=None
     if color is not None:
         assignments.append("color = ?")
         params.append(color)
+    if font is not None:
+        assignments.append("font = ?")
+        params.append(normalize_font(font))
     if importance is not None:
         assignments.append("importance = ?")
         params.append(normalize_importance(importance))
