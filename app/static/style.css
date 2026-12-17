@@ -906,6 +906,27 @@ body.sheet-open { overflow: hidden; }
    ragged leading spaces. `overflow-wrap` stays, so one unbroken token still cannot widen the
    column. A beat with no tag in it is untouched and keeps every newline exactly as written. */
 .msg-body[data-html] { white-space: normal; overflow-wrap: anywhere; }
+
+/* A tool call the model typed into the prose instead of making it, opened by a `[set_state]`
+   tag. It is machine output rather than a beat of story, so it is set back: smaller,
+   monospaced, tucked behind a dashed edge in the clock colour. Most of what is inside it is a
+   quoted field value and none of it was said, so the server never splits it and nothing here
+   is a bubble. */
+.beat[data-kind="state"] .msg-body {
+  margin-top: 0.2rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--line);
+  border-left: 2px dashed var(--accent-3);
+  border-radius: 0 10px 10px 0;
+  background: rgba(6, 3, 12, 0.4);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+/* A clearer ink for the field values, which are the part worth reading. */
+.beat[data-kind="state"] .msg-body strong { color: #ded4ee; }
+
 .msg.user {
   background: linear-gradient(135deg, rgba(90, 62, 158, 0.42), rgba(46, 32, 84, 0.42));
   border-color: rgba(183, 156, 248, 0.26);

@@ -336,7 +336,9 @@ const WORLD_ID = {{ world.id }};
 function beat(seg) {
   const el = document.createElement("div");
   el.className = "beat" + (seg.speaker === "char" ? " as-char" : "");
-  el.dataset.kind = seg.speaker === "char" ? "char" : "narrator";
+  /* The speaker rides into the DOM as `data-kind` unchanged, so a `[set_state]` block survives
+     the stream as a state beat and does not lose its styling on the way in. */
+  el.dataset.kind = seg.speaker || "narrator";
   const tint = seg.speaker === "char" ? colors[(seg.name || "").toLowerCase()] : null;
   if (tint) el.style.setProperty("--who", tint);
   const body = document.createElement("div");
@@ -348,7 +350,8 @@ function beat(seg) {
        to before and means a stray `<` in dialogue can never eat the rest of the line. */
     /* A part is one of three things. Quoted is something said, and gets the bubble. Action is
        the character's own prose — a breath, a shrug — and gets its own quiet aside so it is
-       not read as speech. Anything else is plain narration. */
+       not read as speech. Anything else is plain narration — a state block arrives as a single
+       part of that kind, so nothing in it is ever bubbled. */
     const quoted = part.quoted;
     const action = !quoted && !!part.action;
     /* A quote still has to keep its marks. The server strips them into the run, so the wrapper

@@ -3,7 +3,8 @@
 Two layers, in order:
 
   1. Tags. `[narrator]`, `[char:Name]` and `[asleep:Name]`, each leading a line. A bare
-     `[Name]` also works when the name is in the scene's cast. Anything else in brackets
+     `[Name]` also works when the name is in the scene's cast. A tool name (`[set_state]`) opens
+     a block that is kept whole rather than split into speech. Anything else in brackets
      (`[1]`, `[REDACTED]`) stays literal text.
   2. Untagged prose. Paragraphs become beats and quoted speech — or a dialogue-dash line — is
      lifted into its own beat. Attribution scores every cast name in that paragraph on both
@@ -26,7 +27,8 @@ dropped, tag with its text kept.
 Every run also carries a *role* the renderer paints by: a quote is something said, an action is
 the speaker's own prose with nothing said, and everything else is plain narration. The role is
 decided here rather than guessed in the template, and the two are mutually exclusive — a quote
-is never also an action.
+is never also an action. A block opened by a tool tag has no role at all: it is not a beat of
+story, so it is carried whole, and the quote marks inside it are values rather than speech.
 """
 
 import html
@@ -41,6 +43,15 @@ DASH_LINE = re.compile(r"(?m)^[ \t]*[—–][ \t]*[^\n]+$")
 DASH_LEAD = re.compile(r"^[ \t]*[—–][ \t]*")
 PARAGRAPH = re.compile(r"\n[ \t]*\n")
 EMPHASIS = re.compile(r"\*{1,3}")
+
+# Tool names, as a model would spell them back at the reader. A small local model does not
+# always make a tool call and instead types the call into the prose. The quote marks inside such
+# a block are field values, not lines, so the block is taken whole — bubble-splitting it turns
+# one state update into a dozen short pieces of dialogue.
+STATE_TAGS = {
+    "set_state", "lookup_world", "save_entries", "save_scene", "split_entity",
+    "propose_merges",
+}
 
 # Markdown emphasis shorthands. Models reach for these far more readily than for tags, so
 # `**x**` and `*x*` become the allowlisted tags before the sanitiser runs — the same sanitiser,
@@ -294,16 +305,42 @@ def _segment(speaker, name, text, spoken=False, action=False):
     }
 
 
+def _state_segment(text):
+    """One tool block, kept whole and never split.
+
+    Every run of an ordinary beat is cut on its quote marks; inside a block like
+    `[set_state]` those marks are field values (`{"location": "the loft"}`), so splitting would
+    bubble each value and leave the labels behind as narration between them — one state update
+    arriving as a dozen short lines of dialogue. The block is a single unquoted part instead,
+    still sanitised like any other run so a stray tag cannot leak out of it.
+    """
+    body, tagged = markup(text)
+    return {
+        "speaker": "state",
+        "name": "",
+        "text": body,
+        "spoken": False,
+        "html": tagged,
+        "parts": [{"text": body, "quoted": False, "action": False, "html": tagged}],
+    }
+
+
 def kind_of(inner: str, cast_map: dict):
-    """Classify a tag body. Returns ("narrator", "") / ("char", name) / None.
+    """Classify a tag body. Returns ("narrator", "") / ("char", name) / ("state", "") / None.
 
     `[asleep:Name]` attributes the beat to that character like `[char:Name]` does. It is a
     separate spelling because a sleeper is still in the scene but is not speaking or deciding,
     and the model needs a tag that says so without a fake line of dialogue.
+
+    A tool name opens a block rather than a speaker: the quotes inside it are values, so it is
+    kept whole. That is checked before the cast list, because a bare `[set_state]` means the
+    call and not somebody who happens to be called that.
     """
     low = inner.strip().lower()
     if low == "narrator":
         return ("narrator", "")
+    if low in STATE_TAGS:
+        return ("state", "")
     for prefix in ("char:", "npc:", "speaker:", "asleep:"):
         if low.startswith(prefix):
             name = inner.split(":", 1)[1].strip()
@@ -442,11 +479,15 @@ def _tagged_segments(text, cast_map):
 
 
 def parse(text, cast=(), fallback=""):
-    """Split prose into ordered segments: {"speaker", "name", "text", "spoken", "html", "parts"}.
+    """Split prose into ordered segments:
+    {"speaker", "name", "text", "spoken", "html", "parts"}.
 
     The tag grammar and the blank-line split are the whole contract and do not change: HTML
     never takes part in the split, so a `<p>` inside a beat stays inside it. Only the runs of
     prose that come back are sanitised for the renderer.
+
+    `speaker` is "narrator", "char" or "state". A state beat comes from a tool block and is
+    taken whole — its quoted values are not speech, so nothing in it is cut out as a bubble.
     """
     text = (text or "").replace("\r\n", "\n")
     if not text.strip():
@@ -457,6 +498,11 @@ def parse(text, cast=(), fallback=""):
     for segment in _tagged_segments(text, cast_map):
         body = segment["text"]
         if not body.strip():
+            continue
+        if segment["speaker"] == "state":
+            # A tool block, kept unsplit. It runs until the next recognised tag, so whatever
+            # field lines follow the tag stay in it.
+            out.append(_state_segment(body.strip("\n")))
             continue
         if segment["speaker"] == "char":
             # Already attributed; keep the beat whole rather than re-guessing inside it. Its
