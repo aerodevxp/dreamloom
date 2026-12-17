@@ -1011,6 +1011,35 @@ tr:last-child td { border-bottom: none; }
 }
 .msg-body .q a { color: #5b2f9c; }
 
+/* Not everything a character beat carries is said. A breath, a shrug, a hand set down on a
+   table are theirs too, and they arrive as `act` runs — prose that belongs to the speaker
+   without the marks of speech. They are set apart from both neighbours rather than being
+   left to read as either: not narration (plain, full colour, no rule) and not dialogue (a
+   pale bubble), but a quiet tinted aside hung off a hairline in the speaker's own colour.
+   The indent and the smaller size are what tell the eye this was not spoken aloud, and the
+   tint is what keeps it attached to the character whose beat it sits in. */
+.msg-body .act {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0 0 0.45rem;
+  padding-left: 0.6rem;
+  border-left: 1px solid color-mix(in srgb, var(--who, var(--accent)) 50%, transparent);
+  font-size: 0.93em;
+  font-style: italic;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--who, var(--accent)) 55%, #b9aed0);
+  vertical-align: top;
+}
+/* An aside and a bubble next to each other need the gap once, not twice. */
+.msg-body .act + .q,
+.msg-body .q + .act { margin-top: 0; }
+/* A leading aside needs no room above it; the beat's own gap already holds it off the label. */
+.msg-body .act:first-child { margin-top: 0; }
+/* Emphasis inside an aside still has to out-shout the tint around it. */
+.msg-body .act b, .msg-body .act strong { color: #f2ecfb; }
+.msg-body .act em, .msg-body .act i { color: color-mix(in srgb, var(--who, var(--accent)) 70%, #e4d8f5); }
+.msg-body .act small { color: inherit; opacity: 0.85; }
+
 /* The tag set a beat may carry, styled to sit in the surface rather than shout over it. Kept
    narrow on purpose: these are the shapes that read inside a paragraph, and a model that
    reaches for something else keeps its text while the tag itself falls away. */
@@ -1069,8 +1098,8 @@ tr:last-child td { border-bottom: none; }
    calm.
 
    The three that move rather than fade need `display: inline-block` on the element, because
-   transform does not apply to a non-replaced inline box; the prompt says so too. A bubble is
-   already inline-block, so a move inside one needs nothing extra. */
+   transform does not apply to a non-replaced inline box; the prompt says so too. A bubble and
+   an aside are both already inline-block, so a move inside one needs nothing extra. */
 @keyframes soft-pulse {
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
@@ -1584,7 +1613,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   display: grid;
   gap: 0.8rem;
   align-content: start;
-  backdrop-filter: blur(24px) saturate(120%);
+  backdrop-filter: blur(24px) saturate(120%者);
   -webkit-backdrop-filter: blur(24px) saturate(120%);
   box-shadow: -24px 0 60px rgba(0, 0, 0, 0.55);
   transform: translateX(105%);
@@ -1818,9 +1847,10 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   .beat.as-char .msg-body { padding-left: 0.6rem; }
 
   /* Bubbles give back some of their padding here: the column is narrow enough that a long
-     speech needs the characters back more than the air. */
+     speech needs the characters back more than the air. Asides give back their indent too. */
   .msg-body .q { padding: 0.42rem 0.68rem; }
   .msg-body .q::before { left: 0.7rem; bottom: -0.46rem; width: 0.7rem; height: 0.7rem; }
+  .msg-body .act { padding-left: 0.5rem; }
 
   /* The thumb row cannot hold a column of controls beside a picture, so it stacks. */
   .thumb-row { grid-template-columns: 1fr; }

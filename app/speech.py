@@ -222,17 +222,24 @@ def _bare(text):
     return EMPHASIS.sub("", text).strip(" \"“”«»—–…").strip()
 
 
-def _piece(raw, quoted):
+def _piece(raw, quoted, action=False):
     text, tagged = markup(raw)
-    return {"text": text, "quoted": quoted, "html": tagged}
+    return {
+        "text": text,
+        "quoted": quoted,
+        "action": action and not quoted,
+        "html": tagged,
+    }
 
 
-def _parts(chunk, spoken=False):
+def _parts(chunk, spoken=False, action=False):
     """Cut one beat into quoted and unquoted runs for the renderer, each already sanitised.
 
-    `spoken` means the beat *is* dialogue rather than prose that happens to contain some, so
-    any text not inside quotes is still spoken and is marked quoted too. Without it a dash
-    line — which carries no quote marks at all — would render untinted.
+    `spoken` means the beat belongs to a character. `action` says what its runs *outside* the
+    quote marks are: under `[char:Name]` they are that character's own action — "she breathes",
+    "the cup goes down" — and are marked `action` so the renderer can set them apart from
+    anything said. A dash line is speech from end to end and carries no marks to find, so it
+    passes `spoken` without `action` and its plain runs are read as quotes.
 
     The split happens on the raw text and the runs are sanitised one at a time, so a tag that
     straddles a quote boundary (`<em>"hi"</em>`) loses its span rather than leaking an unclosed
@@ -243,18 +250,18 @@ def _parts(chunk, spoken=False):
     for match in QUOTED.finditer(chunk):
         before = chunk[pos:match.start()]
         if before:
-            parts.append(_piece(before, spoken))
+            parts.append(_piece(before, spoken, action))
         parts.append(_piece(match.group(0), True))
         pos = match.end()
     rest = chunk[pos:]
     if rest:
-        parts.append(_piece(rest, spoken))
-    return [p for p in parts if p["text"]] or [_piece(chunk, spoken)]
+        parts.append(_piece(rest, spoken, action))
+    return [p for p in parts if p["text"]] or [_piece(chunk, spoken, action)]
 
 
-def _segment(speaker, name, text, spoken=False):
+def _segment(speaker, name, text, spoken=False, action=False):
     body, tagged = markup(text)
-    parts = _parts(text, spoken)
+    parts = _parts(text, spoken, action)
     return {
         "speaker": speaker,
         "name": name,
@@ -371,7 +378,9 @@ def _paragraph_beats(paragraph, cast_map, fallback, last, out):
             name = last or (fallback or "").strip()
         if name:
             last = name
-            out.append(_segment("char", name, text, spoken=True))
+            # A dash line is speech with no marks of its own; a quoted run keeps whatever sits
+            # beside it inside the span as that character's action rather than as speech.
+            out.append(_segment("char", name, text, spoken=True, action=kind != "dash"))
         else:
             out.append(_segment("narrator", "", text))
         pos = end
@@ -428,8 +437,12 @@ def parse(text, cast=(), fallback=""):
         if not body.strip():
             continue
         if segment["speaker"] == "char":
-            # Already attributed; keep the beat whole rather than re-guessing inside it.
-            out.append(_segment("char", segment["name"], body.strip("\n"), spoken=True))
+            # Already attributed; keep the beat whole rather than re-guessing inside it. Its
+            # unquoted runs are this character's action, since the only mark it can carry is a
+            # quote and anything else in a `[char:Name]` beat is theirs too.
+            out.append(
+                _segment("char", segment["name"], body.strip("\n"), spoken=True, action=True)
+            )
             continue
         out.extend(_prose_beats(body, cast_map, fallback))
 
@@ -437,11 +450,20 @@ def parse(text, cast=(), fallback=""):
 
 
 def parse_message(text, cast=(), default=""):
-    """Whole-message attribution when default is set, otherwise normal parsing."""
+    """Whole-message attribution when default is set, otherwise normal parsing.
+
+    A message the player typed while playing a character is theirs throughout, but the two
+    halves of it are not the same thing: a line with no quote marks is speech — that is what
+    typing it means — while one that does carry quotes is cut properly and the runs outside
+    them become their action.
+    """
     default = (default or "").strip()
     if default:
         body = (text or "").replace("\r\n", "\n").strip("\n")
-        return [_segment("char", default, body, spoken=True)] if body.strip() else []
+        if not body.strip():
+            return []
+        action = bool(QUOTED.search(body))
+        return [_segment("char", default, body, spoken=True, action=action)]
     return parse(text, cast)
 
 
