@@ -715,9 +715,9 @@ async def upload_world_thumb(world_id: int, file: UploadFile = File(None)):
 
 
 @app.post("/worlds/{world_id}/thumb/generate")
-async def generate_world_thumb(world_id: int, prompt_text: str = Form("")):
+async def generate_world_thumb(world_id: int, prompt: str = Form("")):
     return await _generate_thumb(
-        "world", (world_id,), f"/worlds/{world_id}", world_id, prompt_text
+        "world", (world_id,), f"/worlds/{world_id}", world_id, prompt
     )
 
 
@@ -741,14 +741,14 @@ async def upload_timeline_thumb(
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/thumb/generate")
 async def generate_timeline_thumb(
-    world_id: int, timeline_id: int, prompt_text: str = Form("")
+    world_id: int, timeline_id: int, prompt: str = Form("")
 ):
     return await _generate_thumb(
         "timeline",
         (world_id, timeline_id),
         f"/worlds/{world_id}/timelines/{timeline_id}",
         world_id,
-        prompt_text,
+        prompt,
     )
 
 
@@ -775,14 +775,14 @@ async def upload_scene_thumb(
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/thumb/generate")
 async def generate_scene_thumb(
-    world_id: int, timeline_id: int, scene_id: int, prompt_text: str = Form("")
+    world_id: int, timeline_id: int, scene_id: int, prompt: str = Form("")
 ):
     return await _generate_thumb(
         "scene",
         (world_id, timeline_id, scene_id),
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}",
         world_id,
-        prompt_text,
+        prompt,
         scene_id,
     )
 
@@ -813,14 +813,14 @@ async def upload_entity_avatar(
 
 @app.post("/worlds/{world_id}/entities/{entity_id}/avatar/generate")
 async def generate_entity_avatar(
-    world_id: int, entity_id: int, prompt_text: str = Form("")
+    world_id: int, entity_id: int, prompt: str = Form("")
 ):
     return await _generate_thumb(
         "entity",
         (world_id, entity_id),
         f"/worlds/{world_id}/entities/{entity_id}",
         world_id,
-        prompt_text,
+        prompt,
         entity_id,
     )
 
