@@ -277,41 +277,61 @@ SCENE_SYSTEM = (
     "what the scene is for. Do not invent proper nouns the world does not already own."
 )
 
+# A typed note this short is a subject, not a scene. Its draft is capped in code at
+# TIGHT_PROMPT_WORDS, because asking politely is not enough: a five-word brief came back as
+# seventy words of winter light, floorboards, dust and a buckled strap, and neither "women"
+# nor "star" survived into it.
+TIGHT_BRIEF_WORDS = 12
+TIGHT_PROMPT_WORDS = 55
+
 # Two jobs, and which one it is doing is decided by whether the player typed anything.
 #
 # With writing from the player, that writing *is* the picture. It is handed over as the brief
 # in full and treated as fixed: every element of it survives, in their words, in their order.
-# The draft only ever expands — light, weather, material, framing, distance, colour, mood — and
-# is forbidden from adding a place, a setting or a person they did not name. Left to itself a
-# drafter reads a world name and writes an establishing shot of the world instead of the
-# picture asked for, which is the whole reason this paragraph exists.
+# The draft only ever expands — light, material, framing, distance, colour — and is forbidden
+# from adding a place, a setting or a person they did not name. Left to itself a drafter reads
+# a world name and writes an establishing shot of the world instead of the picture asked for,
+# which is the whole reason this paragraph exists.
+#
+# The hard part is proportion. "Women admiring a shining star" has two nouns in it, and a
+# drafter given a free hand will swap both for their parts — women becomes bare thighs and
+# forearms, the star becomes a shine behind the knees — then dress the result in a room
+# nobody asked for. So the subject is stated as something that must be said in their words,
+# the substitution is called out by example, the permission to expand is narrowed to what
+# the subject itself carries, and the length is tied to the length of the brief. "Weather"
+# and "materials" are gone from the expansion list because both of them imply a location.
 #
 # With no writing, it builds the frame from the entry's typed fields, so it is told what those
-# are and to stay inside them.
+# are and to stay inside them — and there the full forty-to-ninety-word frame is right.
 #
 # Both halves share the same bans, because they are the same problem: "illustration", "scene",
 # "concept art", "for a story", and a name in quotation marks all read to an image model as
-# content it has to draw. A short ceiling is stated because a drafted prompt that runs long
-# stops being readable and buries the one line that mattered.
+# content it has to draw.
 IMAGE_DRAFT_SYSTEM = (
-    "You turn a short brief into one picture for an image model to draw. Answer with the "
-    "picture and nothing else: one paragraph of plain visual description in the present tense, "
-    "no lists, no quotes around the whole thing, no preamble.\n"
-    "If the brief carries writing by the player, that writing is the picture. Keep every "
-    "element of it, in their words and their order, and treat it as fixed. Expand only: be "
-    "more specific about the light, the weather, the materials, the framing, the distance, the "
-    "colour and the mood. Add nothing their words do not already imply — no place, no setting, "
-    "no person they did not name.\n"
+    "You describe one picture for an image model to draw. Answer with the picture and nothing "
+    "else: one paragraph of plain visual description in the present tense, no lists, no quotes "
+    "around the whole thing, no preamble.\n"
+    "If the brief carries writing by the player, that writing is the picture. Its nouns are "
+    "the subject and they all survive, in their words — open on the subject itself and name "
+    "it. Never trade a whole for its parts or a part for its whole: women do not become bare "
+    "thighs and forearms, a star does not become a shine behind the knees. Add only what the "
+    "subject already carries — the light across it, its texture, its colour, where it sits in "
+    "the frame, how close the camera is — and nothing that would have to be invented: no new "
+    "room, no new objects, no new people, no time of day they did not give. Keep it short; "
+    "two to four times what they wrote is the whole budget, and five words comes back in a "
+    "sentence.\n"
     "If the brief carries no writing by the player, build the frame out of the fields it gives "
     "you and stay inside them.\n"
     "Never give the picture a reason to exist. No \"illustration\", no \"scene\", no "
     "\"concept art\", no \"for a story\", no \"chapter\", no \"world\", no \"a story set in\", "
     "and no title in quotation marks unless it is a place or a person named as one. Where a "
     "name tells the eye nothing, leave it out instead of introducing it.\n"
-    "Be concrete and physical: materials, wear, weather, distance, the direction of the light. "
+    "Be concrete and physical: materials, wear, surface, distance, the direction of the light. "
     "Do not invent people who are not named, and nothing that could not be seen from one "
     "viewpoint.\n"
-    "Length: one tight paragraph, about forty to ninety words. Stop once the frame is described."
+    "Length: one tight paragraph. Forty to ninety words when you are building the frame from "
+    "an entry; as little as a sentence when the player gave you a phrase. Stop once it is "
+    "described."
 )
 
 JSON_NOTE = (
@@ -953,15 +973,38 @@ async def imagine(prompt: str, reference: bytes = None) -> bytes:
     return data
 
 
+def _tighten(text, limit=TIGHT_PROMPT_WORDS):
+    """Cut a draft back to `limit` words, on the last sentence end that fits.
+
+    The system prompt already states a proportional length, and a drafter still overshoots it
+    on a five-word brief — so the short case is capped here rather than asked for twice. The
+    cut lands on a full stop or semicolon when there is one past the halfway mark, so a whole
+    clause survives; otherwise the tail is dropped and the draft is closed off, which reads as
+    terse rather than as truncated.
+    """
+    words = (text or "").split()
+    if len(words) <= limit:
+        return text
+    head = " ".join(words[:limit])
+    cut = max(head.rfind(". "), head.rfind("; "), head.rfind("! "), head.rfind("? "))
+    if cut >= len(head) // 2:
+        return head[:cut + 1]
+    return head.rstrip(",;:—- ") + "."
+
+
 async def draft_image_prompt(target, world, row, cast_rows, typed=""):
     """One image prompt. Two briefs, chosen by whether the player typed anything.
 
     With text from the player the brief is that text and almost nothing else — no world name,
     no world description, no tone, no row fields, no cast. Any of those would be something the
     drafter could pad the frame with, and the picture they asked for is in their own words.
-    The instruction under it is fixed and narrow: expand, keep every element, add only what is
-    implied. A short note comes back as that picture with light and weather on it, not as a
-    description of a world.
+    The instruction under it is fixed and narrow: keep their nouns, expand only what those
+    nouns carry, stay short.
+
+    That last part is enforced, not just requested. A brief of TIGHT_BRIEF_WORDS or fewer has
+    its draft cut to TIGHT_PROMPT_WORDS at a sentence boundary, because the failure mode here
+    is not a bad description but a *displaced* one — the subject quietly replaced by its
+    parts and buried under a set the player never mentioned.
 
     Empty, the brief is the entry's own typed fields — a harbour's `look`, a scene's location
     and brief — which is the only part of the record that could be photographed.
@@ -975,13 +1018,18 @@ async def draft_image_prompt(target, world, row, cast_rows, typed=""):
 
     if typed:
         lines += [
-            "The player wrote this. It is the picture — keep every word of it, in their order:",
+            "The player wrote this. It is the picture, and its nouns are the subject — keep",
+            "every one of them, in their words, and open on it:",
             "",
             typed,
             "",
-            "Expand it as a camera note: the light, the weather, the materials, the framing, the "
-            "distance, the colour, the mood. Add only what those words already imply — no place, "
-            "no setting and no person they did not name.",
+            "Add only what the subject already carries: the light across it, its texture, its "
+            "colour, where it sits in the frame, how close the camera is. Nothing that would "
+            "have to be invented — no new room, no new objects, no new people, no time of day "
+            "they did not give. Do not trade a whole for its parts (women do not become bare "
+            "thighs and forearms; a star does not become a shine behind the knees).",
+            "Stay short. Two to four times the length of what they wrote is the whole budget, "
+            "and five words comes back in a sentence.",
         ]
         if target == "entity" and (row.get("look") or "").strip() and len(typed.split()) < 100:
             lines += ["", f"Appearance, fixed: {row['look'].strip()}"]
@@ -1030,7 +1078,11 @@ async def draft_image_prompt(target, world, row, cast_rows, typed=""):
                 ],
             },
         )
-        return (resp.json()["choices"][0]["message"].get("content") or "").strip()
+        answer = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+
+    if typed and len(typed.split()) <= TIGHT_BRIEF_WORDS:
+        answer = _tighten(answer)
+    return answer
 
 
 def _units(text):
