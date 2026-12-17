@@ -8,8 +8,10 @@ Two layers, in order:
      (`[1]`, `[REDACTED]`) stays literal text.
   2. Untagged prose. Paragraphs become beats and quoted speech — or a dialogue-dash line — is
      lifted into its own beat. Attribution scores every cast name in that paragraph on both
-     sides of the quote, prefers a name sitting against a speech verb, and falls back to
-     whoever spoke last, then to the scene's player, then to narration.
+     sides of the quote and prefers a name sitting against a speech verb. A quote that nothing
+     names belongs to whoever last spoke dialogue — carried across the whole message, past
+     narration and past blocks, so a conversation whose tags were forgotten still reads as one
+     person after another — and only then to the scene's player, and only then to narration.
 
 Layer 2 is why a reply that forgets to tag still reads as speakers, and why old transcripts
 gain structure. Parsing happens off the stored text at render time, never at write time, so
@@ -454,8 +456,11 @@ def _paragraph_beats(paragraph, cast_map, fallback, last, out):
     """Turn one paragraph into beats. Returns the speaker to carry forward.
 
     Narration stays narration; each quote or dash line becomes its own beat. An unattributed
-    one goes to whoever spoke last, then to the scene's player — a lost speaker is a much
-    smaller error than flattening the rest of the reply into narration.
+    one goes to whoever last spoke dialogue, then to the scene's player — a lost speaker is a
+    much smaller error than flattening the rest of the reply into narration, and in a
+    conversation the previous speaker is far the better of the two guesses. `last` outlives the
+    paragraph, so a run of bare quotes keeps handing back and forth between the people already
+    talking instead of collapsing into description.
     """
     spans = _spans(paragraph)
     pos = 0
@@ -485,15 +490,18 @@ def _paragraph_beats(paragraph, cast_map, fallback, last, out):
     return last
 
 
-def _prose_beats(body, cast_map, fallback):
-    """Beats for an untagged run. Paragraph by paragraph, so a name cannot leak across one."""
+def _prose_beats(body, cast_map, fallback, last):
+    """Beats for an untagged run, and the speaker to carry on from.
+
+    Paragraph by paragraph, so a name cannot leak across a blank line; `last` can and should,
+    because a forgotten tag is a lost speaker rather than a change of scene.
+    """
     out = []
-    last = ""
     for paragraph in PARAGRAPH.split(body):
         if not paragraph.strip():
             continue
         last = _paragraph_beats(paragraph, cast_map, fallback, last, out)
-    return out
+    return out, last
 
 
 def _tagged_segments(text, cast_map):
@@ -523,6 +531,11 @@ def parse(text, cast=(), fallback=""):
 
     `speaker` is "narrator", "char" or "state". A state beat comes from a tool block and is
     taken whole — its quoted values are not speech, so nothing in it is cut out as a bubble.
+
+    The last speaker of *dialogue* is tracked across the whole message and seeded by every
+    attributed beat, including a `[char:Name]` or an `[asleep:Name]` one, so narration sitting
+    between two lines does not reset it. That is what lets an untagged quote fall to the person
+    who was already talking instead of to the player or to nobody.
     """
     text = (text or "").replace("\r\n", "\n")
     if not text.strip():
@@ -530,6 +543,7 @@ def parse(text, cast=(), fallback=""):
 
     cast_map = _cast_map(cast)
     out = []
+    last = ""
     for segment in _tagged_segments(text, cast_map):
         body = segment["text"]
         if not body.strip() and segment["speaker"] != "char":
@@ -543,11 +557,13 @@ def parse(text, cast=(), fallback=""):
             # Already attributed; keep the beat whole rather than re-guessing inside it. Its
             # unquoted runs are this character's action, since the only mark it can carry is a
             # quote and anything else in a `[char:Name]` beat is theirs too.
+            last = segment["name"] or last
             out.append(
                 _segment("char", segment["name"], body.strip("\n"), spoken=True, action=True)
             )
             continue
-        out.extend(_prose_beats(body, cast_map, fallback))
+        beats, last = _prose_beats(body, cast_map, fallback, last)
+        out.extend(beats)
 
     # An empty beat is normally dropped — a tag nobody has written into yet is nothing to show.
     # A *character* beat is the exception: its tag already answers "who is speaking", so
@@ -563,6 +579,10 @@ def parse_message(text, cast=(), default=""):
     halves of it are not the same thing: a line with no quote marks is speech — that is what
     typing it means — while one that does carry quotes is cut properly and the runs outside
     them become their action.
+
+    A narration-mode message goes through `parse`, so it gets the same carried-last-speaker
+    rule as a reply: an untagged quote belongs to whoever was already talking, not to the
+    player and not to the page.
     """
     default = (default or "").strip()
     if default:
@@ -599,10 +619,11 @@ def _promote_body(body, cast_map):
     original text — and its surrounding whitespace — exactly as it was.
 
     Only the score's own verdict counts here; there is no fallback to the last speaker or to
-    the scene's player, because those are display conveniences and promoting on them would
-    write a guess into storage. Narration between the lifted beats keeps its own `[narrator]`
-    tag, so a sentence introducing a line stays plain description rather than becoming an
-    aside inside the speaker's beat.
+    the scene's player. Those are the renderer's job — it applies them to every untagged quote
+    in the message already — and promoting on them would write a guess into storage, where it
+    would then be read back as though the model had said it. Narration between the lifted beats
+    keeps its own `[narrator]` tag, so a sentence introducing a line stays plain description
+    rather than becoming an aside inside the speaker's beat.
     """
     spans = _spans(body)
     if not spans:
@@ -654,7 +675,8 @@ def normalize_reply(text: str, cast=()) -> str:
     prose with no tag is narration, and is stamped as such rather than left to the renderer's
     fallback. The second lifts a quoted line into its own `[char:Name]` beat wherever the
     paragraph already names exactly one cast member close enough to be certain — `_attribute`'s
-    own score decides, and a quote nothing names is left inline.
+    own score decides, and a quote nothing names is left inline, where the renderer still
+    attributes it to whoever spoke last rather than to nobody.
 
     A beat the model already tagged is never touched by either pass — not rewritten, not
     re-attributed, not moved. That includes `[char:Name]` for whoever the player is currently
