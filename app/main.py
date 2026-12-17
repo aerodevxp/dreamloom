@@ -39,11 +39,16 @@ LOGOUT_WINDOW = 60.0
 
 _loop = None
 _tasks = set()
+_cancel = set()
 
 MAX_FILES = 200
 MAX_FIELDS = 40000
 MAX_CARDS = 20
 MAX_IMPORT_BYTES = 24 * 1024 * 1024
+
+
+class _Cancelled(Exception):
+    """Raised from inside the stream callback to drop the model connection mid-turn."""
 
 
 def reason(exc):
@@ -1008,7 +1013,13 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
 
 async def run_chat(job_id, world_id, timeline_id, scene_id):
     """Stream a reply. The preset is resolved here, inside the job, so a selector change
-    between the POST and the turn is honoured."""
+    between the POST and the turn is honoured.
+
+    Cancelling is checked in the stream callback rather than polled: the job id sits in
+    `_cancel`, and the next chunk raises so the connection to the model unwinds instead of
+    running to completion. Whatever prose arrived is kept — a stopped turn is a short reply,
+    not a lost one — and only an empty one is dropped.
+    """
     message_id = None
     buf = []
     last = 0.0
@@ -1041,6 +1052,8 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
 
         def on_delta(piece):
             nonlocal last
+            if job_id in _cancel:
+                raise _Cancelled
             buf.append(piece)
             now = time.monotonic()
             if now - last > 0.15:
@@ -1049,10 +1062,25 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
 
         lookup = make_lookup(world_id)
         state = make_state(scene_id)
-        reply = await llm.generate_stream(messages, lookup, state, on_delta)
-        db.set_message_content(message_id, speech.normalize_reply(reply or "".join(buf), cast))
-        log.info("chat job %s wrote %d chars into message %s", job_id, len(reply or ""), message_id)
+        try:
+            reply = await llm.generate_stream(messages, lookup, state, on_delta)
+            final = speech.normalize_reply(reply or "".join(buf), cast)
+        except _Cancelled:
+            _cancel.discard(job_id)
+            final = speech.normalize_reply("".join(buf), cast)
+            if final.strip():
+                db.set_message_content(message_id, final)
+            else:
+                db.drop_message(message_id)
+            db.cancel_job(job_id)
+            log.info("chat job %s cancelled with %d chars kept", job_id, len(final))
+            return
+
+        _cancel.discard(job_id)
+        db.set_message_content(message_id, final)
+        log.info("chat job %s wrote %d chars into message %s", job_id, len(final), message_id)
     except Exception as exc:
+        _cancel.discard(job_id)
         log.exception(
             "chat job %s failed (world=%s timeline=%s scene=%s)",
             job_id, world_id, timeline_id, scene_id,
@@ -2357,6 +2385,8 @@ def update_mode(
             known = {n.lower(): n for n in db.cast(conn, world_id)}
             player = known.get(player.lower(), player)
         mode = normalize_mode(mode)
+        if mode == "narrator":
+            player = ""
         conn.execute(
             "UPDATE scene SET mode = ?, player = ? WHERE id = ?",
             (mode, player, scene["id"]),
@@ -2485,6 +2515,35 @@ def send_message(
     return RedirectResponse(
         scene_url(world_id, timeline_id, scene_id, job_id), status_code=303
     )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/cancel")
+def cancel_generation(world_id: int, timeline_id: int, scene_id: int):
+    """Stop the turn in flight.
+
+    The row flag is what the browser sees, so its stream closes at once and the page reloads
+    onto the partial reply. The job id also goes into `_cancel`, which the streaming callback
+    checks: on the next chunk it raises, the request to the model is dropped, and whatever
+    prose has already arrived is kept instead of being finished or thrown away.
+
+    The turn can close between being read here and being flagged — `cancel_job` reports that
+    by returning False — and an id naming a job that already finished is dropped from the set
+    again rather than lingering there for the life of the process.
+    """
+    url = scene_url(world_id, timeline_id, scene_id)
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        timeline_or_404(conn, world_id, timeline_id)
+        scene_or_404(conn, timeline_id, scene_id)
+        job = db.pending_chat(conn, scene_id)
+        if job is None:
+            return RedirectResponse(url, status_code=303)
+        _cancel.add(job["id"])
+        running = db.cancel_job(job["id"])
+    if not running:
+        _cancel.discard(job["id"])
+    log.info("chat job %s cancelled by request", job["id"])
+    return RedirectResponse(url, status_code=303)
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/rewind")

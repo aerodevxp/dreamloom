@@ -1020,11 +1020,20 @@ def fail_job(job_id, message):
 
 
 def cancel_job(job_id):
+    """Flag a running job as stopped. Returns False when it had already closed.
+
+    The `running` guard is the point: a cancel that races the last chunk of a turn must not
+    stamp `cancelled` over the `done` the turn has just written, or a job that finished reads
+    as one that was stopped. The caller uses the False to drop the id from its in-memory
+    cancel set instead of leaving it there for the life of the process.
+    """
     with session() as conn:
-        conn.execute(
-            "UPDATE job SET status = 'cancelled', message = 'Stopped.' WHERE id = ?",
+        cur = conn.execute(
+            "UPDATE job SET status = 'cancelled', message = 'Stopped.' "
+            "WHERE id = ? AND status = 'running'",
             (job_id,),
         )
+        return cur.rowcount > 0
 
 
 def add_message(conn, scene_id, role, content=""):
