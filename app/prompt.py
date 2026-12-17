@@ -2,7 +2,7 @@ import random
 import re
 from datetime import date, timedelta
 
-from . import fields, settings
+from . import fields, settings, speech
 
 LIMIT = 40
 SUMMARY_CHARS = 400
@@ -67,6 +67,22 @@ BRIEF_FALLBACKS = [
     "Two people who avoid each other are thrown together.",
     "A promise has to be kept in front of witnesses.",
 ]
+
+# The motion vocabulary. Every name here is a @keyframes block in style.css — the model can
+# pick one, never invent one — and each is given a meaning so it is chosen for what it says
+# rather than for how it looks.
+STYLE_MOVES = {
+    "soft-pulse": "a slow swell of opacity — breath, attention, something alive",
+    "flicker": "uneven opacity — candlelight, failing magic, an unsteady signal",
+    "shiver": "a small side-to-side jitter — cold, fear, impact, held-back feeling",
+    "sway": "a slow lean either way — wind, a deck, dizziness, being carried",
+    "rise": "drift up and fade — flight, a voice going away, something leaving",
+    "sink": "drift down and fade — falling, exhaustion, something settling",
+    "glow": "a glow that swells — heat, holiness, magic, a brand",
+    "beat": "a two-count scale pulse — a heartbeat, a drum, knocking",
+    "blur-out": "blur and fade — memory, distance, someone going under",
+    "draw": "letter-spacing widening — a word drawn out, dread, an incantation",
+}
 
 
 def _number(key, fallback, low, high):
@@ -393,10 +409,11 @@ def speaker_directive(cast, scene):
         "“You took your time,” she says. “I was starting to think you would not come.”\n\n"
         "Use [narrator] for description, environment, action, and any line that is not spoken "
         "by one character. Use [char:Name] for a line that character speaks or performs, with "
-        "the name exactly as listed. One tag per beat: keep a continuous run of narration, or "
-        "a continuous run of a single speaker — however many paragraphs it runs to — under one "
-        "tag instead of re-tagging each line. Never put a tag mid-line, never nest tags, and "
-        f"never tag anyone outside this list: {', '.join(names)}.\n\n"
+        "the name exactly as listed. Use [asleep:Name] for a beat about a character who is "
+        "asleep. One tag per beat: keep a continuous run of narration, or a continuous run of a "
+        "single speaker — however many paragraphs it runs to — under one tag instead of "
+        "re-tagging each line. Never put a tag mid-line, never nest tags, and never tag anyone "
+        f"outside this list: {', '.join(names)}.\n\n"
         "Do not lean on tags alone to make dialogue attributable. Inside a [narrator] beat, "
         "put a dialogue tag carrying the speaker's name against the quote — “Get back,” Raph "
         "said — or open the line on a dash under a [char:Name] beat. A quote with no name "
@@ -407,6 +424,63 @@ def speaker_directive(cast, scene):
         if who:
             text += f" Do not write [char:{who}] beats; the player supplies those."
     return text
+
+
+def sleep_directive():
+    """Sleep is a state the prose has to *say out loud*, not an absence the model infers.
+
+    Replies keep having sleepers act as if awake, and the reader cannot tell whether the room
+    is asleep at 3am or merely quiet. So the rule is explicit: name the sleeper, give them an
+    `[asleep:Name]` beat when they are in view, mark every unconscious movement as sleep, make
+    waking an event, and record the fact in `set_state` so it survives the turn rather than
+    being reinvented each time.
+    """
+    return (
+        "Sleep is a state, and it is always stated. Whenever anyone in this scene is asleep — "
+        "at the open, after a rest, or sent under by the prose — say so plainly and name them, "
+        "and keep saying it for as long as it is true. Open with a `[narrator]` beat that names "
+        "who is asleep and where: \"Wren is asleep in the chair by the window, chin on her "
+        "chest.\" While a sleeper is in view, give them their own `[asleep:Name]` beat.\n"
+        "A sleeping character does not answer, decide, react, or move across the room unless "
+        "the prose wakes them first. If they mumble, dream, shift or roll over, mark it as "
+        "sleep — (asleep), (muttering in her sleep), a dream beat — so it can never be read as "
+        "a waking action. Waking is an event: state the waking itself in its own beat before "
+        "anything else happens with them.\n"
+        "Record it, so it survives the turn. Put who is asleep into set_state — in the "
+        "`location` (\"the loft, Wren asleep on the pallet\") or the `agenda` — and keep them "
+        "there until something in the fiction wakes them. Do not leave the room's sleep to be "
+        "guessed from the clock, and do not snap someone awake between turns without the waking."
+    )
+
+
+def style_directive():
+    """How to mark up a beat for meaning. Motion is a named vocabulary, not free CSS."""
+    tags = ", ".join(f"<{t}>" for t in sorted(speech.ALLOWED))
+    moves = "; ".join(f"`{name}` — {blurb}" for name, blurb in STYLE_MOVES.items())
+    return (
+        "Formatting prose. Beats are rendered as HTML, so a word can carry weight, colour, "
+        "size and motion. Write markup, not markdown — asterisks for bold are shown as "
+        "asterisks.\n"
+        f"Tags allowed: {tags}. Anything else is dropped and its text kept.\n"
+        "Styling goes in a `style` attribute and only these properties survive: color, "
+        "background, background-color, font-style, font-weight, font-size, font-family, "
+        "font-variant, text-decoration, text-transform, letter-spacing, word-spacing, "
+        "line-height, text-align, text-shadow, opacity, filter, display, transform, animation. "
+        "There is no `position` and no `url()`, so styling never moves the layout and never "
+        "fetches anything.\n"
+        f"Motion comes from a fixed list of names: {moves}. Use the shorthand — "
+        "`style=\"animation: flicker 1.4s ease-in-out 3\"` — keep durations around a second or "
+        "two, and use a small count unless the thing is genuinely unending. Anything that "
+        "moves or scales also needs `display: inline-block`, or the transform is ignored.\n"
+        "Put the tag *inside* the quote marks, not around them: a quote is split out of its "
+        "paragraph as its own beat and a tag straddling that split loses its span.\n"
+        "Meaning first, decoration second. One or two devices in a beat, and plenty of beats "
+        "left plain so the marked ones land. `strong` for force and stress; `em` for a whisper, "
+        "an interior word, a title read aloud; `mark` for the one word that hits; `small` for "
+        "an aside, a half-heard line, a voice going out; colour only where a light, an element "
+        "or a mood is actually present. Do not paint a whole paragraph, do not animate every "
+        "beat, and never let styling stand in for a word that should simply be there."
+    )
 
 
 def _scene_line(scene):
@@ -485,8 +559,9 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     kind of text.
 
     The appended directives — point of view, length, timeframe, clock, brief, agenda, state
-    cadence, cast and tags — are not part of any preset. They survive a preset, a raw override
-    and a deleted section, because they are the contract rather than the house style.
+    cadence, cast, tags, sleep and formatting — are not part of any preset. They survive a
+    preset, a raw override and a deleted section, because they are the contract rather than the
+    house style.
     """
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
@@ -517,6 +592,8 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     speaker = speaker_directive(cast, current or {})
     if speaker:
         extra_parts.append(speaker)
+    extra_parts.append(sleep_directive())
+    extra_parts.append(style_directive())
 
     if before and before not in system:
         extra_parts.append(before)

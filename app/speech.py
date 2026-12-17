@@ -2,9 +2,9 @@
 
 Two layers, in order:
 
-  1. Tags. `[narrator]` and `[char:Name]`, each leading a line. A bare `[Name]` also works
-     when the name is in the scene's cast. Anything else in brackets (`[1]`, `[REDACTED]`)
-     stays literal text.
+  1. Tags. `[narrator]`, `[char:Name]` and `[asleep:Name]`, each leading a line. A bare
+     `[Name]` also works when the name is in the scene's cast. Anything else in brackets
+     (`[1]`, `[REDACTED]`) stays literal text.
   2. Untagged prose. Paragraphs become beats and quoted speech — or a dialogue-dash line — is
      lifted into its own beat. Attribution scores every cast name in that paragraph on both
      sides of the quote, prefers a name sitting against a speech verb, and falls back to
@@ -15,10 +15,12 @@ gain structure. Parsing happens off the stored text at render time, never at wri
 nothing depends on the schema.
 
 A third layer sits under both and touches only the *rendering*: each run of prose is sanitised
-against a small tag allowlist (emphasis, `br`, lists, quote, code) so the model can style a line
-without being trusted with raw HTML. The splitting above never sees the tags — a `<p>` inside a
-beat stays inside it — and anything outside the allowlist is escaped to text or dropped, tag
-with its text kept.
+against a small tag allowlist (emphasis, `mark`, `br`, lists, quote, code) so the model can
+style a line without being trusted with raw HTML. Any allowlisted tag may also carry a `style`
+attribute, filtered to a property allowlist that includes `animation` — the keyframe names it
+may use all live in style.css, so motion is a fixed vocabulary rather than arbitrary CSS. The
+splitting above never sees the tags — a `<p>` inside a beat stays inside it — and anything
+outside the allowlist is escaped to text or dropped, tag with its text kept.
 """
 
 import html
@@ -55,25 +57,34 @@ VERB_BONUS = 45
 # A name *after* the quote is a slightly weaker signal than one before it.
 TRAILING_PENALTY = 18
 
-# The one thing the model can reach the reader with that a plain text node cannot: emphasis, a
-# line break, a list, a quote, inline code. Deliberately short. A tag outside this set is
-# dropped and its text kept, which reads better than the literal angle brackets did — and it
-# keeps a half-understood tag set from silently eating `<` in prose.
+# The things the model can reach the reader with that a plain text node cannot: emphasis, a
+# highlight, a line break, a list, a quote, inline code. Deliberately short. A tag outside this
+# set is dropped and its text kept, which reads better than the literal angle brackets did —
+# and it keeps a half-understood tag set from silently eating `<` in prose.
 ALLOWED = {
-    "b", "strong", "i", "em", "u", "s", "small", "sub", "sup", "span",
+    "b", "strong", "i", "em", "u", "s", "small", "sub", "sup", "span", "mark",
     "br", "hr", "p", "ul", "ol", "li", "blockquote", "code", "pre",
 }
 
 VOID = {"br", "hr"}
 
-MAX_STYLE = 240
+MAX_STYLE = 300
 
 # Inline styles are the one place the model could reach past the tag set, so they are parsed by
-# hand rather than trusted. Layout properties only: no `position`, no `url(...)`, so a style can
-# never take a beat out of the flow, cover the page, or fetch anything.
+# hand rather than trusted. No `position`, no `url(...)`, so a style can never take a beat out
+# of the flow, cover the page, or fetch anything.
+#
+# `animation` is allowed because motion is half the point of styling dialogue, but the keyframe
+# *names* have to exist in style.css — the model can pick a move, not invent one. A moving
+# animation needs `display: inline-block` to take effect at all: `transform` does not apply to
+# a non-replaced inline box, which is the default for every one of these tags.
 STYLE_PROPS = {
     "color", "background", "background-color", "font-style", "font-weight", "font-size",
-    "text-decoration", "letter-spacing", "opacity", "text-align",
+    "font-family", "font-variant", "text-decoration", "text-transform", "letter-spacing",
+    "word-spacing", "line-height", "text-align", "text-shadow", "opacity", "filter",
+    "display", "transform", "animation", "animation-name", "animation-duration",
+    "animation-delay", "animation-direction", "animation-iteration-count",
+    "animation-timing-function", "animation-fill-mode",
 }
 
 
@@ -89,6 +100,12 @@ def _style(raw):
             continue
         kept.append(f"{name}: {value}"[:MAX_STYLE])
     return "; ".join(kept)
+
+
+def _attrs(tag, attrs):
+    """The opening tag, with the style attribute rebuilt from the allowlist."""
+    style = _style(dict(attrs).get("style"))
+    return f'<{tag} style="{style}">' if style else f"<{tag}>"
 
 
 class _Clean(HTMLParser):
@@ -111,21 +128,20 @@ class _Clean(HTMLParser):
         if tag not in ALLOWED:
             return
         self.seen = True
-        if tag in VOID:
-            self.out.append(f"<{tag}>")
-            return
-        if tag == "span":
-            style = _style(dict(attrs).get("style"))
-            self.out.append(f'<span style="{style}">' if style else "<span>")
-        else:
-            self.out.append(f"<{tag}>")
-        self.open.append(tag)
+        self.out.append(_attrs(tag, attrs))
+        if tag not in VOID:
+            self.open.append(tag)
 
     def handle_startendtag(self, tag, attrs):
         tag = tag.lower()
-        if tag in ALLOWED and tag in VOID:
-            self.seen = True
+        if tag not in ALLOWED:
+            return
+        self.seen = True
+        if tag in VOID:
             self.out.append(f"<{tag}>")
+            return
+        self.out.append(_attrs(tag, attrs))
+        self.out.append(f"</{tag}>")
 
     def handle_endtag(self, tag):
         tag = tag.lower()
@@ -213,11 +229,16 @@ def _segment(speaker, name, text, spoken=False):
 
 
 def kind_of(inner: str, cast_map: dict):
-    """Classify a tag body. Returns ("narrator", "") / ("char", name) / None."""
+    """Classify a tag body. Returns ("narrator", "") / ("char", name) / None.
+
+    `[asleep:Name]` attributes the beat to that character like `[char:Name]` does. It is a
+    separate spelling because a sleeper is still in the scene but is not speaking or deciding,
+    and the model needs a tag that says so without a fake line of dialogue.
+    """
     low = inner.strip().lower()
     if low == "narrator":
         return ("narrator", "")
-    for prefix in ("char:", "npc:", "speaker:"):
+    for prefix in ("char:", "npc:", "speaker:", "asleep:"):
         if low.startswith(prefix):
             name = inner.split(":", 1)[1].strip()
             return ("char", name) if name else None
