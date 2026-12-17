@@ -56,7 +56,7 @@
       {% for seg in m.content|speech(cast, fb) %}
         {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
         <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint %} style="--who: {{ tint }}"{% endif %}>
-          <span class="who">{% if seg.speaker == 'char' %}{{ seg.name }}{% else %}Narrator{% endif %}</span>
+          {% if seg.speaker == 'char' %}<span class="who">{{ seg.name }}</span>{% endif %}
           <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% if part.quoted %}<span class="q">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
         </div>
       {% endfor %}
@@ -324,9 +324,6 @@ function beat(seg) {
   el.dataset.kind = seg.speaker === "char" ? "char" : "narrator";
   const tint = seg.speaker === "char" ? colors[(seg.name || "").toLowerCase()] : null;
   if (tint) el.style.setProperty("--who", tint);
-  const who = document.createElement("span");
-  who.className = "who";
-  who.textContent = seg.speaker === "char" ? seg.name : "Narrator";
   const body = document.createElement("div");
   body.className = "msg-body";
   if (seg.html) body.dataset.html = "1";
@@ -354,7 +351,16 @@ function beat(seg) {
     else if (part.html) body.append(wrap);
     else body.append(document.createTextNode(part.text));
   }
-  el.append(who, body);
+  /* Narration is the resting state, so it wears no label — only a character beat says who it
+     is. The tint and the left border still tell the two apart. */
+  if (seg.speaker === "char") {
+    const who = document.createElement("span");
+    who.className = "who";
+    who.textContent = seg.name;
+    el.append(who, body);
+  } else {
+    el.append(body);
+  }
   return el;
 }
 

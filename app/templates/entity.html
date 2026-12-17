@@ -39,6 +39,31 @@
     people, places and rules the scene must not contradict.
   </p>
 
+  {% set held_color = (entity.color if entity else '') or '' %}
+  <label>Colour
+    <span class="color-row">
+      <input type="color" id="entity-color" name="color"
+             value="{{ held_color or '#a78bfa' }}" aria-label="Entry colour">
+      <span class="muted tiny">{% if held_color %}{{ held_color }}{% else %}automatic{% endif %}</span>
+    </span>
+  </label>
+  <div class="swatch-picks">
+    {% for c in palette %}
+      <button type="button" class="swatch-pick" data-color="{{ c }}" style="--who: {{ c }}"
+              title="Use {{ c }}" aria-label="Use the colour {{ c }}"></button>
+    {% endfor %}
+  </div>
+  <label class="inline">
+    <input type="checkbox" name="auto_color" id="entity-auto"{% if not held_color %} checked{% endif %}>
+    Let the world pick
+  </label>
+  <p class="muted tiny">
+    The colour tints this entry's dialogue beats and its dot in the cast list, keeping two
+    people on stage apart at a glance. Characters are what it is really for — the other kinds
+    just carry it in the entity list. “Let the world pick” takes the next free shade from the
+    palette, and can be reticked at any time to drop a choice you have gone off.
+  </p>
+
   {% for f in spec %}
     <label>{{ f.label }}
       {% if f.kind == 'text' %}
@@ -79,4 +104,27 @@
   </form>
 </section>
 {% endif %}
+
+<script>
+/* The swatches are shortcuts into the colour input, not fields of their own: the input stays
+   the thing that submits, so a shade outside the palette is still reachable through the
+   browser's own picker. Picking a swatch is a choice, so it also clears “let the world pick”. */
+const colorInput = document.getElementById("entity-color");
+const autoBox = document.getElementById("entity-auto");
+
+for (const chip of document.querySelectorAll(".swatch-pick")) {
+  chip.addEventListener("click", () => {
+    if (!colorInput) return;
+    colorInput.value = chip.dataset.color;
+    if (autoBox) autoBox.checked = false;
+    colorInput.disabled = false;
+  });
+}
+
+if (colorInput && autoBox) {
+  const sync = () => { colorInput.disabled = autoBox.checked; };
+  autoBox.addEventListener("change", sync);
+  sync();
+}
+</script>
 {% endblock %}

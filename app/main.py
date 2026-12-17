@@ -3,6 +3,7 @@ import base64
 import hmac
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -33,6 +34,8 @@ KINDS = db.KINDS
 log = logging.getLogger("uvicorn.error")
 
 REALM = "Dreamloom"
+
+HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
 _realm_serial = 0
 _logout_at = 0.0
@@ -327,6 +330,20 @@ def label_timeline(timeline):
 def label_scene(scene):
     scene["title"] = db.clean_title(scene["title"], f"Scene {scene.get('position', 0) + 1}")
     return scene
+
+
+def resolve_color(conn, world_id, value, auto):
+    """The colour to store for an entry.
+
+    `auto` takes the next free shade off the palette. A real `#rrggbb` from the colour input is
+    lowercased and kept. Anything else means "no opinion" and returns None, which the db layer
+    already reads as *leave it alone* on update and *pick one for me* on insert — so a browser
+    that submits nothing, or a hand-edited junk value, can never blank a colour.
+    """
+    if auto:
+        return db.next_color(conn, world_id)
+    value = (value or "").strip()
+    return value.lower() if HEX.fullmatch(value) else None
 
 
 def world_timelines(conn, world_id):
@@ -1818,6 +1835,7 @@ def entity_new(request: Request, world_id: int, kind: str = "npc"):
         spec=fields.labels_for(kind),
         kinds=KINDS,
         importances=db.IMPORTANCE,
+        palette=db.PALETTE,
         error=None,
         saved=False,
         split=None,
@@ -1839,6 +1857,7 @@ def entity_edit(request: Request, world_id: int, entity_id: int, saved: int = 0)
         spec=fields.labels_for(entity["kind"]),
         kinds=KINDS,
         importances=db.IMPORTANCE,
+        palette=db.PALETTE,
         error=None,
         saved=saved,
         split=split,
@@ -1853,6 +1872,8 @@ async def add_entity(
     name: str = Form(""),
     keywords: str = Form(""),
     importance: str = Form("normal"),
+    color: str = Form(""),
+    auto_color: str = Form(""),
 ):
     kind = db.normalize_kind(kind)
     form = await request.form()
@@ -1871,12 +1892,20 @@ async def add_entity(
                 spec=fields.labels_for(kind),
                 kinds=KINDS,
                 importances=db.IMPORTANCE,
+                palette=db.PALETTE,
                 error="A name is required.",
                 saved=False,
                 split=None,
             )
         entity_id = db.add_entity(
-            conn, world_id, kind, name, keywords.strip(), values, importance=importance
+            conn,
+            world_id,
+            kind,
+            name,
+            keywords.strip(),
+            values,
+            color=resolve_color(conn, world_id, color, auto_color),
+            importance=importance,
         )
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}", status_code=303)
 
@@ -1889,6 +1918,8 @@ async def update_entity(
     kind: str = Form("npc"),
     keywords: str = Form(""),
     importance: str = Form("normal"),
+    color: str = Form(""),
+    auto_color: str = Form(""),
 ):
     """Save an entry. The kind may change, so the row is rewritten against the *new* kind's
     columns and anything the old kind had that the new one does not is left in place."""
@@ -1899,7 +1930,14 @@ async def update_entity(
     with db.session() as conn:
         world_or_404(conn, world_id)
         entity_or_404(conn, world_id, entity_id)
-        db.update_entity(conn, entity_id, values, keywords.strip(), importance=importance)
+        db.update_entity(
+            conn,
+            entity_id,
+            values,
+            keywords.strip(),
+            color=resolve_color(conn, world_id, color, auto_color),
+            importance=importance,
+        )
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}?saved=1", status_code=303)
 
 
