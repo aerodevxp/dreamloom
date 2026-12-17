@@ -1,0 +1,686 @@
+{% extends "base.html" %}
+{% block title %}{{ scene.title }} · {{ timeline.title }} · {{ world.name }}{% endblock %}
+{% block bodyclass %}rp{% endblock %}
+{% block body %}
+<div class="scene-bar">
+  <details class="scene-fold" id="scene-fold" open>
+    <summary title="Collapse or expand the scene header">
+      <a class="scene-back" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}"
+         title="Back to {{ timeline.title }}" aria-label="Back to {{ timeline.title }}">←</a>
+      <h1 class="scene-title" id="scene-title">{{ scene.title }}</h1>
+    </summary>
+    <div class="scene-head-more">
+      <p class="crumbs">
+        <a href="/worlds/{{ world.id }}">← {{ world.name }}</a> ·
+        <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>
+      </p>
+      <details class="state-toggle">
+        <summary aria-label="Scene state — open for the clock, place and point of view">
+          <span class="state-glance">
+            <span class="glance" title="When this scene happens">
+              <span class="ico" aria-hidden="true">🗓</span><span class="val">{{ scene.when_at or 'no timeframe yet' }}</span>
+            </span>
+            <span class="glance" title="Where this scene is">
+              <span class="ico" aria-hidden="true">📍</span><span class="val">{{ scene.location or 'Nowhere yet' }}</span>
+            </span>
+          </span>
+          <span class="state-more" aria-hidden="true"></span>
+        </summary>
+        <dl class="state-grid">
+          <div><dt><span class="ico" aria-hidden="true">🗓</span>When</dt><dd class="scene-when">{{ scene.when_at or 'no timeframe yet' }}</dd></div>
+          <div><dt><span class="ico" aria-hidden="true">📍</span>Where</dt><dd>{{ scene.location or 'Nowhere yet' }}</dd></div>
+          <div><dt><span class="ico" aria-hidden="true">🌅</span>Opened</dt><dd class="scene-when">{{ scene.opened_at or 'no start time' }}</dd></div>
+          <div><dt><span class="ico" aria-hidden="true">⏱</span>Now</dt><dd class="scene-when">{{ scene.time or 'no time set' }}</dd></div>
+          <div><dt><span class="ico" aria-hidden="true">🎭</span>You</dt><dd id="pov-state">{% if scene.mode == 'character' %}playing {{ scene.player or 'nobody yet' }}{% else %}narrating{% endif %}</dd></div>
+        </dl>
+      </details>
+    </div>
+  </details>
+  <button type="button" class="ghost scene-gear" id="drawer-btn" aria-controls="drawer" aria-expanded="false" title="Scene settings">⚙<span class="gear-label"> Settings</span></button>
+</div>
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% set failed = pending and pending.status == 'error' %}
+{% set playing = scene.mode == 'character' and scene.player %}
+{% set pov_tint = colors.get((scene.player or '')|lower) if playing else '' %}
+{% set pov_font = fonts.get((scene.player or '')|lower) if playing else '' %}
+
+<section class="stage">
+  {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
+  {% for m in messages %}
+    {# A player turn is read from its own frozen speaker, not from who is being played now, so
+       switching voice never rewrites the beats already on the page. Rows written before the
+       column existed carry nothing and fall back to the scene's current player. #}
+    {% set fb = (m.speaker or scene.player) if m.role == 'user' else '' %}
+    <div class="msg {{ m.role }}" data-mid="{{ m.id }}">
+      {% if pending and not failed and pending.message_id == m.id %}
+        <p class="gen-placeholder">Generating…</p>
+      {% endif %}
+      {% for seg in m.content|speech(cast, fb) %}
+        {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
+        {% set voice = fonts.get(seg.name|lower) if seg.speaker == 'char' else '' %}
+        <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
+          {% if seg.speaker == 'char' %}<img class="avatar" src="/avatars/{{ world.id }}?name={{ seg.name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% endif %}
+          {% if seg.speaker == 'char' %}<span class="who">{{ seg.name }}</span>{% endif %}
+          {# The marks are the theme's own pair, put back here because the split takes them off
+             the run. The streamed beats use the identical pair, so a line does not change shape
+             when the server's markup replaces it. #}
+          <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% if part.quoted %}<span class="q">“{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}”</span>{% elif part.action %}<span class="act">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
+        </div>
+      {% endfor %}
+      {% if not pending %}
+      <div class="msg-tools">
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind"
+              onsubmit="return confirm('Regenerate from here? This message is deleted along with everything after it, and the scene writes on from this point.')">
+          <input type="hidden" name="message_id" value="{{ m.id }}">
+          <input type="hidden" name="resume" value="1">
+          <input type="hidden" name="keep" value="0">
+          <button class="link" title="Regenerate from here — delete this message and everything after it, then generate again" aria-label="Regenerate from here">⟲</button>
+        </form>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind"
+              onsubmit="return confirm('Cut to here? Everything after this message is deleted. This message stays, and nothing is regenerated.')">
+          <input type="hidden" name="message_id" value="{{ m.id }}">
+          <input type="hidden" name="resume" value="0">
+          <input type="hidden" name="keep" value="1">
+          <button class="link" title="Cut to here — keep this message, delete everything after it" aria-label="Cut to here">✂</button>
+        </form>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch"
+              onsubmit="return confirm('Branch a new timeline from here? Everything up to this message is copied into a separate arc, and this one is left as it is.')">
+          <input type="hidden" name="message_id" value="{{ m.id }}">
+          <button class="link" title="Branch a new timeline from this message" aria-label="Branch a new timeline from here">⑃</button>
+        </form>
+        <details class="msg-edit">
+          <summary title="Edit this message" aria-label="Edit this message">✎</summary>
+          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/edit">
+            <textarea name="content" rows="6" required aria-label="Message text">{{ m.content }}</textarea>
+            <div class="inline">
+              <button class="ghost">Save</button>
+            </div>
+          </form>
+        </details>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/delete"
+              onsubmit="return confirm('Delete just this message? Everything else stays put.')">
+          <button class="link" title="Delete just this message" aria-label="Delete this message">✕</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  {% else %}
+    <p class="muted empty">Nothing written here yet. Set who you play, then start the scene.</p>
+  {% endfor %}
+  <div class="msg assistant streaming" id="live"{% if not pending or pending.message_id or failed %} hidden{% endif %}>
+    <p class="gen-placeholder">Generating…</p>
+  </div>
+</section>
+
+<div class="toast{% if failed %} bad{% endif %}" id="gen"{% if not pending %} hidden{% endif %}>
+  <span class="dot"></span>
+  <span id="gen-label">{% if failed %}Generation failed: {{ pending.message or 'unknown error' }}{% else %}Generating…{% endif %}</span>
+  {% if pending %}<span class="job-tag">job #{{ pending.id }} · {{ pending.status }}</span>{% endif %}
+</div>
+
+<div class="dock">
+  <div class="dock-inner">
+    <form class="composer" id="composer" method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/message">
+      <textarea name="content" rows="1" placeholder="Write… (empty box + Send asks for a reply)" {% if not pending %}autofocus{% endif %}></textarea>
+    </form>
+
+    {% set lower_cast = cast|map('lower')|list %}
+    {% set custom = playing and ((scene.player or '')|lower) not in lower_cast %}
+    <details class="pov{% if playing %} playing{% endif %}">
+      <summary title="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
+               aria-label="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
+               {% if pov_tint %}style="--who: {{ pov_tint }}{% if pov_font %}; --font: {{ pov_font }}{% endif %}"{% elif pov_font %}style="--font: {{ pov_font }}"{% endif %}>🎭</summary>
+
+      <div class="pov-pop">
+        <div class="pov-cast">
+          {% if cast %}
+            <p class="muted tiny">Tap a character to play them straight away. Beats already on the page keep whoever wrote them.</p>
+            <div class="cast-chips">
+              {% for name in cast %}
+                {% set on = playing and ((scene.player or '')|lower == name|lower) %}
+                <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
+                  <input type="hidden" name="mode" value="character">
+                  <input type="hidden" name="player" value="{{ name }}">
+                  <button type="submit" class="chip{% if on %} on{% endif %}" data-name="{{ name }}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %} style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}{% if fonts.get(name|lower) %}; --font: {{ fonts.get(name|lower) }}{% endif %}"><span class="swatch"></span>{{ name }}</button>
+                </form>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="muted tiny">Nobody is in this world yet — <a href="/worlds/{{ world.id }}/entities/new?kind=npc">add an NPC</a>, or narrate, or name someone yourself.</p>
+            <div class="cast-chips"></div>
+          {% endif %}
+
+          <div class="cast-chips">
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
+              <input type="hidden" name="mode" value="narrator">
+              <button type="submit" class="chip{% if not playing %} on{% endif %}" data-mode="narrator" aria-pressed="{{ 'true' if not playing else 'false' }}">Narrator</button>
+            </form>
+          </div>
+
+          <details class="pov-custom"{% if custom %} open{% endif %}>
+            <summary{% if custom %} class="on"{% endif %}>Custom…</summary>
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
+              <input type="hidden" name="mode" value="character">
+              <label>Play as<input name="player" value="{{ scene.player }}" placeholder="A name" autocomplete="off"></label>
+              <button>Start playing</button>
+            </form>
+          </details>
+        </div>
+      </div>
+    </details>
+
+    <div class="send-group">
+      <div class="send-menu" id="send-menu" hidden>
+        <button type="submit" form="composer" name="action" value="add">＋ Add without generating</button>
+        <p class="muted tiny">Saves your turn and stops.</p>
+      </div>
+      <button type="button" class="arrow" id="send-arrow" aria-controls="send-menu" aria-expanded="false" title="More send options">▴</button>
+      <button type="submit" form="composer" name="action" value="send" id="send-btn"{% if pending and not failed %} disabled{% endif %}>Send</button>
+    </div>
+  </div>
+</div>
+
+<aside class="drawer" id="drawer" aria-label="Scene settings">
+  <div class="drawer-head">
+    <h2>Scene settings</h2>
+    <button type="button" class="ghost close" id="drawer-close" aria-label="Close settings">✕</button>
+  </div>
+
+  <section class="drawer-block">
+    <h3>Thumbnail</h3>
+    {% set label = scene.title %}
+    {% set thumb = scene.thumb %}
+    {% set thumb_prompt = scene.thumb_prompt %}
+    {% include "_thumb.html" %}
+  </section>
+
+  <section class="drawer-block">
+    <h3>Name</h3>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/title" class="when-row" data-autosave data-mirror="#scene-title">
+      <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}">
+      <input name="title" value="{{ scene.title }}" required autocomplete="off" aria-label="Scene title">
+      <button class="ghost">Set</button>
+    </form>
+    <p class="muted tiny">Saves as you type, and the heading follows the box. Every other field in this drawer does the same.</p>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Reply length</h3>
+    {% set want = scene.reply_paragraphs or 2 %}
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/length" class="grid" data-autosave>
+      <label class="inline"><input type="radio" name="paragraphs" value="2"{% if want == 2 %} checked{% endif %}> Short — 2 paragraphs</label>
+      <label class="inline"><input type="radio" name="paragraphs" value="4"{% if want == 4 %} checked{% endif %}> Medium — 4 paragraphs</label>
+      <label class="inline"><input type="radio" name="paragraphs" value="6"{% if want == 6 %} checked{% endif %}> Long — 6 paragraphs</label>
+      <button class="ghost">Set</button>
+    </form>
+    <p class="muted tiny">Short is the default because a long turn invents detail that later turns then have to honour. The next scene inherits whatever this one is set to.</p>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Timeframe</h3>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/when" class="when-row" data-autosave>
+      <input name="when" value="{{ scene.when_at }}" required placeholder="When does this happen?" aria-label="Scene timeframe" autocomplete="off">
+      <button class="ghost">Set</button>
+    </form>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Clock</h3>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/opened" class="when-row" data-autosave>
+      <input name="opened" value="{{ scene.opened_at }}" required placeholder="Weekday, date and time it opened" aria-label="Scene opening stamp" autocomplete="off">
+      <button class="ghost">Set</button>
+    </form>
+    <p class="muted tiny">Fixed. The current clock <strong>{{ scene.time or 'unset' }}</strong> moves on from it.</p>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Scene brief</h3>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/brief" class="grid" data-autosave>
+      <textarea name="brief" rows="3" placeholder="What do you want to happen here?">{{ scene.brief }}</textarea>
+      <button class="ghost">Save brief</button>
+    </form>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Scene state</h3>
+    {% if scene.agenda and scene.agenda_ai %}
+      <p class="muted tiny">The agenda was written by the model and stays folded away. Saving claims it as yours.</p>
+    {% endif %}
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/state" class="grid" data-autosave>
+      <label>Location<input name="location" value="{{ scene.location }}"></label>
+      <label>Time<input name="time" value="{{ scene.time }}"></label>
+      <details class="spoiler field-spoiler"{% if not (scene.agenda and scene.agenda_ai) %} open{% endif %}>
+        <summary>Agenda</summary>
+        <textarea name="agenda" rows="2" placeholder="What is meant to happen here?">{{ scene.agenda }}</textarea>
+      </details>
+      <button>Update state</button>
+    </form>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Prompt</h3>
+    <p class="muted tiny">
+      {% if scene.preset_id and preset %}Using <strong>{{ preset.name }}</strong> for this scene.
+      {% elif preset %}Inheriting <strong>{{ preset.name }}</strong> from the arc or world.
+      {% else %}Built-in sections.{% endif %}
+    </p>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/preset" class="grid">
+      <select name="preset_id">
+        <option value="">— inherit —</option>
+        {% for p in presets %}
+          <option value="{{ p.id }}"{% if scene.preset_id == p.id %} selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+      <button class="ghost">Set</button>
+    </form>
+
+    {% if extras %}
+      <ul class="list">
+      {% for x in extras %}
+        <li>
+          <strong>{{ x.title }}</strong>
+          <span class="muted tiny">{{ x.content|truncate(60) }}</span>
+          <form method="post" action="/worlds/{{ world.id }}/extras/{{ x.id }}/delete">
+            <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}">
+            <button class="link">remove</button>
+          </form>
+        </li>
+      {% endfor %}
+      </ul>
+    {% endif %}
+
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/extras" class="grid">
+      <input name="title" placeholder="Append a section — title" required>
+      <textarea name="content" rows="2" placeholder="Text, with {{ '{{tokens}}' }}"></textarea>
+      <button class="ghost">Append</button>
+    </form>
+    <p><a href="/presets">Edit presets</a></p>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Scene</h3>
+    <div class="grid">
+      {% if not pending %}
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch"
+            onsubmit="return confirm('Branch this whole scene into a new timeline? Every message is copied into a separate arc, and this scene is left as it is.')">
+        <input type="hidden" name="message_id" value="0">
+        <button class="link">⑃ branch this whole scene into a new timeline</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="grid">
+        <input name="title" placeholder="Next scene title (blank = the AI names it)">
+        <input name="when" placeholder="When? (blank = the AI decides)" aria-label="Next scene timeframe" autocomplete="off">
+        <input name="brief" placeholder="What do you want to happen? (blank = the AI decides)" aria-label="Next scene brief" autocomplete="off">
+        <button class="link">＋ start the next scene</button>
+      </form>
+      {% endif %}
+      <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">All scenes in this timeline</a>
+      <a href="/worlds/{{ world.id }}/timelines">All timelines in this world</a>
+    </div>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Cast</h3>
+    {% if cast %}
+      <ul class="list">
+      {% for name in cast %}
+        <li>
+          <img class="avatar" src="/avatars/{{ world.id }}?name={{ name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+          <span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>
+          <strong{% if fonts.get(name|lower) %} style="font-family: {{ fonts.get(name|lower) }}"{% endif %}>{{ name }}</strong>
+        </li>
+      {% endfor %}
+      </ul>
+      <p class="muted tiny">Their look, personality and voice go into the prompt. Edit them from the world's entity list.</p>
+    {% else %}
+      <p class="muted tiny">Nothing here yet, so every beat is narration.</p>
+    {% endif %}
+  </section>
+
+  <section class="drawer-block">
+    <h3>World entities ({{ entities|length }})</h3>
+    <ul class="list">
+    {% for e in entities %}
+      <li class="entity-row">
+        <a href="/worlds/{{ world.id }}/entities/{{ e.id }}"><span class="muted">{{ e.kind }}</span> <strong>{{ e.name }}</strong></a>
+        {% if e.importance and e.importance != 'normal' %}<span class="muted tiny">importance: {{ e.importance }}</span>{% endif %}
+        {% if e.look %}<span class="muted tiny">{{ e.look|truncate(70) }}</span>{% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+  </section>
+</aside>
+
+<script>
+const colors = {{ colors|tojson }};
+/* The world id is all an avatar URL needs: the route resolves the speaker name against a live
+   row, so a replaced picture shows up on reload instead of being frozen into the markup. */
+const WORLD_ID = {{ world.id }};
+/* Name → font family, for whoever in this world has chosen a voice. Already resolved
+   server-side, so a beat only has to look its speaker up and hand the string to CSS. */
+const FONTS = {{ fonts|tojson }};
+
+function beat(seg) {
+  const el = document.createElement("div");
+  el.className = "beat" + (seg.speaker === "char" ? " as-char" : "");
+  /* The speaker rides into the DOM as `data-kind` unchanged, so a `[set_state]` block survives
+     the stream as a state beat and does not lose its styling on the way in. */
+  el.dataset.kind = seg.speaker || "narrator";
+  const who = (seg.name || "").toLowerCase();
+  const tint = seg.speaker === "char" ? colors[who] : null;
+  const voice = seg.speaker === "char" ? FONTS[who] : null;
+  if (tint) el.style.setProperty("--who", tint);
+  if (voice) el.style.setProperty("--font", voice);
+  const body = document.createElement("div");
+  body.className = "msg-body";
+  if (seg.html) body.dataset.html = "1";
+  for (const part of seg.parts || [{ text: seg.text, quoted: false }]) {
+    /* A part arrives already sanitised by the server, so it is set as markup only when it has
+       a tag in it. Everything else stays a text node, which keeps the plain prose byte-identical
+       to before and means a stray `<` in dialogue can never eat the rest of the line. */
+    /* A part is one of three things. Quoted is something said, and gets the bubble. Action is
+       the character's own prose — a breath, a shrug — and gets its own quiet aside so it is
+       not read as speech. Anything else is plain narration — a state block arrives as a single
+       part of that kind, so nothing in it is ever bubbled. */
+    const quoted = part.quoted;
+    const action = !quoted && !!part.action;
+    /* A quote still has to keep its marks. The server strips them at the split, so the wrapper
+       span puts the same pair back — the identical pair the template uses, which is what stops
+       a line changing shape when the saved markup replaces the live one. */
+    const wrap = document.createElement("span");
+    if (quoted) wrap.className = "q";
+    else if (action) wrap.className = "act";
+    if (quoted) {
+      if (part.html) wrap.innerHTML = "\u201c" + part.text + "\u201d";
+      else wrap.textContent = "\u201c" + part.text + "\u201d";
+    } else if (part.html) {
+      wrap.innerHTML = part.text;
+    } else {
+      wrap.textContent = part.text;
+    }
+    if (quoted || action || part.html) body.append(wrap);
+    else body.append(document.createTextNode(part.text));
+  }
+  /* Narration is the resting state, so it wears no label — only a character beat says who it
+     is. The tint and the left border still tell the two apart. A character beat also asks for
+     their avatar; a 404 removes the element, so nobody without a picture keeps the layout. */
+  if (seg.speaker === "char") {
+    const face = document.createElement("img");
+    face.className = "avatar";
+    face.alt = "";
+    face.loading = "lazy";
+    face.decoding = "async";
+    face.src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(seg.name || "");
+    face.addEventListener("error", () => face.remove());
+    const label = document.createElement("span");
+    label.className = "who";
+    label.textContent = seg.name;
+    el.append(face, label, body);
+  } else {
+    el.append(body);
+  }
+  return el;
+}
+
+/* Following the stream is opt-in after the first jump: while the reader sits near the bottom
+   the page keeps up, and the moment they scroll off to reread something it stops pulling them
+   back down. The initial landing is unconditional because otherwise a fresh reply on a long
+   transcript would stream entirely below the fold. */
+const NEAR_BOTTOM = 120;
+let stick = true;
+addEventListener("scroll", () => {
+  stick = window.innerHeight + window.scrollY >= document.body.scrollHeight - NEAR_BOTTOM;
+}, { passive: true });
+
+/* Open at the newest beat. The top of a long transcript is the one place nobody wants to
+   start: what was just written is at the bottom, and so is the box that answers it. No smooth
+   scroll — the page should already be there when the reader looks, not be moving under them.
+
+   It runs again on `load`, because a font that lands late or an avatar that decodes changes
+   the page height under the first jump and leaves it short of the bottom. That second jump is
+   skipped if `stick` has gone false in the meantime, so a reader who is already scrolling up
+   by then is not yanked back down.
+
+   The browser's own scroll restoration is switched off first: it fires after this, and on a
+   reload it would put the reader back wherever they were mid-transcript rather than at the
+   end. */
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+
+const toLatest = () => window.scrollTo(0, document.body.scrollHeight);
+toLatest();
+addEventListener("load", () => { if (stick) toLatest(); });
+
+const povBox = document.querySelector(".pov");
+const povSummary = povBox.querySelector("summary");
+const povState = document.getElementById("pov-state");
+const povInput = povBox.querySelector('input[name="player"]');
+const povCustom = povBox.querySelector(".pov-custom");
+const povCustomChip = povCustom ? povCustom.querySelector("summary") : null;
+
+/* Repaint one already-sent player beat. The server re-parses each row under its own stored
+   speaker, so a switch only changes the turns that were narration before the column existed —
+   the ones stamped with a name come back exactly as they were. */
+function paintUser(mid, segments) {
+  const msg = document.querySelector('.msg.user[data-mid="' + mid + '"]');
+  if (!msg) return;
+  const tools = msg.querySelector(".msg-tools");
+  const frag = document.createDocumentFragment();
+  for (const seg of segments) frag.append(beat(seg));
+  msg.replaceChildren(frag);
+  if (tools) msg.append(tools);
+}
+
+function applyPov(d) {
+  const playing = d.mode === "character" && d.player;
+  const who = (d.player || "").toLowerCase();
+  let named = false;
+
+  povBox.classList.toggle("playing", !!playing);
+  if (playing && d.tint) povSummary.style.setProperty("--who", d.tint);
+  else povSummary.style.removeProperty("--who");
+  /* The trigger speaks in the played character's own voice too, so the glyph reads as them. */
+  if (playing && d.voice && d.voice[who]) povSummary.style.setProperty("--font", d.voice[who]);
+  else povSummary.style.removeProperty("--font");
+
+  const label = playing ? "Playing " + d.player + " — change who you play"
+                        : "Who you play in this scene";
+  povSummary.title = label;
+  povSummary.setAttribute("aria-label", label);
+  povState.textContent = playing ? "playing " + d.player : "narrating";
+
+  if (povInput) povInput.value = d.player || "";
+
+  /* The narrator chip and the cast chips are both toggles on the same state, so only one can
+     ever be lit. The Custom disclosure is not one: it is lit only when the current name is not
+     on the cast list, i.e. when it is the thing that would have to be reopened to change it. */
+  for (const chip of povBox.querySelectorAll(".chip")) {
+    let on = false;
+    if (chip.dataset.mode === "narrator") {
+      on = d.mode !== "character";
+    } else if (chip.dataset.name) {
+      on = d.mode === "character" && chip.dataset.name.toLowerCase() === who;
+      if (on) named = true;
+    } else {
+      continue;
+    }
+    chip.classList.toggle("on", on);
+    chip.setAttribute("aria-pressed", String(on));
+  }
+
+  if (povCustom) {
+    povCustom.open = false;
+    if (povCustomChip) povCustomChip.classList.toggle("on", !!playing && !named);
+  }
+
+  for (const [mid, segs] of Object.entries(d.user_beats || {})) paintUser(mid, segs);
+}
+
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest(".pov form");
+  if (!form) return;
+  e.preventDefault();
+  try {
+    const r = await fetch(form.action, {
+      method: "POST",
+      body: new FormData(form),
+      headers: { Accept: "application/json" },
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    applyPov(await r.json());
+    povBox.open = false;
+  } catch (err) {
+    console.warn("[dreamloom] point-of-view switch failed, falling back", err);
+    form.submit();
+  }
+});
+
+const sceneFold = document.getElementById("scene-fold");
+const wideHead = window.matchMedia("(min-width: 561px)");
+const syncHead = () => { sceneFold.open = wideHead.matches; };
+syncHead();
+wideHead.addEventListener("change", syncHead);
+
+const drawer = document.getElementById("drawer");
+const drawerBtn = document.getElementById("drawer-btn");
+function setDrawer(open) {
+  drawer.classList.toggle("open", open);
+  drawerBtn.setAttribute("aria-expanded", String(open));
+}
+drawerBtn.addEventListener("click", () => setDrawer(!drawer.classList.contains("open")));
+document.getElementById("drawer-close").addEventListener("click", () => setDrawer(false));
+
+const arrow = document.getElementById("send-arrow");
+const menu = document.getElementById("send-menu");
+function setMenu(open) {
+  menu.hidden = !open;
+  arrow.setAttribute("aria-expanded", String(open));
+}
+arrow.addEventListener("click", () => setMenu(menu.hidden));
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".send-group")) setMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { setDrawer(false); setMenu(false); }
+});
+
+const genBox = document.getElementById("gen");
+const genText = document.getElementById("gen-label");
+const sendBtn = document.getElementById("send-btn");
+document.getElementById("composer").addEventListener("submit", (e) => {
+  const action = e.submitter ? e.submitter.value : "send";
+  if (action === "add") return;
+  genBox.classList.remove("bad");
+  genText.textContent = "Generating…";
+  genBox.hidden = false;
+  sendBtn.disabled = true;
+});
+</script>
+
+{% if pending %}
+<script>
+const jobId = {{ pending.id }};
+const jobState = "{{ pending.status }}";
+const pendingMid = {{ pending.message_id or "null" }};
+const genToast = document.getElementById("gen");
+const genLabel = document.getElementById("gen-label");
+const live = document.getElementById("live");
+
+let target = pendingMid ? document.querySelector('.msg[data-mid="' + pendingMid + '"]') : null;
+if (target) {
+  live.hidden = true;
+} else {
+  target = live;
+  live.hidden = false;
+}
+window.scrollTo(0, document.body.scrollHeight);
+
+let closed = false;
+
+function settle() {
+  closed = true;
+  genToast.hidden = true;
+  document.getElementById("send-btn").disabled = false;
+}
+
+function fail(message) {
+  if (closed) return;
+  settle();
+  /* A reply that half-arrived is stored, so the prose that already streamed stays exactly where
+     it is — clearing the target instead is what made a beat that had been on screen for ten
+     seconds look like it had never been written. Only the "Generating…" placeholder is swept
+     out, and the empty placeholder bubble hides itself through `.msg.streaming:empty`. */
+  for (const p of target.querySelectorAll(".gen-placeholder")) p.remove();
+  genToast.hidden = false;
+  genToast.classList.add("bad");
+  genLabel.textContent = "Generation failed: " + (message || "unknown error");
+  console.error("[dreamloom] job " + jobId + " failed:", message);
+}
+
+/* The finished page, swapped in place of the stage.
+
+   A reload is what used to happen here, and a reload lands at the top of the document — which
+   reads as being yanked back to the first message at the exact moment the reply arrives. So
+   the page is fetched once instead and only the transcript's own subtree is replaced: the
+   beats become the server's markup (tools, tags and all), the window's scroll is never
+   touched, and the `?job=` is dropped so a later refresh does not re-attach a finished job.
+
+   The stage holds no listeners of its own — everything is delegated from the document — so
+   nothing is lost by replacing it. A fetch or parse that fails still falls back to the reload. */
+async function finish() {
+  if (closed) return;
+  settle();
+  const y = window.scrollY;
+  try {
+    const r = await fetch(location.pathname, { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+    const fresh = doc.querySelector(".stage");
+    const here = document.querySelector(".stage");
+    if (!fresh || !here) throw new Error("no stage to swap");
+    here.replaceWith(fresh);
+    window.scrollTo(0, y);
+    history.replaceState(history.state, "", location.pathname);
+    if (stick) window.scrollTo(0, document.body.scrollHeight);
+  } catch (err) {
+    console.warn("[dreamloom] could not settle the turn in place — reloading", err);
+    location.reload();
+  }
+}
+
+async function probe() {
+  try {
+    const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
+    const d = await r.json();
+    if (d.status === "error") { fail(d.message); return true; }
+    if (d.status === "done") { finish(); return true; }
+  } catch (err) {
+    console.warn("[dreamloom] status probe failed for job " + jobId, err);
+  }
+  return false;
+}
+
+function paint(segments) {
+  const frag = document.createDocumentFragment();
+  for (const seg of segments) frag.append(beat(seg));
+  if (!frag.childNodes.length) return;
+  target.replaceChildren(frag);
+  if (stick) window.scrollTo(0, document.body.scrollHeight);
+}
+
+if (jobState === "error") {
+  fail({{ pending.message|tojson }});
+} else {
+  const source = new EventSource("/jobs/" + jobId + "/stream");
+  source.addEventListener("segments", (e) => paint(JSON.parse(e.data).segments));
+  source.addEventListener("done", () => { source.close(); finish(); });
+  source.addEventListener("error", (e) => {
+    if (!e.data) return;
+    source.close();
+    fail(JSON.parse(e.data).message);
+  });
+  probe();
+}
+</script>
+{% endif %}
+{% endblock %}
