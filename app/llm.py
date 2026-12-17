@@ -277,12 +277,41 @@ SCENE_SYSTEM = (
     "what the scene is for. Do not invent proper nouns the world does not already own."
 )
 
+# Two jobs, and which one it is doing is decided by whether the player typed anything.
+#
+# With writing from the player, that writing *is* the picture. It is handed over as the brief
+# in full and treated as fixed: every element of it survives, in their words, in their order.
+# The draft only ever expands — light, weather, material, framing, distance, colour, mood — and
+# is forbidden from adding a place, a setting or a person they did not name. Left to itself a
+# drafter reads a world name and writes an establishing shot of the world instead of the
+# picture asked for, which is the whole reason this paragraph exists.
+#
+# With no writing, it builds the frame from the entry's typed fields, so it is told what those
+# are and to stay inside them.
+#
+# Both halves share the same bans, because they are the same problem: "illustration", "scene",
+# "concept art", "for a story", and a name in quotation marks all read to an image model as
+# content it has to draw. A short ceiling is stated because a drafted prompt that runs long
+# stops being readable and buries the one line that mattered.
 IMAGE_DRAFT_SYSTEM = (
-    "You write the prompt an image model is given for one roleplay illustration. Answer with "
-    "the prompt and nothing else: one paragraph, no lists, no quotes, no preamble, no "
-    "explanations. Name the subject, the framing, the light, the setting and the mood "
-    "concretely, and keep whatever the player already typed — expand it rather than replacing "
-    "it. Never invent people who are not named."
+    "You turn a short brief into one picture for an image model to draw. Answer with the "
+    "picture and nothing else: one paragraph of plain visual description in the present tense, "
+    "no lists, no quotes around the whole thing, no preamble.\n"
+    "If the brief carries writing by the player, that writing is the picture. Keep every "
+    "element of it, in their words and their order, and treat it as fixed. Expand only: be "
+    "more specific about the light, the weather, the materials, the framing, the distance, the "
+    "colour and the mood. Add nothing their words do not already imply — no place, no setting, "
+    "no person they did not name.\n"
+    "If the brief carries no writing by the player, build the frame out of the fields it gives "
+    "you and stay inside them.\n"
+    "Never give the picture a reason to exist. No \"illustration\", no \"scene\", no "
+    "\"concept art\", no \"for a story\", no \"chapter\", no \"world\", no \"a story set in\", "
+    "and no title in quotation marks unless it is a place or a person named as one. Where a "
+    "name tells the eye nothing, leave it out instead of introducing it.\n"
+    "Be concrete and physical: materials, wear, weather, distance, the direction of the light. "
+    "Do not invent people who are not named, and nothing that could not be seen from one "
+    "viewpoint.\n"
+    "Length: one tight paragraph, about forty to ninety words. Stop once the frame is described."
 )
 
 JSON_NOTE = (
@@ -925,42 +954,68 @@ async def imagine(prompt: str, reference: bytes = None) -> bytes:
 
 
 async def draft_image_prompt(target, world, row, cast_rows, typed=""):
-    """One image prompt, drafted from the entry's own typed fields.
+    """One image prompt. Two briefs, chosen by whether the player typed anything.
 
-    The caller only reaches this for short or empty text; `typed` is still passed through so
-    the draft expands it rather than talking over it. A character's `look` is stated as fixed
-    appearance — main re-appends it to the final prompt regardless, but the drafter needs it
-    too, or it writes around a face it has not been told about.
+    With text from the player the brief is that text and almost nothing else — no world name,
+    no world description, no tone, no row fields, no cast. Any of those would be something the
+    drafter could pad the frame with, and the picture they asked for is in their own words.
+    The instruction under it is fixed and narrow: expand, keep every element, add only what is
+    implied. A short note comes back as that picture with light and weather on it, not as a
+    description of a world.
+
+    Empty, the brief is the entry's own typed fields — a harbour's `look`, a scene's location
+    and brief — which is the only part of the record that could be photographed.
+
+    `look` is passed for an avatar even when something was typed, because a three-word note
+    describes no face and the portrait still has to be the right person. Anything longer than
+    a stub already says what they look like, so it is left alone.
     """
-    lines = [
-        f"World: {world['name']}",
-        f"Tone: {world['tone'] or '—'}",
-    ]
-    if target == "entity":
+    typed = (typed or "").strip()
+    lines = []
+
+    if typed:
         lines += [
+            "The player wrote this. It is the picture — keep every word of it, in their order:",
             "",
-            "Kind of picture: a square character portrait, head and shoulders.",
-            f"Name: {row['name']}",
-            f"Kind: {row['kind']}",
-            f"Appearance (fixed, keep all of it): {row.get('look') or '—'}",
-            f"Personality: {row.get('personality') or '—'}",
+            typed,
+            "",
+            "Expand it as a camera note: the light, the weather, the materials, the framing, the "
+            "distance, the colour, the mood. Add only what those words already imply — no place, "
+            "no setting and no person they did not name.",
         ]
-        if row.get("color"):
-            lines.append(f"Accent colour: {row['color']}")
-        if cast_rows:
-            others = [c["name"] for c in cast_rows if c["name"] != row.get("name")]
-            if others:
-                lines.append("Also in this world: " + ", ".join(others[:8]))
+        if target == "entity" and (row.get("look") or "").strip() and len(typed.split()) < 100:
+            lines += ["", f"Appearance, fixed: {row['look'].strip()}"]
+        lines += ["", "Describe the picture."]
     else:
-        lines += [
-            "",
-            f"Entry: {row.get('title') or row.get('name') or '—'}",
-            f"Kind: {row.get('kind') or target}",
-            f"What is there: {row.get('look') or row.get('brief') or row.get('description') or '—'}",
-        ]
-    if (typed or "").strip():
-        lines += ["", "The player typed this, expand it rather than replacing it:", typed.strip()]
-    lines += ["", "Write the prompt now."]
+        if (world.get("name") or "").strip():
+            lines.append(f"The place is {world['name']}.")
+        if (world.get("tone") or "").strip():
+            lines.append(f"Its tone is {world['tone']}.")
+
+        if target == "entity":
+            lines += ["", "One square head-and-shoulders portrait, one person."]
+            lines.append(f"{row['name']}, a {row['kind']}.")
+            if (row.get("look") or "").strip():
+                lines.append(f"Appearance, keep all of it: {row['look']}")
+            if (row.get("personality") or "").strip():
+                lines.append(f"Personality, for the pose: {row['personality']}")
+            if (row.get("color") or "").strip():
+                lines.append(f"One accent colour, used sparingly: {row['color']}")
+            others = [c["name"] for c in cast_rows or () if c["name"] != row.get("name")]
+            if others:
+                lines.append("Also in this place, but not in this picture: " + ", ".join(others[:8]))
+        else:
+            lines += ["", "One wide picture going off past the edges of the frame."]
+            subject = row.get("title") or row.get("name") or ""
+            if subject:
+                lines.append(f"The subject is {subject}.")
+            if (row.get("kind") or "").strip():
+                lines.append(f"It is a {row['kind']}.")
+            seen = row.get("look") or row.get("brief") or row.get("description") or ""
+            if (seen or "").strip():
+                lines.append(f"What is there: {seen}")
+
+        lines += ["", "Describe the picture."]
 
     async with httpx.AsyncClient(timeout=120) as client:
         resp = await _post(
@@ -1115,6 +1170,7 @@ async def extract(text, hint="", entries=None, progress=None):
     }
     if entries:
         seed(result, entries)
+
     index = {(e["kind"], e["name"].lower()): e for e in result["entries"]}
 
     if progress:

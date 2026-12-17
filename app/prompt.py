@@ -89,9 +89,13 @@ STYLE_MOVES = {
     "draw": "letter-spacing widening — a word drawn out, dread, an incantation",
 }
 
-# Below this many words a typed image prompt is a stub and is expanded before it is sent. At
-# or above it the player is already describing the picture, so no model is spent on it.
+# Two lengths, because a typed image prompt has three states rather than two. Up to a stub it
+# is a note that may not even describe the subject ("her, angry"), so the entry's own `look`
+# is still needed to get the face right. From there to FULL_PROMPT_WORDS the text is the
+# picture and only gets expanded. At or past FULL_PROMPT_WORDS it is already a finished
+# description, and rewriting it would only cost fidelity, so it is sent as written.
 SHORT_PROMPT_WORDS = 100
+FULL_PROMPT_WORDS = 300
 
 
 def _number(key, fallback, low, high):
@@ -125,13 +129,22 @@ def normalize_mode(mode):
 
 
 def is_short(text):
-    """Whether a typed image prompt is a note to be expanded rather than a description.
+    """Whether a typed image prompt is a note too brief to describe its own subject.
 
-    Under the floor the box is a stub — "a harbour at night", "her, angry" — and a drafter
-    turns it into a picture. At or above it the player has already said what they want, so it
-    goes out as written.
+    A note under this is a stub — "her, angry", "the docks" — so for a portrait it is not yet
+    saying what the face is like and the entry's `look` still has to go with it. This is only
+    ever asked about text the player wrote: an empty box is handled separately.
     """
     return len((text or "").split()) < SHORT_PROMPT_WORDS
+
+
+def is_full(text):
+    """Whether a typed image prompt is already a whole description.
+
+    At this length the player has written the picture frame by frame; a drafter could only
+    paraphrase it, and paraphrasing is how a detail gets dropped. It is sent untouched.
+    """
+    return len((text or "").split()) >= FULL_PROMPT_WORDS
 
 
 def _stamped(previous):

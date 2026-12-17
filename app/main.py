@@ -483,16 +483,24 @@ def _with(url, key, value):
 async def _image_prompt(world, target, row, cast_rows, looks, typed):
     """The prompt an image model is actually given, from whatever the form supplied.
 
-    Settled with no model call when the typed text is already at or over the word floor. An
-    empty box invents a picture this place could hold rather than a caption for the entry;
-    anything shorter is expanded. Every drafting branch can fail, so the fallback chain runs
-    drafted → typed → a suggestion built from the entry's typed fields: a dead text endpoint
-    still draws something rather than failing the job.
+    A prompt the player typed is the picture, and drafting only ever expands it. The drafter
+    is handed that text and nothing else — not the world's name, not its description, not the
+    tone, not the cast — because anything else is something it could pad the frame with, and
+    the thing they asked for is already in their own words. Whatever they chose to name is
+    named there too.
+
+    Only a genuinely finished description goes through untouched: at that length a draft could
+    only paraphrase, and paraphrasing is how a detail gets lost. An empty box invents a picture
+    this place could hold rather than a caption for the entry. Every drafting branch can fail,
+    so the fallback chain runs drafted → typed → a suggestion built from the entry's typed
+    fields: a dead text endpoint still draws something rather than failing the job.
 
     `looks` is passed in rather than read here: the caller already holds an open session for
-    the row and the cast, and opening a second one for four strings would be silly.
+    the row and the cast, and opening a second one for four strings would be silly. It is only
+    used on the empty-box path — a typed prompt already says who is in it.
     """
-    if typed and not prompt.is_short(typed):
+    typed = (typed or "").strip()
+    if typed and prompt.is_full(typed):
         return typed
 
     drafted = ""
@@ -508,20 +516,23 @@ async def _image_prompt(world, target, row, cast_rows, looks, typed):
 async def _avatar_prompt(world, entity, cast_rows, typed):
     """The prompt for a character portrait.
 
-    Same shape as `_image_prompt`, with two differences that matter. The word floor is applied
-    here rather than by the caller, because an avatar's subject is fixed by the entry — a short
-    note is a stub to expand, not a scene to invent. And the `look` line is appended to the
-    result *always*, whatever produced the rest: appearance is the one part of a portrait that
-    must never depend on a model's willingness, so it is sent verbatim even when the player
-    wrote a long prompt of their own and even when drafting fails and the raw text stands in.
+    Same shape as `_image_prompt`, and the same rule about typing: what was written is the
+    picture and the drafter gets only that. The one thing that survives unconditionally is the
+    `look` line, and only while the note is still a stub — "her, angry" describes no face, so
+    the entry's own appearance has to go with it verbatim, even when drafting fails and the raw
+    text stands in. Past the stub the note is presumably saying what she looks like already, so
+    appending `look` would only be a second opinion.
 
-    The tail the drafter's answer is wrapped in carries no labels. "Appearance:" and "Accent
-    colour: #a78bfa" are headings and hex codes — neither is visible — so the look is appended
-    bare and the colour is dropped. What is left is description and one line of framing.
+    The tail carries no labels. "Appearance:" and "Accent colour: #a78bfa" are a heading and a
+    hex code — neither is visible — so the look is appended bare and the colour is dropped.
+    What is left is description and one line of framing.
     """
-    long_typed = bool(typed) and not prompt.is_short(typed)
+    typed = (typed or "").strip()
+    if typed and prompt.is_full(typed):
+        return f"{typed}\n\nHead and shoulders, square frame, no text."
+
     drafted = ""
-    if not long_typed and llm.can_image():
+    if llm.can_image():
         try:
             drafted = await llm.draft_image_prompt("entity", world, entity, cast_rows, typed)
         except Exception:
@@ -531,7 +542,7 @@ async def _avatar_prompt(world, entity, cast_rows, typed):
     bits = [core]
 
     appearance = (entity.get("look") or "").strip()
-    if appearance:
+    if appearance and (not typed or prompt.is_short(typed)):
         bits.append(appearance)
 
     bits.append("Head and shoulders, square frame, no text.")
