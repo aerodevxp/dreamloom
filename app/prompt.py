@@ -14,6 +14,11 @@ ENTRY_TRUNC = 240
 STATE_DUE = 2
 STATE_EVERY = 3
 
+# The share of the whole budget held back for the transcript. The world bible is spent first
+# because it outranks old chatter, but without a floor a big enough bible takes everything and
+# the reply arrives on the strength of one message.
+HISTORY_FLOOR = 0.3
+
 MODE_LABELS = {"narrator": "narrator", "character": "character"}
 
 MODE_DIRECTIVES = {
@@ -357,6 +362,11 @@ ENTRY_INTRO = (
     "stay consistent.\n\n"
 )
 
+RECAP_INTRO = (
+    "Earlier in this same scene, condensed — the transcript below picks up after it. Where the "
+    "two disagree the transcript wins, and nothing here lapses just because time has passed.\n\n"
+)
+
 
 def entries_block(rows, budget):
     """As much of the world's bible as the budget allows, most important first.
@@ -524,16 +534,39 @@ def story_blocks(scenes, current_id):
     return earlier, later
 
 
+def fold_roles(messages):
+    """Join neighbouring beats of the same role into one message.
+
+    An empty send, or a retry, appends another assistant turn with no user turn between, so the
+    transcript can run two or three assistant messages deep. Templates that expect strict
+    alternation then re-cut the run themselves, and the newest instruction is crowded out by a
+    block of the model's own prose. Folding them here gives the shape every template expects
+    while keeping every word — nothing is dropped, the turns are only joined.
+    """
+    folded = []
+    for m in messages:
+        if folded and folded[-1]["role"] == m["role"]:
+            folded[-1]["content"] = folded[-1]["content"] + "\n\n" + m["content"]
+            continue
+        folded.append({"role": m["role"], "content": m["content"]})
+    return folded
+
+
 def fit_history(history, budget):
-    """The newest turns that fit, trimmed from the oldest end.
+    """The newest turns that fit, trimmed from the oldest end. Returns (kept, trimmed).
 
     The last message always survives — it is the turn being answered — and is cut to the
     budget if it alone overruns, so a pasted wall of text cannot squeeze out the reply.
+
+    `trimmed` says whether anything was left behind, which is what decides if the scene's own
+    summary is worth carrying as a recap: with the whole transcript present the recap would
+    only repeat it.
     """
     budget = max(200, budget)
+    window = history[-LIMIT:]
     kept = []
     spent = 0
-    for m in reversed(history[-LIMIT:]):
+    for m in reversed(window):
         content = m["content"] or ""
         size = len(content) + 8
         if kept and spent + size > budget:
@@ -544,7 +577,8 @@ def fit_history(history, budget):
         kept.append({"role": m["role"], "content": content})
         spent += size
     kept.reverse()
-    return kept
+    trimmed = len(kept) < len(history)
+    return fold_roles(kept), trimmed
 
 
 def assemble(world, timeline, scenes, current, sections, history, cast=(),
@@ -553,9 +587,15 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
 
     The order is deliberate: the preset is the contract and is never trimmed, the world's
     entries come next because they outrank old chatter, then the scene directives, the cast
-    and the tags. History gets whatever is left, newest first. When the entries are short
-    everything fits and the whole bible goes in; when they are long, the low-importance tail
-    is what gives way, not the pinned facts and not the last few turns.
+    and the tags. History gets whatever is left, newest first — but never less than
+    `HISTORY_FLOOR` of the budget, because a long bible that takes everything leaves the reply
+    answering off a single message with no memory of the two before it. When the entries are
+    short everything fits and the whole bible goes in; when they are long, the low-importance
+    tail is what gives way, not the pinned facts and not the last few turns.
+
+    When the transcript did have to be trimmed, the scene's own summary is carried just above
+    it as a condensed recap, so what fell off the back is not simply gone. With the whole
+    transcript in place the recap is left out rather than duplicating it.
 
     `sections` is the resolved preset's section list (or the built-in fallback); `extras` are
     the local additions from the world/timeline/scene chain, rendered after it. Both go
@@ -605,12 +645,24 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
         extra_parts.append(after)
 
     tail = "\n\n".join(extra_parts)
-    budget = CONTEXT_BUDGET_CHARS - len(system) - len(tail)
-    entry_text, budget = entries_block(entries, budget)
 
-    head = "\n\n".join(p for p in [system, entry_text, tail] if p.strip())
+    # The entries are offered everything except the floor, so the transcript keeps a minimum
+    # whatever the size of the bible. `entries_block` may still overrun for pinned rows, which
+    # is why the room for history is measured against what was actually rendered.
+    floor = int(CONTEXT_BUDGET_CHARS * HISTORY_FLOOR)
+    spare = CONTEXT_BUDGET_CHARS - len(system) - len(tail)
+    entry_text, _ = entries_block(entries, max(0, spare - floor))
+    history_room = max(spare - len(entry_text), floor)
+    kept, trimmed = fit_history(history, min(history_room, HISTORY_BUDGET_CHARS))
+
+    recap = ""
+    summary = ((current or {}).get("summary") or "").strip()
+    if trimmed and summary:
+        if len(summary) > SUMMARY_CHARS:
+            summary = summary[:SUMMARY_CHARS].rstrip() + "…"
+        recap = RECAP_INTRO + summary
+
+    head = "\n\n".join(p for p in [system, entry_text, tail, recap] if p.strip())
     messages = [{"role": "system", "content": head}]
-
-    for m in fit_history(history, min(budget, HISTORY_BUDGET_CHARS)):
-        messages.append({"role": m["role"], "content": m["content"]})
+    messages.extend(kept)
     return messages
