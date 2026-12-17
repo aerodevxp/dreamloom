@@ -37,6 +37,10 @@ REALM = "Dreamloom"
 
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
+# Below this many words a typed avatar prompt is a stub and gets drafted first. At or above it
+# the typed text is already doing the describing, so it is used as written.
+AVATAR_SHORT_WORDS = 100
+
 _realm_serial = 0
 _logout_at = 0.0
 LOGOUT_WINDOW = 60.0
@@ -244,7 +248,7 @@ class NoCache:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        if scope["path"].startswith("/thumbs/"):
+        if scope["path"].startswith("/thumbs/") or scope["path"].startswith("/avatars"):
             return await self.app(scope, receive, send)
 
         async def send_wrapper(message):
@@ -453,18 +457,20 @@ def make_state(scene_id):
 
 
 def _thumb_row(conn, target, ids, row_id=None):
-    """The row a thumb target names.
+    """The row a picture target names.
 
     `ids` is (world, timeline, scene), already validated by the route that handed it over.
-    `row_id` is the row actually being written. From a route the two agree, so it is omitted;
-    a background job only carries the row id, and a scene job cannot know its timeline, so the
-    fallback looks the scene up by id alone rather than reading a timeline id that is not
-    there.
+    `row_id` is the row actually being written and is always the authoritative one for a scene
+    or an entity. From a route the two agree, so entity and scene callers pass their id; a
+    background job only carries the row id and no timeline, so it reads back by id alone rather
+    than through an ids tuple it cannot fill.
     """
     if target == "world":
         return world_or_404(conn, ids[0])
     if target == "timeline":
         return timeline_or_404(conn, ids[0], ids[1])
+    if target == "entity":
+        return entity_or_404(conn, ids[0], row_id if row_id is not None else ids[1])
     if row_id is not None:
         scene = db.one(conn.execute("SELECT * FROM scene WHERE id = ?", (row_id,)))
         if not scene:
@@ -476,6 +482,10 @@ def _thumb_row(conn, target, ids, row_id=None):
 def _with(url, key, value):
     joiner = "&" if "?" in url else "?"
     return f"{url}{joiner}{key}={quote(str(value)[:300])}"
+
+
+def _words(text):
+    return len((text or "").split())
 
 
 async def _image_prompt(world, target, row, cast_rows, looks, typed):
@@ -503,16 +513,62 @@ async def _image_prompt(world, target, row, cast_rows, looks, typed):
     return drafted.strip() or typed or thumbs.suggest(target, row, world, looks)
 
 
+async def _avatar_prompt(world, entity, cast_rows, typed):
+    """The prompt for a character portrait.
+
+    Same shape as `_image_prompt`, with two differences that matter. The word floor is applied
+    here rather than by the caller, because an avatar's subject is fixed by the entry — a short
+    note is a stub to expand, not a scene to invent. And the `look` line is appended to the
+    result *always*, whatever produced the rest: appearance is the one part of a portrait that
+    must never depend on a model's willingness, so it is sent verbatim even when the player
+    wrote a long prompt of their own and even when drafting fails and the raw text stands in.
+    """
+    drafted = ""
+    if typed and _words(typed) >= AVATAR_SHORT_WORDS:
+        drafted = ""
+    elif llm.can_image():
+        try:
+            drafted = await llm.draft_image_prompt("entity", world, entity, cast_rows, typed)
+        except Exception:
+            log.exception("avatar prompt draft failed for entity %s", entity.get("id"))
+
+    core = drafted.strip() or typed or (
+        f"Head-and-shoulders portrait of {entity['name']}, a {entity['kind']}."
+    )
+    bits = [core]
+
+    appearance = (entity.get("look") or "").strip()
+    if appearance:
+        bits.append("Appearance, fixed — keep all of it:\n" + appearance)
+
+    colour = (entity.get("color") or "").strip()
+    if colour:
+        bits.append(f"Palette accent: {colour}")
+
+    bits.append("Square framing, one character, no text.")
+    return "\n\n".join(bits)
+
+
 async def make_thumb(world_id, target, row_id, prompt_text=""):
+    """Draw and store one picture for any target.
+
+    An avatar is drafted from a different brief than a card thumbnail, so the prompt branches
+    before anything is sent — but the storage, the reference image and the job plumbing are
+    shared. The world's own thumb is offered as a style reference for arcs, scenes and
+    portraits alike, and never for the world itself.
+    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         row = _thumb_row(conn, target, (world_id, row_id, row_id), row_id)
         looks = db.looks(conn, world_id)
         cast_rows = db.cast_entities(conn, world_id)
 
-    prompt_text = await _image_prompt(
-        world, target, row, cast_rows, looks, (prompt_text or "").strip()
-    )
+    typed = (prompt_text or "").strip()
+    if target == "entity":
+        prompt_text = await _avatar_prompt(world, row, cast_rows, typed)
+    else:
+        prompt_text = await _image_prompt(world, target, row, cast_rows, looks, typed)
+
     reference = thumbs.read(world["thumb"]) if target != "world" else None
     data = await llm.imagine(prompt_text, reference)
     name = thumbs.store(data)
@@ -554,7 +610,7 @@ async def queue_thumb(world_id, target, row_id, next_url, prompt_text=""):
     return job_id, False
 
 
-async def _upload_thumb(target, ids, next_url, world_id, file):
+async def _upload_thumb(target, ids, next_url, world_id, file, row_id=None):
     if file is None or not file.filename:
         return RedirectResponse(_with(next_url, "thumb_error", "No file was chosen."), 303)
     data = await file.read()
@@ -564,25 +620,29 @@ async def _upload_thumb(target, ids, next_url, world_id, file):
         return RedirectResponse(_with(next_url, "thumb_error", str(exc)), 303)
 
     with db.session() as conn:
-        row = _thumb_row(conn, target, ids)
-        old = db.set_thumb(conn, target, row["id"], name, row.get("thumb_prompt") or "")
+        row = _thumb_row(conn, target, ids, row_id)
+        old = db.set_thumb(
+            conn, target, row["id"], name, row.get("thumb_prompt") or row.get("avatar_prompt") or ""
+        )
     thumbs.drop(old)
     return RedirectResponse(next_url, 303)
 
 
-async def _generate_thumb(target, ids, next_url, world_id, prompt_text):
+async def _generate_thumb(target, ids, next_url, world_id, prompt_text, row_id=None):
     with db.session() as conn:
-        row = _thumb_row(conn, target, ids)
+        row = _thumb_row(conn, target, ids, row_id)
     job_id, running = await queue_thumb(world_id, target, row["id"], next_url, prompt_text)
     if running:
         return RedirectResponse(_with(next_url, "thumb_job", job_id), 303)
     return RedirectResponse(f"/thumbs-draft/{job_id}", 303)
 
 
-def _remove_thumb(target, ids, next_url):
+def _remove_thumb(target, ids, next_url, row_id=None):
     with db.session() as conn:
-        row = _thumb_row(conn, target, ids)
-        old = db.set_thumb(conn, target, row["id"], "", row.get("thumb_prompt") or "")
+        row = _thumb_row(conn, target, ids, row_id)
+        old = db.set_thumb(
+            conn, target, row["id"], "", row.get("thumb_prompt") or row.get("avatar_prompt") or ""
+        )
     thumbs.drop(old)
     return RedirectResponse(next_url, 303)
 
@@ -596,6 +656,31 @@ def serve_thumb(name: str):
         target,
         media_type=thumbs.media(name),
         headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
+@app.get("/avatars/{world_id}")
+def serve_avatar(world_id: int, name: str = ""):
+    """A character's face, resolved by name at request time.
+
+    Name rather than entity id because that is what a rendered beat already holds: the chat
+    template and the streaming script both have a speaker name and the world id, and neither
+    can be relied on to carry an avatar filename. Resolving here means replacing a picture
+    shows up on the next load with no context change anywhere — so this route is revalidated
+    rather than cached immutably like `/thumbs`.
+    """
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        found = db.avatar_for(conn, world_id, name)
+
+    path = thumbs.path(found) if found else None
+    if path is None or not path.is_file():
+        raise HTTPException(404)
+
+    return FileResponse(
+        path,
+        media_type=thumbs.media(found),
+        headers={"Cache-Control": "private, max-age=0, must-revalidate"},
     )
 
 
@@ -684,6 +769,7 @@ async def upload_scene_thumb(
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}",
         world_id,
         file,
+        scene_id,
     )
 
 
@@ -697,6 +783,7 @@ async def generate_scene_thumb(
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}",
         world_id,
         prompt_text,
+        scene_id,
     )
 
 
@@ -706,6 +793,42 @@ def remove_scene_thumb(world_id: int, timeline_id: int, scene_id: int):
         "scene",
         (world_id, timeline_id, scene_id),
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}",
+        scene_id,
+    )
+
+
+@app.post("/worlds/{world_id}/entities/{entity_id}/avatar")
+async def upload_entity_avatar(
+    world_id: int, entity_id: int, file: UploadFile = File(None)
+):
+    return await _upload_thumb(
+        "entity",
+        (world_id, entity_id),
+        f"/worlds/{world_id}/entities/{entity_id}",
+        world_id,
+        file,
+        entity_id,
+    )
+
+
+@app.post("/worlds/{world_id}/entities/{entity_id}/avatar/generate")
+async def generate_entity_avatar(
+    world_id: int, entity_id: int, prompt_text: str = Form("")
+):
+    return await _generate_thumb(
+        "entity",
+        (world_id, entity_id),
+        f"/worlds/{world_id}/entities/{entity_id}",
+        world_id,
+        prompt_text,
+        entity_id,
+    )
+
+
+@app.post("/worlds/{world_id}/entities/{entity_id}/avatar/remove")
+def remove_entity_avatar(world_id: int, entity_id: int):
+    return _remove_thumb(
+        "entity", (world_id, entity_id), f"/worlds/{world_id}/entities/{entity_id}", entity_id
     )
 
 
@@ -1283,8 +1406,9 @@ def delete_world(world_id: int, confirm: str = Form("")):
                 "SELECT thumb FROM world WHERE id = ? UNION ALL "
                 "SELECT thumb FROM timeline WHERE world_id = ? UNION ALL "
                 "SELECT s.thumb FROM scene s JOIN timeline t ON t.id = s.timeline_id "
-                "WHERE t.world_id = ?",
-                (world_id, world_id, world_id),
+                "WHERE t.world_id = ? UNION ALL "
+                "SELECT avatar FROM entity WHERE world_id = ? AND avatar != ''",
+                (world_id, world_id, world_id, world_id),
             ).fetchall()
             if r["thumb"]
         ]
@@ -1302,7 +1426,7 @@ def delete_world(world_id: int, confirm: str = Form("")):
         conn.execute("DELETE FROM world WHERE id = ?", (world_id,))
     for name in doomed:
         thumbs.drop(name)
-    log.info("world %s (%s) deleted, %d thumb(s) removed", world_id, world["name"], len(doomed))
+    log.info("world %s (%s) deleted, %d picture(s) removed", world_id, world["name"], len(doomed))
     return RedirectResponse("/", status_code=303)
 
 
@@ -1849,11 +1973,21 @@ def entity_new(request: Request, world_id: int, kind: str = "npc"):
         error=None,
         saved=False,
         split=None,
+        thumb_error="",
+        thumb_job=0,
+        avatar_ai=llm.can_image(),
     )
 
 
 @app.get("/worlds/{world_id}/entities/{entity_id}")
-def entity_edit(request: Request, world_id: int, entity_id: int, saved: int = 0):
+def entity_edit(
+    request: Request,
+    world_id: int,
+    entity_id: int,
+    saved: int = 0,
+    thumb_error: str = "",
+    thumb_job: int = 0,
+):
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         entity = entity_or_404(conn, world_id, entity_id)
@@ -1871,6 +2005,9 @@ def entity_edit(request: Request, world_id: int, entity_id: int, saved: int = 0)
         error=None,
         saved=saved,
         split=split,
+        thumb_error=thumb_error[:300],
+        thumb_job=thumb_job,
+        avatar_ai=llm.can_image(),
     )
 
 
@@ -1906,6 +2043,9 @@ async def add_entity(
                 error="A name is required.",
                 saved=False,
                 split=None,
+                thumb_error="",
+                thumb_job=0,
+                avatar_ai=llm.can_image(),
             )
         entity_id = db.add_entity(
             conn,
@@ -1954,7 +2094,9 @@ async def update_entity(
 @app.post("/worlds/{world_id}/entities/{entity_id}/delete")
 def delete_entity(world_id: int, entity_id: int):
     with db.session() as conn:
+        entity = entity_or_404(conn, world_id, entity_id)
         conn.execute("DELETE FROM entity WHERE id = ? AND world_id = ?", (entity_id, world_id))
+    thumbs.drop(entity.get("avatar") or "")
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 

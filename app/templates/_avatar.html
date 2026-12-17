@@ -1,0 +1,41 @@
+{# Shared avatar block for one character. Context: avatar, avatar_prompt, avatar_action,
+   label, avatar_ai, thumb_error, thumb_job. #}
+<div class="avatar-block">
+  {% if thumb_error %}
+    <p class="error tiny">Avatar: {{ thumb_error }}</p>
+  {% elif thumb_job %}
+    <p class="muted tiny">Avatar job #{{ thumb_job }} — the page updates when the picture lands.</p>
+  {% endif %}
+
+  {% if avatar %}
+    <img class="avatar lg" src="/thumbs/{{ avatar }}" alt="{{ label }} avatar" decoding="async">
+  {% else %}
+    <p class="avatar lg blank" aria-hidden="true">{{ (label or '?')[:1]|upper }}</p>
+  {% endif %}
+
+  <form method="post" action="{{ avatar_action }}" enctype="multipart/form-data">
+    <input type="file" name="file" aria-label="Upload an avatar for {{ label }}"
+           accept="image/png,image/jpeg,image/webp,image/gif">
+    <button class="ghost">Upload</button>
+    {% if avatar %}
+      <button class="link" type="submit" formaction="{{ avatar_action }}/remove" formnovalidate>remove</button>
+    {% endif %}
+  </form>
+
+  <form method="post" action="{{ avatar_action }}/generate" class="avatar-gen">
+    <textarea name="prompt" rows="2" aria-label="Image prompt for this avatar"
+              placeholder="Image prompt — blank or short is expanded from the entry">{{ avatar_prompt }}</textarea>
+    <button class="ghost"{% if not avatar_ai %} title="IMAGE_MODEL is not set"{% endif %}>
+      {%- if avatar %}{% if avatar_ai %}Regenerate{% else %}Regenerate (not configured){% endif %}
+      {%- else %}{% if avatar_ai %}Generate{% else %}Generate (not configured){% endif %}{% endif -%}
+    </button>
+  </form>
+
+  <p class="muted tiny">
+    PNG, JPEG, GIF or WebP, up to 8 MB. Under 100 words the box is treated as a stub and
+    drafted from the entry's own fields first; over it, the text is used as written. Either
+    way the <code>look</code> line is appended verbatim, so the face always matches the entry.
+    {% if avatar_ai %}The world's thumbnail is passed as a style reference.{% else %}Image
+    generation is off until an image model is set in <a href="/settings">settings</a>.{% endif %}
+  </p>
+</div>

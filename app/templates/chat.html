@@ -56,6 +56,7 @@
       {% for seg in m.content|speech(cast, fb) %}
         {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
         <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint %} style="--who: {{ tint }}"{% endif %}>
+          {% if seg.speaker == 'char' %}<img class="avatar" src="/avatars/{{ world.id }}?name={{ seg.name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% endif %}
           {% if seg.speaker == 'char' %}<span class="who">{{ seg.name }}</span>{% endif %}
           <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% if part.quoted %}<span class="q">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.action %}<span class="act">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
         </div>
@@ -300,6 +301,7 @@
       <ul class="list">
       {% for name in cast %}
         <li>
+          <img class="avatar" src="/avatars/{{ world.id }}?name={{ name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
           <span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>
           <strong>{{ name }}</strong>
         </li>
@@ -327,6 +329,9 @@
 
 <script>
 const colors = {{ colors|tojson }};
+/* The world id is all an avatar URL needs: the route resolves the speaker name against a live
+   row, so a replaced picture shows up on reload instead of being frozen into the markup. */
+const WORLD_ID = {{ world.id }};
 
 function beat(seg) {
   const el = document.createElement("div");
@@ -363,12 +368,20 @@ function beat(seg) {
     else body.append(document.createTextNode(part.text));
   }
   /* Narration is the resting state, so it wears no label — only a character beat says who it
-     is. The tint and the left border still tell the two apart. */
+     is. The tint and the left border still tell the two apart. A character beat also asks for
+     their avatar; a 404 removes the element, so nobody without a picture keeps the layout. */
   if (seg.speaker === "char") {
+    const face = document.createElement("img");
+    face.className = "avatar";
+    face.alt = "";
+    face.loading = "lazy";
+    face.decoding = "async";
+    face.src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(seg.name || "");
+    face.addEventListener("error", () => face.remove());
     const who = document.createElement("span");
     who.className = "who";
     who.textContent = seg.name;
-    el.append(who, body);
+    el.append(face, who, body);
   } else {
     el.append(body);
   }

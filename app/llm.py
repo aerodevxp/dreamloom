@@ -277,6 +277,14 @@ SCENE_SYSTEM = (
     "what the scene is for. Do not invent proper nouns the world does not already own."
 )
 
+IMAGE_DRAFT_SYSTEM = (
+    "You write the prompt an image model is given for one roleplay illustration. Answer with "
+    "the prompt and nothing else: one paragraph, no lists, no quotes, no preamble, no "
+    "explanations. Name the subject, the framing, the light, the setting and the mood "
+    "concretely, and keep whatever the player already typed — expand it rather than replacing "
+    "it. Never invent people who are not named."
+)
+
 JSON_NOTE = (
     "\n\nAnswer with a single JSON object and nothing else — no prose, no markdown fence. "
     "Use only the keys listed as fields to fill in, and omit any you are unsure about."
@@ -914,6 +922,60 @@ async def imagine(prompt: str, reference: bytes = None) -> bytes:
     if not data:
         raise ValueError("The image endpoint returned no image.")
     return data
+
+
+async def draft_image_prompt(target, world, row, cast_rows, typed=""):
+    """One image prompt, drafted from the entry's own typed fields.
+
+    The caller only reaches this for short or empty text; `typed` is still passed through so
+    the draft expands it rather than talking over it. A character's `look` is stated as fixed
+    appearance — main re-appends it to the final prompt regardless, but the drafter needs it
+    too, or it writes around a face it has not been told about.
+    """
+    lines = [
+        f"World: {world['name']}",
+        f"Tone: {world['tone'] or '—'}",
+    ]
+    if target == "entity":
+        lines += [
+            "",
+            "Kind of picture: a square character portrait, head and shoulders.",
+            f"Name: {row['name']}",
+            f"Kind: {row['kind']}",
+            f"Appearance (fixed, keep all of it): {row.get('look') or '—'}",
+            f"Personality: {row.get('personality') or '—'}",
+        ]
+        if row.get("color"):
+            lines.append(f"Accent colour: {row['color']}")
+        if cast_rows:
+            others = [c["name"] for c in cast_rows if c["name"] != row.get("name")]
+            if others:
+                lines.append("Also in this world: " + ", ".join(others[:8]))
+    else:
+        lines += [
+            "",
+            f"Entry: {row.get('title') or row.get('name') or '—'}",
+            f"Kind: {row.get('kind') or target}",
+            f"What is there: {row.get('look') or row.get('brief') or row.get('description') or '—'}",
+        ]
+    if (typed or "").strip():
+        lines += ["", "The player typed this, expand it rather than replacing it:", typed.strip()]
+    lines += ["", "Write the prompt now."]
+
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await _post(
+            client,
+            f"{BASE_URL}/chat/completions",
+            headers=headers(),
+            json={
+                "model": MODEL,
+                "messages": [
+                    {"role": "system", "content": IMAGE_DRAFT_SYSTEM},
+                    {"role": "user", "content": "\n".join(lines)},
+                ],
+            },
+        )
+        return (resp.json()["choices"][0]["message"].get("content") or "").strip()
 
 
 def _units(text):

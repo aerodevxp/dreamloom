@@ -87,7 +87,11 @@ KIND_ALIASES = {
 
 MODES = ("narrator", "character")
 
-THUMB_TABLES = {"world": "world", "timeline": "timeline", "scene": "scene"}
+# Pictures live in different columns. Worlds, arcs and scenes carry a card thumbnail; an
+# entity carries a face. Keeping them apart means an entry's avatar and its card thumb can
+# both exist, and a shared updater only has to know which pair it is touching.
+THUMB_TABLES = {"world": "world", "timeline": "timeline", "scene": "scene", "entity": "entity"}
+THUMB_COLUMNS = {"entity": ("avatar", "avatar_prompt")}
 
 PALETTE = [
     "#a78bfa",
@@ -155,7 +159,9 @@ CREATE TABLE IF NOT EXISTS entity (
     keywords TEXT NOT NULL DEFAULT '',
     importance TEXT NOT NULL DEFAULT 'normal',
     {ENTITY_COLS},
-    color TEXT NOT NULL DEFAULT ''
+    color TEXT NOT NULL DEFAULT '',
+    avatar TEXT NOT NULL DEFAULT '',
+    avatar_prompt TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS timeline (
@@ -575,9 +581,12 @@ def init_db():
         for key in fields.ALL_KEYS:
             _ensure_column(conn, "entity", key, "TEXT NOT NULL DEFAULT ''")
 
-        for table in THUMB_TABLES.values():
-            _ensure_column(conn, table, "thumb", "TEXT NOT NULL DEFAULT ''")
-            _ensure_column(conn, table, "thumb_prompt", "TEXT NOT NULL DEFAULT ''")
+        # Pictures, per target's own column pair: a card thumbnail for a world, an arc or a
+        # scene, an avatar for an entry.
+        for target, table in THUMB_TABLES.items():
+            name_col, prompt_col = THUMB_COLUMNS.get(target, ("thumb", "thumb_prompt"))
+            _ensure_column(conn, table, name_col, "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, table, prompt_col, "TEXT NOT NULL DEFAULT ''")
 
         if _ensure_column(conn, "scene", "mode", "TEXT NOT NULL DEFAULT 'narrator'"):
             conn.execute(
@@ -760,6 +769,21 @@ def entity(conn, entity_id):
     return one(conn.execute("SELECT * FROM entity WHERE id = ?", (entity_id,)))
 
 
+def avatar_for(conn, world_id, name):
+    """The avatar file for a name, case-insensitively. Empty when nobody has one."""
+    name = (name or "").strip()
+    if not name:
+        return ""
+    row = one(
+        conn.execute(
+            "SELECT avatar FROM entity WHERE world_id = ? AND lower(name) = lower(?) "
+            "AND avatar != '' ORDER BY id LIMIT 1",
+            (world_id, name),
+        )
+    )
+    return (row or {}).get("avatar") or ""
+
+
 def search(conn, world_id, like, limit=8):
     """Free-text lookup over public fields only."""
     columns = fields.search_columns()
@@ -864,13 +888,15 @@ def delete_entities(conn, ids):
 
 
 def set_thumb(conn, target, row_id, name, prompt=""):
+    """Write a picture row. The column pair comes from the target, never from the caller."""
     table = THUMB_TABLES[target]
-    old = one(conn.execute(f"SELECT thumb FROM {table} WHERE id = ?", (row_id,)))
+    name_col, prompt_col = THUMB_COLUMNS.get(target, ("thumb", "thumb_prompt"))
+    old = one(conn.execute(f"SELECT {name_col} FROM {table} WHERE id = ?", (row_id,)))
     conn.execute(
-        f"UPDATE {table} SET thumb = ?, thumb_prompt = ? WHERE id = ?",
+        f"UPDATE {table} SET {name_col} = ?, {prompt_col} = ? WHERE id = ?",
         (name, (prompt or "")[:1200], row_id),
     )
-    return (old or {}).get("thumb") or ""
+    return (old or {}).get(name_col) or ""
 
 
 def pending_thumb(conn, world_id, target, row_id):

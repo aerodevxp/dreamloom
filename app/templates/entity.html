@@ -9,8 +9,8 @@
 
 <p class="muted tiny">
   The fields below are the ones a <strong>{{ kind }}</strong> has. <code>Look</code> is what an
-  image would show, so it is the only field a thumbnail reads; <code>Secrets</code> and
-  <code>Notes</code> never reach the prompt unless the model looks the entry up.
+  image would show, so it is the only field a thumbnail or an avatar reads; <code>Secrets</code>
+  and <code>Notes</code> never reach the prompt unless the model looks the entry up.
 </p>
 
 <p class="muted tiny">
@@ -66,10 +66,10 @@
     Let the world pick
   </label>
   <p class="muted tiny">
-    The colour tints this entry's dialogue beats and its dot in the cast list, keeping two
-    people on stage apart at a glance. Characters are what it is really for — the other kinds
-    just carry it in the entity list. “Let the world pick” takes the next free shade from the
-    palette, and can be reticked at any time to drop a choice you have gone off.
+    The colour tints this entry's dialogue beats, its avatar ring and its dot in the cast list,
+    keeping two people on stage apart at a glance. Characters are what it is really for — the
+    other kinds just carry it in the entity list. “Let the world pick” takes the next free
+    shade from the palette, and can be reticked at any time to drop a choice you have gone off.
   </p>
 
   {% for f in spec %}
@@ -92,6 +92,16 @@
 </form>
 
 {% if entity %}
+<section class="card">
+  <h2>Avatar</h2>
+  <p class="muted tiny">Shown beside this character's dialogue, and in the cast list of any scene they are in. Leave it blank and beats stay text-only.</p>
+  {% set avatar = entity.avatar %}
+  {% set avatar_prompt = entity.avatar_prompt %}
+  {% set avatar_action = '/worlds/' ~ world.id ~ '/entities/' ~ entity.id ~ '/avatar' %}
+  {% set label = entity.name %}
+  {% include "_avatar.html" %}
+</section>
+
 <section class="card">
   <h2>Split the prose</h2>
   {% if split %}
