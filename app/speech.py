@@ -22,6 +22,11 @@ that includes `animation` — the keyframe names it may use all live in style.cs
 fixed vocabulary rather than arbitrary CSS. The splitting above never sees the tags — a `<p>`
 inside a beat stays inside it — and anything outside the allowlist is escaped to text or
 dropped, tag with its text kept.
+
+Every run also carries a *role* the renderer paints by: a quote is something said, an action is
+the speaker's own prose with nothing said, and everything else is plain narration. The role is
+decided here rather than guessed in the template, and the two are mutually exclusive — a quote
+is never also an action.
 """
 
 import html
@@ -80,6 +85,12 @@ ALLOWED = {
 VOID = {"br", "hr"}
 
 MAX_STYLE = 300
+
+# What a run *outside* the quote marks is. `None` is plain narration; `"quote"` is prose that
+# is speech end to end and simply carries no marks of its own to split on; `"action"` is the
+# speaker's own doing — "she breathes", "the cup goes down" — which is not said aloud.
+ACTION = "action"
+STILL_SPEECH = "quote"
 
 # Inline styles are the one place the model could reach past the tag set, so they are parsed by
 # hand rather than trusted. No `position`, no `url(...)`, so a style can never take a beat out
@@ -222,24 +233,32 @@ def _bare(text):
     return EMPHASIS.sub("", text).strip(" \"“”«»—–…").strip()
 
 
-def _piece(raw, quoted, action=False):
+def _piece(raw, quoted=False, plain=None):
+    """One sanitised run.
+
+    `quoted` marks speech that carried marks (they are stripped here and restored by the
+    renderer). `plain` says what an unquoted run is: `None` for narration, `STILL_SPEECH` for
+    prose that is speech with no marks to split on, `ACTION` for the speaker's own doing. The
+    two roles never both apply, because a run either had marks or it did not.
+    """
     text, tagged = markup(raw)
+    said = quoted or plain == STILL_SPEECH
     return {
         "text": text,
-        "quoted": quoted,
-        "action": action and not quoted,
+        "quoted": said,
+        "action": plain == ACTION and not said,
         "html": tagged,
     }
 
 
-def _parts(chunk, spoken=False, action=False):
+def _parts(chunk, plain=None):
     """Cut one beat into quoted and unquoted runs for the renderer, each already sanitised.
 
-    `spoken` means the beat belongs to a character. `action` says what its runs *outside* the
-    quote marks are: under `[char:Name]` they are that character's own action — "she breathes",
-    "the cup goes down" — and are marked `action` so the renderer can set them apart from
-    anything said. A dash line is speech from end to end and carries no marks to find, so it
-    passes `spoken` without `action` and its plain runs are read as quotes.
+    All the runs between quote marks are speech, so `plain` is only about the ones outside
+    them: `None` for narration, `STILL_SPEECH` for a dash line or a typed message — speech end
+    to end, carrying no marks to split on — and `ACTION` for a `[char:Name]` beat, where the
+    unquoted prose is that character's own doing ("she breathes", "the cup goes down") and must
+    not read as something said.
 
     The split happens on the raw text and the runs are sanitised one at a time, so a tag that
     straddles a quote boundary (`<em>"hi"</em>`) loses its span rather than leaking an unclosed
@@ -250,18 +269,21 @@ def _parts(chunk, spoken=False, action=False):
     for match in QUOTED.finditer(chunk):
         before = chunk[pos:match.start()]
         if before:
-            parts.append(_piece(before, spoken, action))
-        parts.append(_piece(match.group(0), True))
+            parts.append(_piece(before, plain=plain))
+        parts.append(_piece(match.group(0), quoted=True))
         pos = match.end()
     rest = chunk[pos:]
     if rest:
-        parts.append(_piece(rest, spoken, action))
-    return [p for p in parts if p["text"]] or [_piece(chunk, spoken, action)]
+        parts.append(_piece(rest, plain=plain))
+    return [p for p in parts if p["text"]] or [_piece(chunk, plain=plain)]
 
 
 def _segment(speaker, name, text, spoken=False, action=False):
     body, tagged = markup(text)
-    parts = _parts(text, spoken, action)
+    plain = None
+    if spoken:
+        plain = ACTION if action else STILL_SPEECH
+    parts = _parts(text, plain)
     return {
         "speaker": speaker,
         "name": name,
@@ -379,7 +401,7 @@ def _paragraph_beats(paragraph, cast_map, fallback, last, out):
         if name:
             last = name
             # A dash line is speech with no marks of its own; a quoted run keeps whatever sits
-            # beside it inside the span as that character's action rather than as speech.
+            # beside it as that character's action rather than as speech.
             out.append(_segment("char", name, text, spoken=True, action=kind != "dash"))
         else:
             out.append(_segment("narrator", "", text))
