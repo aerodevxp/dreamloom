@@ -65,22 +65,19 @@
       {% endfor %}
       {% if not pending %}
       <div class="msg-tools">
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind"
+              onsubmit="return confirm('Regenerate from here? This message is deleted along with everything after it, and the scene writes on from this point.')">
           <input type="hidden" name="message_id" value="{{ m.id }}">
           <input type="hidden" name="resume" value="1">
-          <input type="hidden" name="keep" value="1">
-          <button class="link" title="Retry from here — keep this message, drop what follows it, and generate again" aria-label="Retry from here">⟲</button>
+          <input type="hidden" name="keep" value="0">
+          <button class="link" title="Regenerate from here — delete this message and everything after it, then generate again" aria-label="Regenerate from here">⟲</button>
         </form>
         <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind"
-              onsubmit="return confirm('Cut to here? This message and everything after it will be deleted.')">
+              onsubmit="return confirm('Cut to here? Everything after this message is deleted. This message stays, and nothing is regenerated.')">
           <input type="hidden" name="message_id" value="{{ m.id }}">
           <input type="hidden" name="resume" value="0">
-          <input type="hidden" name="keep" value="0">
-          <button class="link" title="Cut to here — delete this message and everything after it" aria-label="Cut to here">✂</button>
-        </form>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/delete"
-              onsubmit="return confirm('Delete just this message? Everything else stays put.')">
-          <button class="link" title="Delete just this message" aria-label="Delete this message">✕</button>
+          <input type="hidden" name="keep" value="1">
+          <button class="link" title="Cut to here — keep this message, delete everything after it" aria-label="Cut to here">✂</button>
         </form>
         <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch"
               onsubmit="return confirm('Branch a new timeline from here? Everything up to this message is copied into a separate arc, and this one is left as it is.')">
@@ -96,6 +93,10 @@
             </div>
           </form>
         </details>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/delete"
+              onsubmit="return confirm('Delete just this message? Everything else stays put.')">
+          <button class="link" title="Delete just this message" aria-label="Delete this message">✕</button>
+        </form>
       </div>
       {% endif %}
     </div>
