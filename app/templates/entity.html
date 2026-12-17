@@ -13,7 +13,15 @@
   <code>Notes</code> never reach the prompt unless the model looks the entry up.
 </p>
 
-<form method="post" action="{{ ('/worlds/' ~ world.id ~ '/entities') if not entity else ('/worlds/' ~ world.id ~ '/entities/' ~ entity.id) }}" class="grid">
+<p class="muted tiny">
+  {% if entity %}
+    Every change on this page saves itself as you go — nothing here needs the button.
+  {% else %}
+    Fill this in and create the entry; from then on its editor saves itself as you go.
+  {% endif %}
+</p>
+
+<form method="post" action="{{ ('/worlds/' ~ world.id ~ '/entities') if not entity else ('/worlds/' ~ world.id ~ '/entities/' ~ entity.id) }}" class="grid"{% if entity %} data-autosave{% endif %}>
   <label>Kind
     <select name="kind">
       {% for k in kinds %}
@@ -118,6 +126,9 @@ for (const chip of document.querySelectorAll(".swatch-pick")) {
     colorInput.value = chip.dataset.color;
     if (autoBox) autoBox.checked = false;
     colorInput.disabled = false;
+    /* A swatch click changes the field without an event on the form, so autosave would never
+       hear about it. The colour input is nudged to say so. */
+    colorInput.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 

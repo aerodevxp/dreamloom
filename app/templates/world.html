@@ -41,6 +41,14 @@
     <li>
       <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
       <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}{% if t.parent_id %} · branch{% endif %}</span>
+      <details class="rename">
+        <summary title="Rename this timeline">rename</summary>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/title">
+          <input type="hidden" name="back" value="/worlds/{{ world.id }}">
+          <input name="title" value="{{ t.title }}" required autocomplete="off" aria-label="New timeline title">
+          <button class="ghost">Save</button>
+        </form>
+      </details>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
             onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
         <button class="link">delete</button>
@@ -209,7 +217,7 @@
 
 <section class="card">
   <h2>World info</h2>
-  <form method="post" action="/worlds/{{ world.id }}" class="grid">
+  <form method="post" action="/worlds/{{ world.id }}" class="grid" data-autosave>
     <label>Name<input name="name" value="{{ world.name }}"></label>
     <label>Description<textarea name="description" rows="3">{{ world.description }}</textarea></label>
     <label>Tone<input name="tone" value="{{ world.tone }}"></label>

@@ -2,7 +2,17 @@
 {% block title %}{{ timeline.title }} · {{ world.name }}{% endblock %}
 {% block body %}
 <p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
-<h1>{{ timeline.title }}</h1>
+<h1>
+  {{ timeline.title }}
+  <details class="rename">
+    <summary title="Rename this timeline">rename</summary>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/title">
+      <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">
+      <input name="title" value="{{ timeline.title }}" required autocomplete="off" aria-label="New timeline title">
+      <button class="ghost">Save</button>
+    </form>
+  </details>
+</h1>
 
 <section class="card">
   {% set label = timeline.title %}
@@ -26,6 +36,14 @@
     <li>
       <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}">{{ s.title }}</a>
       <span class="muted">{{ s.when_at or 'no timeframe yet' }} · {{ s.location or 'nowhere yet' }} · {{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }} · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
+      <details class="rename">
+        <summary title="Rename this scene">rename</summary>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}/title">
+          <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">
+          <input name="title" value="{{ s.title }}" required autocomplete="off" aria-label="New scene title">
+          <button class="ghost">Save</button>
+        </form>
+      </details>
       <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}/delete"
             onsubmit="return confirm('Delete this scene and its transcript?')">
         <button class="link">delete</button>

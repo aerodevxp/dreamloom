@@ -7,7 +7,7 @@
     <summary title="Collapse or expand the scene header">
       <a class="scene-back" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}"
          title="Back to {{ timeline.title }}" aria-label="Back to {{ timeline.title }}">←</a>
-      <h1 class="scene-title">{{ scene.title }}</h1>
+      <h1 class="scene-title" id="scene-title">{{ scene.title }}</h1>
     </summary>
     <div class="scene-head-more">
       <p class="crumbs">
@@ -172,9 +172,19 @@
   </section>
 
   <section class="drawer-block">
+    <h3>Name</h3>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/title" class="when-row" data-autosave data-mirror="#scene-title">
+      <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}">
+      <input name="title" value="{{ scene.title }}" required autocomplete="off" aria-label="Scene title">
+      <button class="ghost">Set</button>
+    </form>
+    <p class="muted tiny">Saves as you type, and the heading follows the box. Every other field in this drawer does the same.</p>
+  </section>
+
+  <section class="drawer-block">
     <h3>Reply length</h3>
     {% set want = scene.reply_paragraphs or 2 %}
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/length" class="grid">
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/length" class="grid" data-autosave>
       <label class="inline"><input type="radio" name="paragraphs" value="2"{% if want == 2 %} checked{% endif %}> Short — 2 paragraphs</label>
       <label class="inline"><input type="radio" name="paragraphs" value="4"{% if want == 4 %} checked{% endif %}> Medium — 4 paragraphs</label>
       <label class="inline"><input type="radio" name="paragraphs" value="6"{% if want == 6 %} checked{% endif %}> Long — 6 paragraphs</label>
@@ -185,7 +195,7 @@
 
   <section class="drawer-block">
     <h3>Timeframe</h3>
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/when" class="when-row">
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/when" class="when-row" data-autosave>
       <input name="when" value="{{ scene.when_at }}" required placeholder="When does this happen?" aria-label="Scene timeframe" autocomplete="off">
       <button class="ghost">Set</button>
     </form>
@@ -193,7 +203,7 @@
 
   <section class="drawer-block">
     <h3>Clock</h3>
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/opened" class="when-row">
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/opened" class="when-row" data-autosave>
       <input name="opened" value="{{ scene.opened_at }}" required placeholder="Weekday, date and time it opened" aria-label="Scene opening stamp" autocomplete="off">
       <button class="ghost">Set</button>
     </form>
@@ -202,7 +212,7 @@
 
   <section class="drawer-block">
     <h3>Scene brief</h3>
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/brief" class="grid">
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/brief" class="grid" data-autosave>
       <textarea name="brief" rows="3" placeholder="What do you want to happen here?">{{ scene.brief }}</textarea>
       <button class="ghost">Save brief</button>
     </form>
@@ -213,7 +223,7 @@
     {% if scene.agenda and scene.agenda_ai %}
       <p class="muted tiny">The agenda was written by the model and stays folded away. Saving claims it as yours.</p>
     {% endif %}
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/state" class="grid">
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/state" class="grid" data-autosave>
       <label>Location<input name="location" value="{{ scene.location }}"></label>
       <label>Time<input name="time" value="{{ scene.time }}"></label>
       <details class="spoiler field-spoiler"{% if not (scene.agenda and scene.agenda_ai) %} open{% endif %}>

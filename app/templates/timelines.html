@@ -33,7 +33,17 @@
 
 {% for t in timelines %}
 <section class="card tl-card">
-  <h2><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h2>
+  <h2>
+    <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
+    <details class="rename">
+      <summary title="Rename this timeline">rename</summary>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/title">
+        <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines">
+        <input name="title" value="{{ t.title }}" required autocomplete="off" aria-label="New timeline title">
+        <button class="ghost">Save</button>
+      </form>
+    </details>
+  </h2>
 
   <div class="thumb-row">
     {% if t.thumb %}
@@ -96,6 +106,14 @@
         {% if s.summary %}<span class="tl-scene-summary">{{ s.summary }}</span>{% endif %}
         {% if s.id == t.latest_id %}<span class="tl-scene-tag">continue here</span>{% endif %}
       </a>
+      <details class="rename">
+        <summary title="Rename this scene">rename</summary>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}/title">
+          <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines">
+          <input name="title" value="{{ s.title }}" required autocomplete="off" aria-label="New scene title">
+          <button class="ghost">Save</button>
+        </form>
+      </details>
     </li>
   {% else %}
     <li class="tl-scene empty-row muted tiny">No scenes yet — add the first below.</li>

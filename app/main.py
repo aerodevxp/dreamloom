@@ -27,7 +27,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-16-prompt"
+BUILD = "2026-12-17-rename"
 
 KINDS = db.KINDS
 
@@ -67,6 +67,16 @@ def day_of_when(text):
     day and neither should be dropped when a stamp is re-anchored onto it.
     """
     return " ".join((text or "").split())[:80] or "today"
+
+
+def back_to(back, world_id, default):
+    """Where a small edit returns to: the caller's own URL, when it points inside this world.
+
+    Renaming and removing extras can both be started from several places — a list, an arc, a
+    scene, an assembly page — and only the caller knows which. Anything that does not start
+    inside this world falls back rather than redirecting off-site.
+    """
+    return back if back.startswith(f"/worlds/{world_id}") else default
 
 
 def spawn(coro):
@@ -2125,14 +2135,12 @@ def drop_extra(world_id: int, extra_id: int, back: str = Form("")):
     """Remove one local extra and return where the caller came from.
 
     `back` is the caller's own URL rather than a scope/id pair: an extra can be dropped from the
-    world page, an arc, a scene or the assembly page, and only the caller knows which. It is
-    only honoured if it is inside this world, so a hand-edited value cannot redirect off-site.
+    world page, an arc, a scene or the assembly page, and only the caller knows which.
     """
     with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute("DELETE FROM preset_extra WHERE id = ?", (extra_id,))
-    where = back if back.startswith(f"/worlds/{world_id}") else f"/worlds/{world_id}"
-    return RedirectResponse(where, status_code=303)
+    return RedirectResponse(back_to(back, world_id, f"/worlds/{world_id}"), status_code=303)
 
 
 # ---------- timelines ----------
@@ -2150,6 +2158,24 @@ def create_timeline(world_id: int, title: str = Form("")):
         scene = db.add_scene(conn, timeline_id, "Scene 1")
     return RedirectResponse(
         f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene['id']}", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/title")
+def rename_timeline(
+    world_id: int, timeline_id: int, title: str = Form(""), back: str = Form("")
+):
+    """Rename an arc.
+
+    A blank or unusable title falls back to the same `Timeline N` that `label_timeline` would
+    have shown, so clearing the box can never leave a row with nothing to print.
+    """
+    with db.session() as conn:
+        timeline_or_404(conn, world_id, timeline_id)
+        fixed = db.clean_title(title, f"Timeline {timeline_id}")
+        conn.execute("UPDATE timeline SET title = ? WHERE id = ?", (fixed, timeline_id))
+    return RedirectResponse(
+        back_to(back, world_id, f"/worlds/{world_id}/timelines/{timeline_id}"), status_code=303
     )
 
 
@@ -2379,6 +2405,25 @@ def create_scene(
     return RedirectResponse(f"/worlds/{world_id}/scenes-draft/{job_id}", status_code=303)
 
 
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/title")
+def rename_scene(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    title: str = Form(""),
+    back: str = Form(""),
+):
+    """Rename a scene. Past the broken-repr guard and the same fallback `label_scene` uses."""
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        fixed = db.clean_title(title, f"Scene {scene.get('position', 0) + 1}")
+        conn.execute("UPDATE scene SET title = ? WHERE id = ?", (fixed, scene_id))
+    return RedirectResponse(
+        back_to(back, world_id, f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"),
+        status_code=303,
+    )
+
+
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/delete")
 def delete_scene(world_id: int, timeline_id: int, scene_id: int):
     with db.session() as conn:
@@ -2392,408 +2437,3 @@ def delete_scene(world_id: int, timeline_id: int, scene_id: int):
         db.extras_for(conn, "scene", scene_id)
     thumbs.drop(scene["thumb"])
     return RedirectResponse(f"/worlds/{world_id}/timelines/{timeline_id}", status_code=303)
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/preset")
-def assign_scene_preset(
-    world_id: int, timeline_id: int, scene_id: int, preset_id: str = Form("")
-):
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        presets.assign(
-            conn, "scene", scene["id"], int(preset_id) if preset_id.isdigit() else None
-        )
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/extras")
-def add_scene_extra(
-    world_id: int, timeline_id: int, scene_id: int, title: str = Form(""),
-    content: str = Form(""),
-):
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        presets.add_extra(conn, "scene", scene["id"], title, content)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.get("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}")
-def chat(
-    request: Request,
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    trip: int = 0,
-    job: int = 0,
-    thumb_error: str = "",
-    thumb_job: int = 0,
-):
-    """The scene surface.
-
-    Everything read-only is gathered inside the one session, the scene's own extras included:
-    they are needed by the drawer, and fetching them after the `with` closed meant reading a
-    closed connection.
-    """
-    with db.session() as conn:
-        world = world_or_404(conn, world_id)
-        timeline = timeline_or_404(conn, world_id, timeline_id)
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        entities = db.entities(conn, world_id)
-        colors = db.cast_colors(conn, world_id, scene["player"])
-        messages = db.rows(
-            conn.execute("SELECT * FROM message WHERE scene_id = ? ORDER BY id", (scene_id,))
-        )
-        pending = db.pending_chat(conn, scene_id)
-        if pending is None and job:
-            started = db.get_job(conn, job)
-            if (started and started["scene_id"] == scene_id
-                    and started["status"] in ("running", "error")):
-                pending = started
-        cast = db.cast(conn, world_id)
-        if scene["player"] and scene["player"] not in cast:
-            cast.insert(0, scene["player"])
-        preset, preset_source = presets.resolve(conn, world, timeline, scene)
-        available = [
-            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
-        ]
-        extras = presets.extras(conn, "scene", scene_id)
-
-    label_timeline(timeline)
-    label_scene(scene)
-    return page(
-        request,
-        "chat.html",
-        world=world,
-        timeline=timeline,
-        scene=scene,
-        entities=entities,
-        colors=colors,
-        messages=messages,
-        pending=pending,
-        cast=cast,
-        error=None,
-        thumb_error=thumb_error[:300],
-        thumb_job=thumb_job,
-        thumb_ai=llm.can_image(),
-        thumb_action=f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/thumb",
-        preset=preset,
-        preset_source=preset_source,
-        presets=available,
-        extras=extras,
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/mode")
-def update_mode(
-    request: Request,
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    mode: str = Form("narrator"),
-    player: str = Form(""),
-):
-    wants_json = "application/json" in request.headers.get("accept", "")
-    player = player.strip()
-    payload = None
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        if player:
-            known = {n.lower(): n for n in db.cast(conn, world_id)}
-            player = known.get(player.lower(), player)
-        mode = normalize_mode(mode)
-        if mode == "narrator":
-            player = ""
-        conn.execute(
-            "UPDATE scene SET mode = ?, player = ? WHERE id = ?",
-            (mode, player, scene["id"]),
-        )
-        if wants_json:
-            cast = db.cast(conn, world_id)
-            colors = db.cast_colors(conn, world_id, player)
-            beats = {}
-            for m in db.rows(
-                conn.execute(
-                    "SELECT id, content FROM message WHERE scene_id = ? AND role = 'user' "
-                    "ORDER BY id",
-                    (scene_id,),
-                )
-            ):
-                beats[str(m["id"])] = speech.parse_message(m["content"], cast, player)
-            payload = {
-                "mode": mode,
-                "player": player,
-                "tint": colors.get(player.lower(), ""),
-                "user_beats": beats,
-            }
-
-    if not wants_json:
-        return RedirectResponse(
-            f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-        )
-    return JSONResponse(payload)
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/length")
-def update_length(
-    world_id: int, timeline_id: int, scene_id: int, paragraphs: str = Form("2")
-):
-    """Set how many paragraphs a reply may run to. It travels to the next scene."""
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        db.set_scene_length(conn, scene["id"], paragraphs)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/when")
-def update_when(world_id: int, timeline_id: int, scene_id: int, when: str = Form("")):
-    when = when.strip()
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        if when:
-            db.set_scene_when(conn, scene["id"], when)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/opened")
-def update_opened(world_id: int, timeline_id: int, scene_id: int, opened: str = Form("")):
-    opened = opened.strip()
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        if opened:
-            db.set_scene_opened(conn, scene["id"], opened)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/brief")
-def update_brief(world_id: int, timeline_id: int, scene_id: int, brief: str = Form("")):
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        db.set_scene_brief(conn, scene["id"], brief)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/state")
-def update_state(
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    location: str = Form(""),
-    time: str = Form(""),
-    agenda: str = Form(""),
-):
-    with db.session() as conn:
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        db.set_state(conn, scene["id"], location, time, agenda, agenda_ai=0)
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
-    )
-
-
-@app.get("/worlds/{world_id}/timelines-panel")
-def timeline_panel(request: Request, world_id: int):
-    with db.session() as conn:
-        world = world_or_404(conn, world_id)
-        timelines = world_timelines(conn, world_id)
-        available = [
-            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
-        ]
-    return page(
-        request,
-        "_timelines_panel.html",
-        world=world,
-        timelines=timelines,
-        thumb_ai=llm.can_image(),
-        presets=available,
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/message")
-def send_message(
-    request: Request,
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    content: str = Form(""),
-    action: str = Form("send"),
-):
-    content = content.strip()
-    add_only = action == "add"
-
-    if not content and add_only:
-        return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
-
-    with db.session() as conn:
-        world_or_404(conn, world_id)
-        timeline_or_404(conn, world_id, timeline_id)
-        scene_or_404(conn, timeline_id, scene_id)
-        if content:
-            db.add_message(conn, scene_id, "user", content)
-        busy = bool(db.pending_chat(conn, scene_id))
-
-    job_id = None
-    if not add_only and not busy:
-        job_id = start_chat(world_id, timeline_id, scene_id)
-    return RedirectResponse(
-        scene_url(world_id, timeline_id, scene_id, job_id), status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/cancel")
-def cancel_generation(world_id: int, timeline_id: int, scene_id: int):
-    """Stop the turn in flight.
-
-    The row flag is what the browser sees, so its stream closes at once and the page reloads
-    onto the partial reply. The job id also goes into `_cancel`, which the streaming callback
-    checks: on the next chunk it raises, the request to the model is dropped, and whatever
-    prose has already arrived is kept instead of being finished or thrown away.
-
-    The turn can close between being read here and being flagged — `cancel_job` reports that
-    by returning False — and an id naming a job that already finished is dropped from the set
-    again rather than lingering there for the life of the process.
-    """
-    url = scene_url(world_id, timeline_id, scene_id)
-    with db.session() as conn:
-        world_or_404(conn, world_id)
-        timeline_or_404(conn, world_id, timeline_id)
-        scene_or_404(conn, timeline_id, scene_id)
-        job = db.pending_chat(conn, scene_id)
-        if job is None:
-            return RedirectResponse(url, status_code=303)
-        _cancel.add(job["id"])
-        running = db.cancel_job(job["id"])
-    if not running:
-        _cancel.discard(job["id"])
-    log.info("chat job %s cancelled by request", job["id"])
-    return RedirectResponse(url, status_code=303)
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/rewind")
-def rewind_scene(
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    message_id: int = Form(...),
-    resume: str = Form("0"),
-    keep: str = Form("0"),
-):
-    """Drop a scene's tail, from the clicked beat or from just after it.
-
-    `keep` is what "retry from here" sends: the message it was pressed on survives and only the
-    turns behind it go, so a retry can never eat the beat being reacted to. The reply that
-    follows is then regenerated from whatever now sits last, including a kept assistant line —
-    that reads as a continuation rather than a replacement, which is the honest shape when the
-    turn being kept is one you liked. "Cut to here" leaves `keep` off and takes the beat too.
-    """
-    with db.session() as conn:
-        world_or_404(conn, world_id)
-        timeline_or_404(conn, world_id, timeline_id)
-        scene_or_404(conn, timeline_id, scene_id)
-        if db.pending_chat(conn, scene_id):
-            return RedirectResponse(
-                scene_url(world_id, timeline_id, scene_id), status_code=303
-            )
-        db.rewind(conn, scene_id, message_id, keep=keep == "1")
-        last = db.last_message(conn, scene_id)
-
-    job_id = None
-    if resume == "1" and last:
-        job_id = start_chat(world_id, timeline_id, scene_id)
-    return RedirectResponse(
-        scene_url(world_id, timeline_id, scene_id, job_id), status_code=303
-    )
-
-
-@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/branch")
-def branch_scene(
-    world_id: int,
-    timeline_id: int,
-    scene_id: int,
-    message_id: int = Form(0),
-):
-    url = f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}"
-    with db.session() as conn:
-        world_or_404(conn, world_id)
-        timeline = timeline_or_404(conn, world_id, timeline_id)
-        scene = scene_or_404(conn, timeline_id, scene_id)
-        if db.pending_chat(conn, scene_id):
-            return RedirectResponse(url, status_code=303)
-        new_timeline, new_scene = db.branch_timeline_from_scene(
-            conn, world_id, timeline, scene, message_id
-        )
-    return RedirectResponse(
-        f"/worlds/{world_id}/timelines/{new_timeline}/scenes/{new_scene}", status_code=303
-    )
-
-
-@app.get("/worlds/{world_id}/prompt")
-def prompt_editor(request: Request, world_id: int):
-    """Which preset this world uses, and its own appended sections.
-
-    The heavy editing lives at /presets; this page is the picker plus the local extras that
-    save forking a whole preset to add one line.
-    """
-    with db.session() as conn:
-        world = world_or_404(conn, world_id)
-        preset, source = presets.resolve(conn, world)
-        available = [
-            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
-        ]
-        extras = presets.extras(conn, "world", world_id)
-        sections = presets.sections(conn, preset["id"]) if preset else presets.builtin_sections()
-
-    return page(
-        request,
-        "prompt.html",
-        world=world,
-        preset=preset,
-        preset_source=source,
-        presets=available,
-        extras=extras,
-        sections=sections,
-        saved=False,
-    )
-
-
-@app.post("/worlds/{world_id}/prompt")
-async def save_prompt(request: Request, world_id: int):
-    """Save the raw override. Section editing happens on the preset page."""
-    form = await request.form()
-    with db.session() as conn:
-        world = world_or_404(conn, world_id)
-        conn.execute(
-            "UPDATE world SET raw_prompt = ?, use_raw_prompt = ? WHERE id = ?",
-            (
-                form.get("raw_prompt", ""),
-                1 if form.get("use_raw_prompt") else 0,
-                world_id,
-            ),
-        )
-        preset, source = presets.resolve(conn, world)
-        available = [
-            p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
-        ]
-        extras = presets.extras(conn, "world", world_id)
-        sections = presets.sections(conn, preset["id"]) if preset else presets.builtin_sections()
-    return page(
-        request,
-        "prompt.html",
-        world=world,
-        preset=preset,
-        preset_source=source,
-        presets=available,
-        extras=extras,
-        sections=sections,
-        saved=True,
-    )

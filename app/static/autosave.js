@@ -1,0 +1,114 @@
+/* Auto-save. A form marked `data-autosave` posts itself in the background instead of
+   navigating: text fields on a short debounce after typing stops, radios, checkboxes and
+   selects the moment they change, and Enter saves without a reload.
+
+   Nothing has to be re-rendered here. Every one of these routes answers with a 303 back to the
+   page it came from, so a save is a plain fetch whose body is thrown away and the page stays
+   exactly as it is — no scroll jump, no caret lost mid-sentence, no drawer snapping shut.
+
+   A save in flight is not doubled: the form is flagged busy and a request that arrives while
+   one is running re-fires once it settles. A `pagehide` flush through `sendBeacon` covers the
+   real hole in any debounce — typing and then leaving before the timer fires.
+
+   Nothing is claimed until the server agrees. A field reports "Saving…" then "Saved.", and a
+   failure says so and re-arms the form rather than pretending. */
+(function () {
+  const forms = Array.from(document.querySelectorAll("form[data-autosave]"));
+  if (!forms.length) return;
+
+  const DELAY = 800;
+  const dirty = new Set();
+
+  function note(form, text, bad) {
+    let el = form.querySelector(".save-note");
+    if (!el) {
+      el = document.createElement("p");
+      el.className = "save-note muted tiny";
+      el.setAttribute("role", "status");
+      el.setAttribute("aria-live", "polite");
+      form.append(el);
+    }
+    el.textContent = text;
+    el.classList.toggle("bad", !!bad);
+  }
+
+  async function save(form) {
+    if (form.dataset.busy) {
+      form.dataset.again = "1";
+      return;
+    }
+    form.dataset.busy = "1";
+    delete form.dataset.again;
+    dirty.delete(form);
+    note(form, "Saving…");
+    try {
+      const r = await fetch(form.action, {
+        method: "POST",
+        body: new FormData(form),
+        headers: { Accept: "application/json" },
+        redirect: "follow",
+      });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      note(form, "Saved.");
+      /* A form may mirror its value into the page — the scene title does, so the heading
+         follows the field instead of waiting for a reload. */
+      const mirror = form.dataset.mirror;
+      if (mirror) {
+        const target = document.querySelector(mirror);
+        const source = form.querySelector('[name="title"]');
+        if (target && source) target.textContent = source.value;
+      }
+    } catch (err) {
+      note(form, "Not saved — " + err.message, true);
+      dirty.add(form);
+    } finally {
+      delete form.dataset.busy;
+      if (form.dataset.again) {
+        delete form.dataset.again;
+        save(form);
+      }
+    }
+  }
+
+  for (const form of forms) {
+    let timer = 0;
+    const flush = () => {
+      clearTimeout(timer);
+      timer = 0;
+      save(form);
+    };
+
+    form.addEventListener("input", () => {
+      dirty.add(form);
+      note(form, "…");
+      clearTimeout(timer);
+      timer = setTimeout(flush, DELAY);
+    });
+
+    /* A control with no second state to type into saves as soon as it is chosen; the debounce
+       would only add a wait to something that is already finished. */
+    form.addEventListener("change", (e) => {
+      if (e.target.matches('input[type="radio"], input[type="checkbox"], select')) flush();
+    });
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      flush();
+    });
+
+    /* Enter in a text field is the same intent as the button beside it, without the reload the
+       native submit would cost. A textarea keeps its own newlines. */
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") {
+        e.preventDefault();
+        flush();
+      }
+    });
+  }
+
+  addEventListener("pagehide", () => {
+    for (const form of dirty) {
+      navigator.sendBeacon(form.action, new FormData(form));
+    }
+  });
+})();
