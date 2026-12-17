@@ -69,11 +69,14 @@
 
 <section class="card">
   <h2>Entities ({{ entities|length }})</h2>
-  <p class="muted tiny">Only two things remove an entry: its own delete button, and a tick on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>. A refresh never does.</p>
+  <p class="muted tiny">Only two things remove an entry: its own delete button, and a tick on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>. A refresh never does. The marker is the entry's importance — <code>always</code> is pinned into every turn, <code>low</code> is the first to fall off when the world outgrows the context budget.</p>
   <table>
   {% for e in entities %}
     <tr>
-      <td class="muted">{{ e.kind }}</td>
+      <td class="muted">
+        {{ e.kind }}
+        {% if e.importance and e.importance != 'normal' %} · <strong>{{ e.importance }}</strong>{% endif %}
+      </td>
       <td>
         {% if e.kind == 'npc' %}
           <span class="swatch" style="--who: {{ e.color or colors.get(e.name|lower) or 'var(--accent)' }}"></span>

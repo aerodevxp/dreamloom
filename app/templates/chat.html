@@ -172,6 +172,18 @@
   </section>
 
   <section class="drawer-block">
+    <h3>Reply length</h3>
+    {% set want = scene.reply_paragraphs or 2 %}
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/length" class="grid">
+      <label class="inline"><input type="radio" name="paragraphs" value="2"{% if want == 2 %} checked{% endif %}> Short — 2 paragraphs</label>
+      <label class="inline"><input type="radio" name="paragraphs" value="4"{% if want == 4 %} checked{% endif %}> Medium — 4 paragraphs</label>
+      <label class="inline"><input type="radio" name="paragraphs" value="6"{% if want == 6 %} checked{% endif %}> Long — 6 paragraphs</label>
+      <button class="ghost">Set</button>
+    </form>
+    <p class="muted tiny">Short is the default because a long turn invents detail that later turns then have to honour. The next scene inherits whatever this one is set to.</p>
+  </section>
+
+  <section class="drawer-block">
     <h3>Timeframe</h3>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/when" class="when-row">
       <input name="when" value="{{ scene.when_at }}" required placeholder="When does this happen?" aria-label="Scene timeframe" autocomplete="off">
@@ -295,6 +307,7 @@
     {% for e in entities %}
       <li class="entity-row">
         <a href="/worlds/{{ world.id }}/entities/{{ e.id }}"><span class="muted">{{ e.kind }}</span> <strong>{{ e.name }}</strong></a>
+        {% if e.importance and e.importance != 'normal' %}<span class="muted tiny">importance: {{ e.importance }}</span>{% endif %}
         {% if e.look %}<span class="muted tiny">{{ e.look|truncate(70) }}</span>{% endif %}
       </li>
     {% endfor %}

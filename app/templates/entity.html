@@ -24,6 +24,20 @@
   <label>Name<input name="name" value="{{ entity.name if entity else '' }}" required autocomplete="off"></label>
   <label>Keywords<input name="keywords" value="{{ entity.keywords if entity else '' }}"
                         placeholder="comma, separated, alias, terms"></label>
+  <label>Importance
+    <select name="importance">
+      {% set held = (entity.importance if entity else '') or 'normal' %}
+      {% for level in importances %}
+        <option value="{{ level }}"{% if level == held %} selected{% endif %}>{{ level }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <p class="muted tiny">
+    <strong>always</strong> is pinned into every turn in full and outranks the transcript;
+    <strong>high</strong> and <strong>normal</strong> compete for the context budget by rank;
+    <strong>low</strong> is the first thing to fall off when the world gets big. Raise the
+    people, places and rules the scene must not contradict.
+  </p>
 
   {% for f in spec %}
     <label>{{ f.label }}

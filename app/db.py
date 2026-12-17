@@ -19,6 +19,12 @@ DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
 
 KINDS = ["location", "faction", "npc", "item", "lore", "rule"]
 
+# How much an entry matters to every turn. `always` is pinned into the prompt in full and
+# outranks the transcript; the rest are ranked against each other so the budget is spent on
+# what matters most. Anything unrecognised reads as `normal`.
+IMPORTANCE = ("always", "high", "normal", "low")
+IMPORTANCE_RANK = {"always": 0, "high": 1, "normal": 2, "low": 3}
+
 # Title of the timeline a world is created with. "Opening" read like a scene name — and it
 # was the first scene's name too, so the timeline and its only scene were both "Opening".
 FIRST_TIMELINE = "Timeline1"
@@ -108,6 +114,7 @@ CREATE TABLE IF NOT EXISTS scene (
     brief TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL DEFAULT 'narrator',
     player TEXT NOT NULL DEFAULT '',
+    reply_paragraphs INTEGER NOT NULL DEFAULT 2,
     when_at TEXT NOT NULL DEFAULT '',
     opened_at TEXT NOT NULL DEFAULT '',
     location TEXT NOT NULL DEFAULT '',
@@ -146,6 +153,7 @@ CREATE TABLE IF NOT EXISTS entity (
     kind TEXT NOT NULL DEFAULT 'lore',
     name TEXT NOT NULL,
     keywords TEXT NOT NULL DEFAULT '',
+    importance TEXT NOT NULL DEFAULT 'normal',
     {ENTITY_COLS},
     color TEXT NOT NULL DEFAULT ''
 );
@@ -222,6 +230,23 @@ def normalize_kind(kind):
 def normalize_mode(mode):
     mode = (mode or "").strip().lower()
     return mode if mode in MODES else "narrator"
+
+
+def normalize_importance(value):
+    value = (value or "").strip().lower()
+    return value if value in IMPORTANCE else "normal"
+
+
+def rank_importance(value):
+    return IMPORTANCE_RANK.get(normalize_importance(value), 2)
+
+
+def normalize_paragraphs(value):
+    try:
+        want = int(value)
+    except (TypeError, ValueError):
+        want = 2
+    return max(2, min(12, want))
 
 
 def is_title_method(value):
@@ -535,12 +560,14 @@ def init_db():
         _ensure_column(conn, "timeline", "state_at", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "scene", "summary", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "scene", "brief", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "scene", "reply_paragraphs", "INTEGER NOT NULL DEFAULT 2")
         _ensure_column(conn, "message", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "timeline_id", "INTEGER")
         _ensure_column(conn, "job", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "message_id", "INTEGER")
         _ensure_column(conn, "job", "entity_id", "INTEGER")
         _ensure_column(conn, "entity", "color", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "entity", "importance", "TEXT NOT NULL DEFAULT 'normal'")
         _ensure_column(conn, "scene", "agenda_ai", "INTEGER NOT NULL DEFAULT 0")
 
         # The typed entity columns. Every one is additive and defaulted to '', so an older row
@@ -685,6 +712,17 @@ def entities(conn, world_id):
     )
 
 
+def ranked_entities(conn, world_id):
+    """Every entry, most important first, for a prompt that spends a budget.
+
+    Ties fall back to kind and name so the same world assembles the same way twice; an
+    unstable order would make the prompt flicker and any caching pointless.
+    """
+    found = entities(conn, world_id)
+    found.sort(key=lambda e: (rank_importance(e.get("importance")), e["kind"], e["name"]))
+    return found
+
+
 def cast(conn, world_id):
     return cast_of(
         rows(
@@ -734,16 +772,18 @@ def search(conn, world_id, like, limit=8):
     )
 
 
-def add_entity(conn, world_id, kind, name, keywords="", values=None, color=None):
+def add_entity(conn, world_id, kind, name, keywords="", values=None, color=None,
+               importance="normal"):
     values = values or {}
     kind = normalize_kind(kind)
     table = fields.keys(kind)
-    columns = ["world_id", "kind", "name", "keywords"] + table + ["color"]
+    columns = ["world_id", "kind", "name", "keywords", "importance"] + table + ["color"]
     params = [
         world_id,
         kind,
         name,
         keywords or "",
+        normalize_importance(importance),
         *[str(values.get(key) or "").strip() for key in table],
         color if color is not None else next_color(conn, world_id),
     ]
@@ -765,13 +805,15 @@ def add_entities(conn, world_id, entries):
         values = entry.get("values") or {}
         columns = fields.keys(kind)
         cur = conn.execute(
-            f"INSERT INTO entity (world_id, kind, name, keywords, {', '.join(columns)}, color) "
-            f"VALUES (?, ?, ?, ?, {', '.join('?' for _ in columns)}, ?)",
+            f"INSERT INTO entity (world_id, kind, name, keywords, importance, "
+            f"{', '.join(columns)}, color) "
+            f"VALUES (?, ?, ?, ?, ?, {', '.join('?' for _ in columns)}, ?)",
             (
                 world_id,
                 kind,
                 entry.get("name") or "",
                 entry.get("keywords") or "",
+                normalize_importance(entry.get("importance")),
                 *[str(values.get(key) or "").strip() for key in columns],
                 color,
             ),
@@ -780,7 +822,7 @@ def add_entities(conn, world_id, entries):
     return ids
 
 
-def update_entity(conn, entity_id, values, keywords, color=None):
+def update_entity(conn, entity_id, values, keywords, color=None, importance=None):
     """Rewrite an entity against the *current* kind's columns.
 
     `values` may carry a `kind`; when it does, the row is relabelled and rewritten against the
@@ -796,8 +838,18 @@ def update_entity(conn, entity_id, values, keywords, color=None):
     if color is not None:
         assignments.append("color = ?")
         params.append(color)
+    if importance is not None:
+        assignments.append("importance = ?")
+        params.append(normalize_importance(importance))
     params.append(entity_id)
     conn.execute(f"UPDATE entity SET {', '.join(assignments)} WHERE id = ?", params)
+
+
+def set_importance(conn, entity_id, importance):
+    conn.execute(
+        "UPDATE entity SET importance = ? WHERE id = ?",
+        (normalize_importance(importance), entity_id),
+    )
 
 
 def recolor(conn, world_id, entity_id, color):
@@ -894,6 +946,12 @@ def set_scene_when(conn, scene_id, when_at, stamp=True):
 
 def set_scene_brief(conn, scene_id, brief):
     conn.execute("UPDATE scene SET brief = ? WHERE id = ?", (str(brief or "").strip(), scene_id))
+
+
+def set_scene_length(conn, scene_id, paragraphs):
+    wire = normalize_paragraphs(paragraphs)
+    conn.execute("UPDATE scene SET reply_paragraphs = ? WHERE id = ?", (wire, scene_id))
+    return wire
 
 
 def turns_since_state(conn, scene_id, state_at):
@@ -1077,7 +1135,7 @@ def latest_scene(conn, timeline_id):
 
 def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None, when_at=None,
               brief=None, location=None, time=None, agenda=None, opened_at=None, agenda_ai=None,
-              preset_id=None):
+              preset_id=None, reply_paragraphs=None):
     position = conn.execute(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM scene WHERE timeline_id = ?", (timeline_id,)
     ).fetchone()[0]
@@ -1085,7 +1143,7 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
     missing = (
         mode is None or player is None or when_at is None or brief is None
         or location is None or time is None or agenda is None or opened_at is None
-        or agenda_ai is None or preset_id is None
+        or agenda_ai is None or preset_id is None or reply_paragraphs is None
     )
     if missing:
         previous = current_scene(conn, timeline_id)
@@ -1112,6 +1170,8 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
                 agenda_ai = int(timeline.get("agenda_ai") or 0)
             if preset_id is None:
                 preset_id = timeline.get("preset_id")
+            if reply_paragraphs is None:
+                reply_paragraphs = 2
         else:
             if mode is None:
                 mode = previous["mode"]
@@ -1133,6 +1193,8 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
                 agenda_ai = int(previous["agenda_ai"] or 0)
             if preset_id is None:
                 preset_id = previous.get("preset_id")
+            if reply_paragraphs is None:
+                reply_paragraphs = previous.get("reply_paragraphs") or 2
 
     if not (when_at or "").strip():
         when_at = date.today().isoformat()
@@ -1145,11 +1207,12 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
         when_at = day_of(opened_at)
 
     cur = conn.execute(
-        "INSERT INTO scene (timeline_id, position, title, summary, brief, mode, player, when_at, "
-        "opened_at, location, time, agenda, agenda_ai, preset_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO scene (timeline_id, position, title, summary, brief, mode, player, "
+        "reply_paragraphs, when_at, opened_at, location, time, agenda, agenda_ai, preset_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (timeline_id, position, clean_title(title, f"Scene {position + 1}"), summary,
-         brief or "", normalize_mode(mode), player or "", when_at.strip(), opened_at.strip(),
+         brief or "", normalize_mode(mode), player or "",
+         normalize_paragraphs(reply_paragraphs), when_at.strip(), opened_at.strip(),
          str(location or "").strip(), str(time or "").strip(), str(agenda or "").strip(),
          1 if agenda_ai else 0, preset_id),
     )
@@ -1233,6 +1296,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
             earlier["mode"], earlier["player"], earlier["when_at"],
             earlier.get("brief") or "", earlier["location"], earlier["time"], earlier["agenda"],
             earlier["opened_at"], earlier["agenda_ai"], earlier.get("preset_id"),
+            earlier.get("reply_paragraphs"),
         )
         conn.execute(
             "INSERT INTO message (scene_id, role, content, created) "
@@ -1244,6 +1308,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
         conn, new_timeline, scene["title"], scene["summary"], scene["mode"], scene["player"],
         scene["when_at"], scene.get("brief") or "", scene["location"], scene["time"],
         scene["agenda"], scene["opened_at"], scene["agenda_ai"], scene.get("preset_id"),
+        scene.get("reply_paragraphs"),
     )
     conn.execute(
         "INSERT INTO message (scene_id, role, content, created) "
@@ -1278,6 +1343,7 @@ def branch_timeline(conn, world_id, timeline):
             conn, new_id, scene["title"], scene["summary"], scene["mode"], scene["player"],
             scene["when_at"], scene.get("brief") or "", scene["location"], scene["time"],
             scene["agenda"], scene["opened_at"], scene["agenda_ai"], scene.get("preset_id"),
+            scene.get("reply_paragraphs"),
         )
         conn.execute(
             "INSERT INTO message (scene_id, role, content, created) "

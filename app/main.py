@@ -1015,6 +1015,11 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     """Stream a reply. The preset is resolved here, inside the job, so a selector change
     between the POST and the turn is honoured.
 
+    The world's entries are loaded ranked by importance and handed to the assembler, which
+    spends the context budget on them before it spends a character on history: the pinned
+    entries always make it, the low-importance tail is what gives way, and the transcript only
+    gets what is left.
+
     Cancelling is checked in the stream callback rather than polled: the job id sits in
     `_cancel`, and the next chunk raises so the connection to the model unwinds instead of
     running to completion. Whatever prose arrived is kept — a stopped turn is a short reply,
@@ -1032,6 +1037,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             scenes = db.scenes(conn, timeline_id)
             cast = db.cast(conn, world_id)
             cast_rows = db.cast_entities(conn, world_id)
+            entries = db.ranked_entities(conn, world_id)
             preset, _scope = presets.resolve(conn, world, timeline, scene)
             sections = presets.sections(conn, preset["id"]) if preset else presets.builtin_sections()
             extras = presets.effective_extras(conn, world_id, timeline_id, scene_id)
@@ -1045,6 +1051,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             messages = assemble(
                 world, timeline, scenes, scene, sections, history, cast,
                 turns_since_state=since_state, extras=extras, cast_rows=cast_rows,
+                entries=entries,
             )
             message_id = db.add_message(conn, scene_id, "assistant")
 
@@ -1592,6 +1599,7 @@ async def import_commit(request: Request, world_id: int, job_id: int = Form(0)):
                 "kind": kind,
                 "name": name,
                 "keywords": (form.get(f"keywords_{i}") or "").strip(),
+                "importance": form.get(f"importance_{i}") or "normal",
                 "values": values,
             })
         written = set(db.add_entities(conn, world_id, entries)) if entries else set()
@@ -1724,8 +1732,20 @@ async def crunch_commit(request: Request, world_id: int):
                 keep = 0
             if keep not in ids:
                 keep = ids[0]
+
+            # Importance rides the merge: a group holding anything pinned stays pinned, so
+            # tidying a world can never quietly demote the facts it depends on.
+            held = conn.execute(
+                f"SELECT importance FROM entity WHERE id IN ({','.join('?' * len(ids))})",
+                ids,
+            ).fetchall()
+            best = min((db.rank_importance(r["importance"]) for r in held), default=2)
+
             if crunch.apply(conn, keep, ids, mode):
                 merged += 1
+                survivor = db.entity(conn, keep)
+                if survivor and db.rank_importance(survivor["importance"]) > best:
+                    db.set_importance(conn, keep, db.IMPORTANCE[best])
 
         dead_ids = [int(x) for x in form.getlist("dead") if str(x).strip().isdigit()]
         if dead_ids:
@@ -1755,6 +1775,7 @@ def entity_new(request: Request, world_id: int, kind: str = "npc"):
         kind=kind,
         spec=fields.labels_for(kind),
         kinds=KINDS,
+        importances=db.IMPORTANCE,
         error=None,
         saved=False,
         split=None,
@@ -1775,6 +1796,7 @@ def entity_edit(request: Request, world_id: int, entity_id: int, saved: int = 0)
         kind=entity["kind"],
         spec=fields.labels_for(entity["kind"]),
         kinds=KINDS,
+        importances=db.IMPORTANCE,
         error=None,
         saved=saved,
         split=split,
@@ -1788,6 +1810,7 @@ async def add_entity(
     kind: str = Form("npc"),
     name: str = Form(""),
     keywords: str = Form(""),
+    importance: str = Form("normal"),
 ):
     kind = db.normalize_kind(kind)
     form = await request.form()
@@ -1805,11 +1828,14 @@ async def add_entity(
                 kind=kind,
                 spec=fields.labels_for(kind),
                 kinds=KINDS,
+                importances=db.IMPORTANCE,
                 error="A name is required.",
                 saved=False,
                 split=None,
             )
-        entity_id = db.add_entity(conn, world_id, kind, name, keywords.strip(), values)
+        entity_id = db.add_entity(
+            conn, world_id, kind, name, keywords.strip(), values, importance=importance
+        )
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}", status_code=303)
 
 
@@ -1820,6 +1846,7 @@ async def update_entity(
     entity_id: int,
     kind: str = Form("npc"),
     keywords: str = Form(""),
+    importance: str = Form("normal"),
 ):
     """Save an entry. The kind may change, so the row is rewritten against the *new* kind's
     columns and anything the old kind had that the new one does not is left in place."""
@@ -1830,7 +1857,7 @@ async def update_entity(
     with db.session() as conn:
         world_or_404(conn, world_id)
         entity_or_404(conn, world_id, entity_id)
-        db.update_entity(conn, entity_id, values, keywords.strip())
+        db.update_entity(conn, entity_id, values, keywords.strip(), importance=importance)
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}?saved=1", status_code=303)
 
 
@@ -2415,6 +2442,19 @@ def update_mode(
             f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
         )
     return JSONResponse(payload)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/length")
+def update_length(
+    world_id: int, timeline_id: int, scene_id: int, paragraphs: str = Form("2")
+):
+    """Set how many paragraphs a reply may run to. It travels to the next scene."""
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        db.set_scene_length(conn, scene["id"], paragraphs)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
+    )
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/when")

@@ -7,6 +7,10 @@ from . import fields, settings
 LIMIT = 40
 SUMMARY_CHARS = 400
 
+CONTEXT_BUDGET_CHARS = 24000
+HISTORY_BUDGET_CHARS = 9000
+ENTRY_TRUNC = 240
+
 STATE_DUE = 2
 STATE_EVERY = 3
 
@@ -65,10 +69,29 @@ BRIEF_FALLBACKS = [
 ]
 
 
+def _number(key, fallback, low, high):
+    """Read a numeric setting without assuming the key exists in the settings spec.
+
+    `settings.value` returns an empty string for a key nobody declared, and the spec is a
+    different file — so a new budget key works the moment it is read here, and still falls
+    back to the constant if it is ever missing or junk.
+    """
+    try:
+        raw = settings.value(key)
+    except Exception:
+        return fallback
+    try:
+        return max(low, min(high, int(str(raw).strip())))
+    except (TypeError, ValueError):
+        return fallback
+
+
 def refresh():
-    global LIMIT, SUMMARY_CHARS
-    LIMIT = settings.number("CONTEXT_MESSAGES", 1, 500)
-    SUMMARY_CHARS = settings.number("SCENE_SUMMARY_CHARS", 80, 4000)
+    global LIMIT, SUMMARY_CHARS, CONTEXT_BUDGET_CHARS, HISTORY_BUDGET_CHARS
+    LIMIT = _number("CONTEXT_MESSAGES", 40, 1, 500)
+    SUMMARY_CHARS = _number("SCENE_SUMMARY_CHARS", 400, 80, 4000)
+    CONTEXT_BUDGET_CHARS = _number("CONTEXT_BUDGET_CHARS", 24000, 2000, 400000)
+    HISTORY_BUDGET_CHARS = _number("HISTORY_BUDGET_CHARS", 9000, 1000, 200000)
 
 
 def normalize_mode(mode):
@@ -136,6 +159,34 @@ def point_of_view(scene):
         who = (scene.get("player") or "").strip() or "their character"
         directive = directive.replace("{who}", who)
     return directive
+
+
+LENGTHS = {
+    2: "two paragraphs at most — a few sentences each",
+    4: "four paragraphs at most",
+    6: "six paragraphs at most",
+}
+
+
+def length_directive(scene):
+    """The ceiling on a reply, and the reasons long replies hurt.
+
+    Short is the default because a long turn fills the transcript with invented detail that
+    the next turn then has to obey, and it reads past the entries it was handed. The
+    instruction is a ceiling, not a target: stopping early is always allowed.
+    """
+    try:
+        want = int(scene.get("reply_paragraphs") or 2)
+    except (TypeError, ValueError):
+        want = 2
+    limit = LENGTHS.get(want, LENGTHS[6] if want > 6 else LENGTHS[4])
+    return (
+        f"Reply length: {limit}. This is a ceiling, not a target — stop at the end of the idea "
+        "and leave the player something to answer. One movement of narration and one run of "
+        "speech usually covers a turn. Do not summarise the scene back, do not restate what the "
+        "entries already say, and do not invent new background to fill the space: spend the "
+        "words on what actually changes."
+    )
 
 
 def when_directive(scene):
@@ -266,6 +317,52 @@ def cast_block(cast_rows):
     return "The cast:\n\n" + "\n\n".join(blocks)
 
 
+ENTRY_INTRO = (
+    "World entries. These are the facts this scene must obey. `[always]` entries outrank the "
+    "transcript: if a turn of prose ever disagrees with one, the entry is right and the prose "
+    "is the thing to correct. Do not re-explain them to the reader — use them, and let them "
+    "stay consistent.\n\n"
+)
+
+
+def entries_block(rows, budget):
+    """As much of the world's bible as the budget allows, most important first.
+
+    `always` entries go in whole and are never dropped, even when they overrun the budget — a
+    world whose pinned facts were quietly dropped is exactly the world that gets contradicted.
+    Everything else is ranked, rendered compact, truncated hard once room runs low, and finally
+    skipped. Returns the block and the budget left for history.
+
+    Duplicated against the cast block on purpose: that one carries look and personality for the
+    people on stage, this one carries what they know and hide.
+    """
+    if not rows or budget <= 0:
+        return "", budget
+
+    lines = []
+    for row in rows:
+        always = (row.get("importance") or "").lower() == "always"
+        body = fields.render(row, fields.prompt_keys(row["kind"]))
+        if not always and len(body) > ENTRY_TRUNC:
+            body = body[:ENTRY_TRUNC].rstrip() + "…"
+        head = f"[always] {row['name']} ({row['kind']})" if always else f"{row['name']} ({row['kind']})"
+        if row.get("keywords"):
+            head += f" — also: {row['keywords']}"
+        chunk = f"{head}\n{body}" if body else head
+
+        if len(chunk) + 2 > budget:
+            if not always:
+                continue
+            chunk = chunk[:max(160, budget - 2)].rstrip() + "…"
+
+        lines.append(chunk)
+        budget -= len(chunk) + 2
+
+    if not lines:
+        return "", budget
+    return ENTRY_INTRO + "\n\n".join(lines), budget
+
+
 def speaker_directive(cast, scene):
     names = [c.strip() for c in cast or () if c and c.strip()]
     if not names:
@@ -332,18 +429,47 @@ def story_blocks(scenes, current_id):
     return earlier, later
 
 
+def fit_history(history, budget):
+    """The newest turns that fit, trimmed from the oldest end.
+
+    The last message always survives — it is the turn being answered — and is cut to the
+    budget if it alone overruns, so a pasted wall of text cannot squeeze out the reply.
+    """
+    budget = max(200, budget)
+    kept = []
+    spent = 0
+    for m in reversed(history[-LIMIT:]):
+        content = m["content"] or ""
+        size = len(content) + 8
+        if kept and spent + size > budget:
+            break
+        if not kept and size > budget:
+            kept.append({"role": m["role"], "content": content[: budget - 20].rstrip() + "…"})
+            break
+        kept.append({"role": m["role"], "content": content})
+        spent += size
+    kept.reverse()
+    return kept
+
+
 def assemble(world, timeline, scenes, current, sections, history, cast=(),
-             turns_since_state=0, extras=(), cast_rows=()):
-    """Build the message list.
+             turns_since_state=0, extras=(), cast_rows=(), entries=()):
+    """Build the message list against a character budget.
+
+    The order is deliberate: the preset is the contract and is never trimmed, the world's
+    entries come next because they outrank old chatter, then the scene directives, the cast
+    and the tags. History gets whatever is left, newest first. When the entries are short
+    everything fits and the whole bible goes in; when they are long, the low-importance tail
+    is what gives way, not the pinned facts and not the last few turns.
 
     `sections` is the resolved preset's section list (or the built-in fallback); `extras` are
     the local additions from the world/timeline/scene chain, rendered after it. Both go
     through the same `render`, so a token works in either and an extra can never be a second
     kind of text.
 
-    The appended directives — point of view, timeframe, clock, brief, agenda, state cadence,
-    cast and tags — are not part of any preset. They survive a preset, a raw override and a
-    deleted section, because they are the contract rather than the house style.
+    The appended directives — point of view, length, timeframe, clock, brief, agenda, state
+    cadence, cast and tags — are not part of any preset. They survive a preset, a raw override
+    and a deleted section, because they are the contract rather than the house style.
     """
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
@@ -358,6 +484,7 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
         system = "\n\n".join(p for p in parts if p.strip())
 
     extra_parts = [point_of_view(current or {})]
+    extra_parts.append(length_directive(current or {}))
     extra_parts.append(when_directive(current or {}))
     extra_parts.append(clock_directive(current or {}))
     brief = brief_directive(current or {})
@@ -379,9 +506,13 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     if after and after not in system:
         extra_parts.append(after)
 
-    system = "\n\n".join([system] + extra_parts) if system.strip() else "\n\n".join(extra_parts)
+    tail = "\n\n".join(extra_parts)
+    budget = CONTEXT_BUDGET_CHARS - len(system) - len(tail)
+    entry_text, budget = entries_block(entries, budget)
 
-    messages = [{"role": "system", "content": system}]
-    for m in history[-LIMIT:]:
+    head = "\n\n".join(p for p in [system, entry_text, tail] if p.strip())
+    messages = [{"role": "system", "content": head}]
+
+    for m in fit_history(history, min(budget, HISTORY_BUDGET_CHARS)):
         messages.append({"role": m["role"], "content": m["content"]})
     return messages
