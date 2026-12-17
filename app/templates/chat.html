@@ -69,18 +69,33 @@
           <input type="hidden" name="message_id" value="{{ m.id }}">
           <input type="hidden" name="resume" value="1">
           <input type="hidden" name="keep" value="1">
-          <button class="link" title="Keep this message, delete everything after it, then regenerate">⟲ retry from here</button>
+          <button class="link" title="Retry from here — keep this message, drop what follows it, and generate again" aria-label="Retry from here">⟲</button>
         </form>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind"
+              onsubmit="return confirm('Cut to here? This message and everything after it will be deleted.')">
           <input type="hidden" name="message_id" value="{{ m.id }}">
           <input type="hidden" name="resume" value="0">
           <input type="hidden" name="keep" value="0">
-          <button class="link" title="Delete this message and everything after it">✂ cut to here</button>
+          <button class="link" title="Cut to here — delete this message and everything after it" aria-label="Cut to here">✂</button>
         </form>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/delete"
+              onsubmit="return confirm('Delete just this message? Everything else stays put.')">
+          <button class="link" title="Delete just this message" aria-label="Delete this message">✕</button>
+        </form>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch"
+              onsubmit="return confirm('Branch a new timeline from here? Everything up to this message is copied into a separate arc, and this one is left as it is.')">
           <input type="hidden" name="message_id" value="{{ m.id }}">
-          <button class="link" title="Fork a new timeline here">⑃ branch timeline here</button>
+          <button class="link" title="Branch a new timeline from this message" aria-label="Branch a new timeline from here">⑃</button>
         </form>
+        <details class="msg-edit">
+          <summary title="Edit this message" aria-label="Edit this message">✎</summary>
+          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/edit">
+            <textarea name="content" rows="6" required aria-label="Message text">{{ m.content }}</textarea>
+            <div class="inline">
+              <button class="ghost">Save</button>
+            </div>
+          </form>
+        </details>
       </div>
       {% endif %}
     </div>
@@ -281,7 +296,8 @@
     <h3>Scene</h3>
     <div class="grid">
       {% if not pending %}
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch"
+            onsubmit="return confirm('Branch this whole scene into a new timeline? Every message is copied into a separate arc, and this scene is left as it is.')">
         <input type="hidden" name="message_id" value="0">
         <button class="link">⑃ branch this whole scene into a new timeline</button>
       </form>

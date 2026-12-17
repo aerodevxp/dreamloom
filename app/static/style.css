@@ -1031,16 +1031,55 @@ body.sheet-open { overflow: hidden; }
 .msg.assistant { background: rgba(24, 17, 42, 0.55); }
 .msg-tools {
   display: flex;
-  gap: 0.9rem;
+  flex-wrap: wrap;
+  gap: 0.85rem;
   margin-top: 0.55rem;
-  font-size: 0.78rem;
+  font-size: 0.92rem;
   opacity: 0;
   transition: opacity 0.2s ease;
 }
 .msg:hover .msg-tools, .msg:focus-within .msg-tools { opacity: 1; }
+/* The tools are glyphs, not words. The row sits under every beat, so a label per action turns
+   into a second line of chrome under the shortest message; each one states its meaning in
+   `title` and `aria-label` instead. The box is a tap target in its own right. */
+.msg-tools .link,
+.msg-edit > summary {
+  display: grid;
+  place-items: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  font-size: 0.95rem;
+  line-height: 1;
+}
 .msg-tools form { margin: 0; }
 .msg-tools button.link { color: var(--muted); }
 .msg-tools button.link:hover { color: var(--accent); }
+/* A touch screen has no hover to reveal the row with, so there it is simply always there. */
+@media (hover: none) {
+  .msg-tools { opacity: 1; }
+}
+
+/* Editing in place. The disclosure rides in the same row as the other tools and, opened,
+   takes a whole line so the box gets the beat's own width rather than a sliver of it. */
+.msg-edit { flex: none; }
+.msg-edit > summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+  user-select: none;
+  transition: color 0.2s ease;
+}
+.msg-edit > summary::-webkit-details-marker { display: none; }
+.msg-edit > summary:hover, .msg-edit[open] > summary { color: var(--accent); }
+.msg-edit[open] { flex-basis: 100%; }
+.msg-edit form { display: grid; gap: 0.5rem; margin-top: 0.6rem; }
+.msg-edit textarea {
+  font-family: var(--font-chat);
+  font-size: 0.95rem;
+  line-height: 1.6;
+  background: rgba(6, 3, 12, 0.7);
+}
+.msg-edit .inline { gap: 0.5rem; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); }
 .ok { color: #9fe3b8; }

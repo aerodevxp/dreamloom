@@ -311,6 +311,17 @@ def scene_or_404(conn, timeline_id, scene_id):
     return scene
 
 
+def message_or_404(conn, scene_id, message_id):
+    message = db.one(
+        conn.execute(
+            "SELECT * FROM message WHERE id = ? AND scene_id = ?", (message_id, scene_id)
+        )
+    )
+    if not message:
+        raise HTTPException(404)
+    return message
+
+
 def entity_or_404(conn, world_id, entity_id):
     entity = db.one(
         conn.execute(
@@ -2665,6 +2676,53 @@ def post_message(
         scene_url(world_id, timeline_id, scene_id, resume_chat(world_id, timeline_id, scene_id)),
         status_code=303,
     )
+
+
+@app.post(
+    "/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/messages/{message_id}/edit"
+)
+def edit_message(
+    world_id: int,
+    timeline_id: int,
+    scene_id: int,
+    message_id: int,
+    content: str = Form(""),
+):
+    """Rewrite one message in place.
+
+    Only the text changes — the row keeps its id, its role and its place, so nothing else in
+    the transcript shifts. An assistant reply is normalised on the way in for the same reason
+    `run_chat` normalises one on the way out: an edit that strips the opening `[narrator]`
+    should not leave a beat with no speaker.
+
+    A blank box keeps whatever is already stored rather than writing an empty beat, because an
+    empty message renders as a blank bubble with nothing to click.
+    """
+    text = content.replace("\r\n", "\n").strip()
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        message = message_or_404(conn, scene_id, message_id)
+        if text:
+            if message["role"] == "assistant":
+                text = speech.normalize_reply(text, db.cast(conn, world_id))
+            conn.execute("UPDATE message SET content = ? WHERE id = ?", (text, message_id))
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/messages/{message_id}/delete")
+def delete_message(world_id: int, timeline_id: int, scene_id: int, message_id: int):
+    """Drop one message and leave the rest of the transcript exactly where it is.
+
+    This is the narrow counterpart to *cut to here*, which takes the tail with it. Only the
+    scene's own summary is cleared, because it was written about a transcript that has just
+    changed under it and the next finished turn writes a fresh one.
+    """
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        message_or_404(conn, scene_id, message_id)
+        conn.execute("DELETE FROM message WHERE id = ?", (message_id,))
+        db.set_summary(conn, scene_id, "")
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/rewind")
