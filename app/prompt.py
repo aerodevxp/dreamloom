@@ -542,13 +542,20 @@ def speaker_directive(cast, scene, free_turn=True):
     is always allowed, so the safe move is never the wrong one. Narration is the mirror case
     and is told to stay under a single tag, or the model starts re-tagging description instead.
 
+    Two near-misses are named outright, because both are what an untagged reply gets *wrong*
+    rather than merely unfinished. A bare quote sitting straight after somebody else's beat has
+    no owner at all, and a name that has just been described staying quiet is the most
+    convincing wrong answer there is — `Raph said nothing.` puts a speech verb flush against the
+    next quote and Raph is precisely not the one talking.
+
     The played character is *not* excluded. Holding them back entirely read as them leaving the
     scene: the model would open on a beat for them, remember the rule, and retreat into
     scenery. So they are allowed, with the constraint that the line must be new — and on a free
     turn they are openly the model's, because otherwise nobody moves.
 
     `speech.normalize_reply` repairs what still slips through on the way in, so this paragraph
-    is the first line of defence rather than the only one.
+    is the first line of defence rather than the only one — and the 🎙 control on each reply is
+    the third, for what both of them get wrong.
     """
     names = [c.strip() for c in cast or () if c and c.strip()]
     if not names:
@@ -575,6 +582,13 @@ def speaker_directive(cast, scene, free_turn=True):
         "Even then a second tag on the next line is never wrong, so re-tag rather than assume. "
         "A continuous run of narration is the mirror case: it stays under one [narrator] tag, "
         "with no re-tagging between sentences.\n"
+        "Mind the two ways this goes wrong. A bare quote sitting directly after another "
+        "character's beat has no owner until you give it one, so when two of them trade lines "
+        "with nothing in between, tag each line. And a person the prose has just described "
+        "staying quiet is not the speaker — “Raph said nothing.” does not make the next quote "
+        "his, so if a beat names somebody who does not speak in it, say in the next beat who "
+        "does. Keep a character's own action inside their own beat too: narration wedged "
+        "between two lines is where a name gets glued to the wrong mouth.\n"
         "Never put a tag mid-line, never nest tags, and never tag anyone outside this list: "
         f"{', '.join(names)}.\n\n"
         "Before you move on from a beat, check each quote in it: is the name in the tag, or in "

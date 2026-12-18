@@ -1005,9 +1005,14 @@ body.sheet-open { overflow: hidden; }
    the lines. It is set on the body run rather than on the page so the chrome keeps its own
    compact sans, and the letter and word spacing are opened a touch because the whole point is
    a line that is easy to stay on. A beat with a `--font` of its own overrides the family and
-   nothing else, so the size and the leading still hold. */
+   nothing else, so the size and the leading still hold.
+
+   `overflow-wrap` applies here rather than only to marked-up beats: a fallback face can be
+   much wider than the stack's first choice, and one long token must not widen the column on
+   the way down. */
 .msg-body {
   white-space: pre-wrap;
+  overflow-wrap: break-word;
   font-family: var(--font, var(--font-chat));
   font-size: 1.04rem;
   line-height: 1.7;
@@ -1058,7 +1063,8 @@ body.sheet-open { overflow: hidden; }
    into a second line of chrome under the shortest message; each one states its meaning in
    `title` and `aria-label` instead. The box is a tap target in its own right. */
 .msg-tools .link,
-.msg-edit > summary {
+.msg-edit > summary,
+.msg-speaker > summary {
   display: grid;
   place-items: center;
   min-width: 1.5rem;
@@ -1095,6 +1101,38 @@ body.sheet-open { overflow: hidden; }
   background: rgba(6, 3, 12, 0.7);
 }
 .msg-edit .inline { gap: 0.5rem; }
+
+/* Retagging who says what. Same disclosure shape as the editor and the same full-width rule
+   once open, because the list is a select per beat and needs the column.
+
+   Attribution by prose is a guess and the guess is written into the transcript, so the wrong
+   one compounds: the model reads it back and continues it. This is the one-click way out, and
+   because it rewrites the tags rather than just the paint, it holds. Each row is a beat in
+   render order with the cast as its options, so the labels line up with the beats directly
+   above them. A tool block is shown as a row with no select — there is nobody to name. */
+.msg-speaker { flex: none; }
+.msg-speaker > summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+  user-select: none;
+  transition: color 0.2s ease;
+}
+.msg-speaker > summary::-webkit-details-marker { display: none; }
+.msg-speaker > summary:hover, .msg-speaker[open] > summary { color: var(--accent); }
+.msg-speaker[open] { flex-basis: 100%; }
+.msg-speaker form { display: grid; gap: 0.5rem; margin-top: 0.6rem; }
+.beat-pick {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--line);
+  color: var(--text);
+}
+.beat-pick:first-of-type { border-top: none; padding-top: 0; }
+.beat-pick > .muted { font-size: 0.76rem; }
+.beat-pick select { font-size: 0.85rem; }
+.beat-pick code { font-size: 0.85em; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); }
 .ok { color: #9fe3b8; }

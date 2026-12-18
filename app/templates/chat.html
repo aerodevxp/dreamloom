@@ -65,11 +65,14 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
        also carried on the row as `data-fb`, because a repainted turn has to put the same name
        plate back on a narrated quote that the server would have drawn. #}
     {% set fb = (m.speaker or scene.player) if m.role == 'user' else '' %}
+    {# Parsed once and kept: the same list renders the beats and fills the retagging form, so a
+       save can never act on a different set of beats than the one on screen. #}
+    {% set segs = m.content|speech(cast, fb) %}
     <div class="msg {{ m.role }}" data-mid="{{ m.id }}"{% if fb %} data-fb="{{ fb }}"{% endif %}>
       {% if pending and not failed and pending.message_id == m.id %}
         <p class="gen-placeholder">Generating…</p>
       {% endif %}
-      {% for seg in m.content|speech(cast, fb) %}
+      {% for seg in segs %}
         {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
         {% set voice = fonts.get(seg.name|lower) if seg.speaker == 'char' else '' %}
         {# A name plate is not optional in front of a speech run. A character beat wears their
@@ -108,6 +111,32 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
           <input type="hidden" name="message_id" value="{{ m.id }}">
           <button class="link" title="Branch a new timeline from this message" aria-label="Branch a new timeline from here">⑃</button>
         </form>
+        {% if segs %}
+        <details class="msg-speaker">
+          <summary title="Who says what — retag the beats in this message" aria-label="Who says what">🎙</summary>
+          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/speaker">
+            <input type="hidden" name="count" value="{{ segs|length }}">
+            <p class="muted tiny">Beat by beat, in order. The tags are written into the message, so a correction here is what the model reads back on every later turn. A tool block is left as it is.</p>
+            {% for seg in segs %}
+              <label class="beat-pick">
+                <span class="muted">Beat {{ loop.index }}</span>
+                {% if seg.speaker == 'state' %}
+                  <span class="muted tiny"><code>{{ seg.tag or 'tool block' }}</code> {{ seg.text|striptags|truncate(70) }}</span>
+                {% else %}
+                  <select name="speaker_{{ loop.index0 }}" aria-label="Speaker for beat {{ loop.index }}">
+                    <option value=""{% if seg.speaker == 'narrator' %} selected{% endif %}>narration</option>
+                    {% for n in cast %}
+                      <option value="{{ n }}"{% if seg.name and seg.name|lower == n|lower %} selected{% endif %}>{{ n }}</option>
+                    {% endfor %}
+                  </select>
+                  <span class="muted tiny">{{ seg.text|striptags|truncate(70) }}</span>
+                {% endif %}
+              </label>
+            {% endfor %}
+            <div class="inline"><button class="ghost">Save speakers</button></div>
+          </form>
+        </details>
+        {% endif %}
         <details class="msg-edit">
           <summary title="Edit this message" aria-label="Edit this message">✎</summary>
           <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/edit">

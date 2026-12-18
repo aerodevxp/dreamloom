@@ -27,7 +27,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-17-voice"
+BUILD = "2026-12-18-retag"
 
 KINDS = db.KINDS
 
@@ -2161,14 +2161,24 @@ async def update_entity(
     font: str = Form(""),
 ):
     """Save an entry. The kind may change, so the row is rewritten against the *new* kind's
-    columns and anything the old kind had that the new one does not is left in place."""
+    columns and anything the old kind had that the new one does not is left in place.
+
+    A rename is carried into the transcript here, inside the same transaction. Every stored
+    `[char:Old]`, every `[asleep:Old]`, every player turn stamped `Old` and every scene still
+    playing them resolve by name, and none of them used to follow the row. Left alone the beats
+    keep parsing — they render, attributed, under a name that no longer exists — so the damage
+    is quiet: the avatar 404s, the colour falls back, and the model reads a cast member it
+    cannot find. The case-only comparison means recasing a name still counts as a rename.
+    """
     kind = db.normalize_kind(kind)
     form = await request.form()
     values = fields.values_from(kind, form)
     values["kind"] = kind
     with db.session() as conn:
         world_or_404(conn, world_id)
-        entity_or_404(conn, world_id, entity_id)
+        entity = entity_or_404(conn, world_id, entity_id)
+        old_name = (entity["name"] or "").strip()
+        new_name = (values.get("name") or "").strip()
         db.update_entity(
             conn,
             entity_id,
@@ -2178,15 +2188,28 @@ async def update_entity(
             importance=importance,
             font=font,
         )
+        if old_name and new_name and old_name.casefold() != new_name.casefold():
+            touched = speech.rewrite_name(conn, world_id, old_name, new_name)
+            log.info("entity %s renamed %r -> %r, %d message(s) retagged",
+                     entity_id, old_name, new_name, touched)
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}?saved=1", status_code=303)
 
 
 @app.post("/worlds/{world_id}/entities/{entity_id}/delete")
 def delete_entity(world_id: int, entity_id: int):
+    """Drop the row and retire their tags.
+
+    The prose is not the row's to take with it: a deleted character still said what they said.
+    So their beats become `[narrator]` — the words stay, the name goes — and any scene still
+    playing them goes back to narrating rather than keeping a player no cast chip can light.
+    """
     with db.session() as conn:
         entity = entity_or_404(conn, world_id, entity_id)
         conn.execute("DELETE FROM entity WHERE id = ? AND world_id = ?", (entity_id, world_id))
+        touched = speech.retire_name(conn, world_id, entity["name"] or "")
     thumbs.drop(entity.get("avatar") or "")
+    log.info("entity %s (%s) deleted, %d message(s) retagged to narration",
+             entity_id, entity["name"], touched)
     return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
 
@@ -2739,6 +2762,8 @@ def edit_message(
 
     A blank box keeps whatever is already stored rather than writing an empty beat, because an
     empty message renders as a blank bubble with nothing to click.
+
+    Retagging who says what is a separate route — this one is the words, that one is the mouths.
     """
     text = content.replace("\r\n", "\n").strip()
     with db.session() as conn:
@@ -2748,6 +2773,53 @@ def edit_message(
             if message["role"] == "assistant":
                 text = speech.normalize_reply(text, db.cast(conn, world_id))
             conn.execute("UPDATE message SET content = ? WHERE id = ?", (text, message_id))
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post(
+    "/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/messages/{message_id}/speaker"
+)
+async def set_message_speakers(
+    request: Request, world_id: int, timeline_id: int, scene_id: int, message_id: int
+):
+    """Rewrite which beat is whose.
+
+    The page renders one select per beat, in render order, so the fix is a click rather than
+    hand-typing `[char:Name]` into the message body. Each beat is submitted by index —
+    `speaker_0`, `speaker_1` — with `""` meaning narration; a beat the form did not offer, such
+    as a tool block, simply has no key and is left exactly as it was.
+
+    The list the page rendered is rebuilt here from the stored text with the same call the
+    template used, so an index means the same beat on both sides. If the two disagree on length
+    — an older tab whose cast has since changed — the correction is dropped rather than applied
+    to the wrong lines; `restamp` writes nothing half-way.
+
+    Player turns get the same treatment, but their fallback is the row's own frozen speaker:
+    `parse_message` already attributes a whole player turn to them, and retagging that one beat
+    is how a mis-stamped turn gets corrected.
+    """
+    form = await request.form()
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        message = message_or_404(conn, scene_id, message_id)
+        cast = db.cast(conn, world_id)
+        fb = (message["speaker"] or "") if message["role"] == "user" else ""
+        segments = speech.parse_message(message["content"], cast, fb)
+        try:
+            count = int(form.get("count", 0))
+        except (TypeError, ValueError):
+            count = 0
+        if count != len(segments):
+            log.info(
+                "speaker save on message %s dropped: form had %d beat(s), message has %d",
+                message_id, count, len(segments),
+            )
+            return RedirectResponse(
+                scene_url(world_id, timeline_id, scene_id), status_code=303
+            )
+        names = [form.get(f"speaker_{i}") for i in range(count)]
+        text = speech.restamp(message["content"], cast, fb, names, segments)
+        conn.execute("UPDATE message SET content = ? WHERE id = ?", (text, message_id))
     return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 
 
