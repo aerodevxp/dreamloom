@@ -56,7 +56,25 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 {% set pov_tint = colors.get((scene.player or '')|lower) if playing else '' %}
 {% set pov_font = fonts.get((scene.player or '')|lower) if playing else '' %}
 
-<section class="stage">
+{# The hour is a place too. The scene's own clock is read once and turned into one of five
+   washes of light behind the transcript — dawn, day, haze, dusk, night — so the time of day is
+   in the room before a word of it is read. It is decided here and not in script so it is right
+   on first paint, and so a swapped-in stage carries it without recomputing anything. An
+   unreadable clock lands on `haze`, which is the neutral one. #}
+{% set clock = ((scene.time or '') ~ ' ' ~ (scene.opened_at or '') ~ ' ' ~ (scene.when_at or ''))|lower %}
+{% if 'night' in clock or 'midnight' in clock or 'small hours' in clock %}
+  {% set wash = 'night' %}
+{% elif 'dusk' in clock or 'evening' in clock or 'sunset' in clock %}
+  {% set wash = 'dusk' %}
+{% elif 'morning' in clock or 'dawn' in clock or 'sunrise' in clock %}
+  {% set wash = 'dawn' %}
+{% elif 'afternoon' in clock or 'midday' in clock or 'noon' in clock %}
+  {% set wash = 'day' %}
+{% else %}
+  {% set wash = 'haze' %}
+{% endif %}
+
+<section class="stage" data-wash="{{ wash }}">
   {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
   {% for m in messages %}
     {# A player turn is read from its own frozen speaker, not from who is being played now, so
@@ -73,7 +91,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     {% set solo = present[0] if present|length == 1 else '' %}
     <div class="msg {{ m.role }}" data-mid="{{ m.id }}"{% if fb %} data-fb="{{ fb }}"{% endif %}>
       {% if pending and not failed and pending.message_id == m.id %}
-        <p class="gen-placeholder">Generating…</p>
+        <p class="gen-placeholder"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Generating…</p>
       {% endif %}
       {% if present %}
         <div class="msg-cast{% if solo %} solo{% endif %}">
@@ -100,6 +118,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
         {% set voice = fonts.get(owner|lower) if owner else '' %}
         {% set plate = seg.name if (seg.name and present|length > 1) else '' %}
         <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}" data-side="{{ seg.side or 'left' }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
+          {% if seg.speaker == 'state' %}<span class="state-tag">state</span>{% endif %}
           {% if plate %}
             <span class="who">{% if seg.asleep %}<span aria-hidden="true">🌙</span> {% endif %}{{ plate }}</span>
           {% endif %}
@@ -172,7 +191,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     <p class="muted empty">Nothing written here yet. Set who you play, then start the scene.</p>
   {% endfor %}
   <div class="msg assistant streaming" id="live"{% if not pending or pending.message_id or failed %} hidden{% endif %}>
-    <p class="gen-placeholder">Generating…</p>
+    <p class="gen-placeholder"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Generating…</p>
   </div>
 </section>
 
@@ -484,6 +503,13 @@ function beat(seg) {
   const who = (owner || "").toLowerCase();
   if (colors[who]) el.style.setProperty("--who", colors[who]);
   if (FONTS[who]) el.style.setProperty("--font", FONTS[who]);
+
+  if (seg.speaker === "state") {
+    const tag = document.createElement("span");
+    tag.className = "state-tag";
+    tag.textContent = "state";
+    el.append(tag);
+  }
 
   const plate = seg.name && list.length > 1 ? seg.name : "";
   if (plate) {
@@ -864,6 +890,11 @@ async function finish() {
     const fresh = doc.querySelector(".stage");
     const here = document.querySelector(".stage");
     if (!fresh || !here) throw new Error("no stage to swap");
+    /* Everything already on the page las already animated once. Left alone, the swap re-deals
+       the entire transcript under the reader on every single turn, which is a whole-scene
+       flicker for the sake of one new reply. `replayed` settles all of it; only the message
+       that just landed keeps its entrance. */
+    fresh.classList.add("replayed");
     here.replaceWith(fresh);
     watchStage();
     history.replaceState(history.state, "", location.pathname);
@@ -873,6 +904,15 @@ async function finish() {
        placeholder bubble is skipped because it is hidden by then. */
     const landed = (pendingMid && fresh.querySelector('.msg[data-mid="' + pendingMid + '"]'))
       || Array.from(fresh.querySelectorAll(".msg")).filter((n) => n.id !== "live").pop();
+    if (landed) {
+      landed.classList.add("fresh");
+      /* A reply is read beat by beat, so it arrives that way too: each beat a step after the
+         last, capped so a long turn costs less than a paragraph's worth of waiting. The delay
+         is set on the beat and picked up by the bubble inside it. */
+      Array.from(landed.querySelectorAll(".beat")).forEach((b, i) => {
+        b.style.setProperty("--d", Math.min(i * 90, 900) + "ms");
+      });
+    }
     stick = false;
     if (landed) toStartSoon(landed);
     else jump();
