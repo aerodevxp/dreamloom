@@ -33,6 +33,13 @@ attribute value surfaced as a bubble of its own — "opacity:.8" spoken aloud. S
 looks for quotation marks first masks the markup out (`_mask_tags`), which leaves only the
 quotes that are actually around speech.
 
+The split then has a second, quieter way to halve a tag: an emphasis *around* a quote —
+`<em>"hi"</em>`, which is what `*"hi"*` becomes — has the open half fall in one run and the
+close half in the next. Sanitised one run at a time the pair no longer balances, and the quote
+came out plain. So `_parts` carries the open-tag stack across every boundary: the run before a
+quote is closed and the run after it reopened, so the emphasis survives on both sides and each
+piece still stands alone as balanced markup.
+
 Every run also carries a *role* the renderer paints by: a quote is something said, an action is
 the speaker's own prose with nothing said, and everything else is plain narration. The role is
 decided here rather than guessed in the template, and the two are mutually exclusive — a quote
@@ -86,7 +93,15 @@ STATE_TAGS = {
 # so a shorthand is no more trusted than an angle bracket. Asterisks must sit against
 # non-space, and no pair crosses a line break, so a lone `*` or a `**` scene break stays
 # literal. No `_underscore_`: names and filenames are full of underscores.
-MARKUP = re.compile(r"<[^<>]*>")
+#
+# A tag has to start on a letter after the optional `/`, which is what keeps prose out of it:
+# `<em>` is markup, and `3 < 4 and more > 5` is not — masked whole, that used to swallow the
+# prose between the two signs and any quote sitting in it. A comment (`<!-- x -->`) is not
+# matched either and is escaped, which reads better than having its text eaten.
+MARKUP = re.compile(r"</?[^\W\d_][^<>]*>")
+# The same shape, split into the parts that decide the open-tag stack: a slash for a close, a
+# name to compare against the allowlist. Attributes and a stray `>` fall off the end.
+TOKEN = re.compile(r"<(/?)([^\W\d_][^\s<>]*)")
 BOLD_ITALIC = re.compile(r"\*\*\*(?=\S)(.+?)(?<=\S)\*\*\*")
 BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
 ITALIC = re.compile(r"\*(?=\S)(.+?)(?<=\S)\*")
@@ -163,6 +178,38 @@ def _mask_tags(text):
     line-based helpers (`_line_bounds`) still find the line they are looking for.
     """
     return MARKUP.sub(lambda m: re.sub(r"[^\n]", "\x00", m.group(0)), text)
+
+
+def _open_at(chunk, pos):
+    """The allowlisted tags still open at offset `pos`, outermost first.
+
+    Replayed from the start of the chunk rather than tracked across calls, so it is right
+    wherever it is asked: the caller wants the stack at a boundary, not the one it happened to
+    be holding. Chunks are a paragraph and there are usually one or two spans in one, so the
+    replay is cheap. A close for a tag that is not open is ignored, matching `_Clean`.
+    """
+    stack = []
+    for match in TOKEN.finditer(chunk):
+        if match.start() >= pos:
+            break
+        name = match.group(2).lower()
+        if name not in ALLOWED or name in VOID:
+            continue
+        if match.group(1):
+            if name in stack:
+                while stack.pop() != name:
+                    pass
+        else:
+            stack.append(name)
+    return stack
+
+
+def _reopen(stack):
+    return "".join(f"<{tag}>" for tag in stack)
+
+
+def _reclose(stack):
+    return "".join(f"</{tag}>" for tag in reversed(stack))
 
 
 def _style(raw):
@@ -311,7 +358,7 @@ def _unmark(raw):
     return text
 
 
-def _piece(raw, quoted=False, plain=None):
+def _piece(raw, quoted=False, plain=None, lead="", tail=""):
     """One sanitised run.
 
     `quoted` marks speech that carried marks — those are stripped here and the renderer hangs
@@ -319,8 +366,14 @@ def _piece(raw, quoted=False, plain=None):
     `STILL_SPEECH` for prose that is speech with no marks to split on, `ACTION` for the
     speaker's own doing. The two roles never both apply, because a run either had marks or it
     did not.
+
+    `lead` and `tail` are tags reopened and reclosed around a split boundary so an emphasis
+    that spans one still balances on both sides. The marks are stripped *before* the lead is
+    prefixed, because `_unmark` looks at the first and last character of the run and an
+    `<em>` in front of it would hide the opening quote.
     """
-    text, tagged = markup(_unmark(raw) if quoted else raw)
+    inner = _unmark(raw) if quoted else raw
+    text, tagged = markup(lead + inner + tail)
     said = quoted or plain == STILL_SPEECH
     return {
         "text": text,
@@ -343,23 +396,38 @@ def _parts(chunk, plain=None):
     mistaken for speech and a tag is never cut in half; the runs themselves are then sliced
     from the real text so nothing masked reaches the output.
 
-    The split happens on the raw text and the runs are sanitised one at a time, so a tag that
-    straddles a quote boundary (`<em>"hi"</em>`) loses its span rather than leaking an unclosed
-    tag into the beat. The common shapes — the tag inside the quotes, or a whole tag between
-    two of them — are unaffected.
+    A tag can still *straddle* a boundary, and the ordinary case does: an emphasis around a
+    quote — `<em>"hi"</em>`, which is what `*"hi"*` becomes — puts half the pair in the run
+    before and half in the run after. Sanitised one run at a time the pair no longer balances,
+    so the quote used to come out plain while an empty `<em></em>` was left in front of it.
+    Each boundary therefore closes what is open at it and reopens it on the far side: both
+    halves stay intact and every piece is still balanced on its own, which is what the parser
+    needs. A quote *inside* the marks is unaffected — there the boundary is within the tag pair
+    already.
     """
     parts = []
     pos = 0
     for match in QUOTED.finditer(_mask_tags(chunk)):
         start, end = match.span()
-        before = chunk[pos:start]
-        if before:
-            parts.append(_piece(before, plain=plain))
-        parts.append(_piece(chunk[start:end], quoted=True))
+        here = _open_at(chunk, start)
+        parts.append(
+            _piece(
+                chunk[pos:start],
+                plain=plain,
+                lead=_reopen(_open_at(chunk, pos)),
+                tail=_reclose(here),
+            )
+        )
+        parts.append(
+            _piece(
+                chunk[start:end],
+                quoted=True,
+                lead=_reopen(here),
+                tail=_reclose(_open_at(chunk, end)),
+            )
+        )
         pos = end
-    rest = chunk[pos:]
-    if rest:
-        parts.append(_piece(rest, plain=plain))
+    parts.append(_piece(chunk[pos:], plain=plain, lead=_reopen(_open_at(chunk, pos))))
     return [p for p in parts if p["text"]] or [_piece(chunk, plain=plain)]
 
 
