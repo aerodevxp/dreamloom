@@ -1606,7 +1606,18 @@ tr:last-child td { border-bottom: none; }
 
 /* ---------- roleplay surface ---------- */
 
-body.rp { padding-bottom: 11rem; overflow-x: hidden; }
+/* The document keeps clear of the dock, and the dock is measured rather than assumed.
+
+   It used to be a flat 11rem, which was a guess at the height of a bar that is about 5rem —
+   so the guess, not the bar, decided the gap, and on a phone the leftover was a visible band
+   of nothing between the last beat and the box. The composer can grow now, so the height is
+   not a constant either: `--dock-h` is written by the script from the dock's real offset, and
+   the reserve below is exactly that plus a breath. The 6.4rem here is only the first-paint
+   fallback, before a measurement exists. */
+body.rp {
+  padding-bottom: calc(var(--dock-h, 6.4rem) + 0.5rem);
+  overflow-x: hidden;
+}
 body.rp nav { position: sticky; top: 0; z-index: 60; }
 body.rp footer { display: none; }
 /* Chat pages are chrome-light and often short; hold the canvas open so the field of colour
@@ -1801,14 +1812,20 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   overflow-wrap: anywhere;
 }
 
-.stage { display: grid; gap: 0.9rem; padding-bottom: 1.5rem; }
+/* The tail of the transcript is nearly as thin as the messages above it. Everything the dock
+   already covers with its own fade is spent padding, so the stage keeps only a token gap and
+   the body's reserve above does the rest. */
+.stage { display: grid; gap: 0.9rem; padding-bottom: 0.4rem; }
 .empty { padding: 3rem 0; text-align: center; font-style: italic; }
 
+/* The dock is fixed to the bottom and so grows upward when the composer does. Its top padding
+   is the fade that drops messages out of view under it — trimmed from 1.8rem, which was part
+   of the dead band the body padding duplicate made visible. */
 .dock {
   position: fixed;
   inset: auto 0 0 0;
   z-index: 55;
-  padding: 1.8rem 1rem calc(0.9rem + env(safe-area-inset-bottom));
+  padding: 1.4rem 1rem calc(0.9rem + env(safe-area-inset-bottom));
   background: linear-gradient(
     rgba(7, 4, 15, 0) 0,
     rgba(7, 4, 15, 0.85) 40%,
@@ -1817,7 +1834,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 }
 /* One height for every control in the dock — the composer, the send pair and the POV trigger
    all read off it, so the bottom edge of the bar is a single straight line whatever their
-   contents are doing. */
+   contents are doing. The composer's minimum, not its maximum: it grows from here. */
 .dock-inner {
   --dock-control: 2.75rem;
   max-width: 820px;
@@ -1827,15 +1844,22 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   align-items: flex-end;
 }
 .composer { flex: 1; display: flex; gap: 0.5rem; align-items: flex-end; min-width: 0; }
-/* A fixed height rather than rows="2": the box is one line tall so it lines up with the
-   buttons beside it, and longer turns scroll inside it. The composer is set in the same face
-   the transcript uses, so what is typed arrives looking like what is written back. */
+/* A fixed *minimum* height rather than rows="2", so the box starts one line tall and lines up
+   with the buttons beside it, and longer turns scroll inside it once they pass the cap.
+
+   The cap is a share of the viewport rather than a pixel figure: what is useful is how much
+   of the screen a draft may take, and a fixed number is cramped on a phone and pointless on a
+   desktop. The script raises the box with its content up to this ceiling and then lets it
+   scroll; nothing here animates, because a box that eases under a moving caret reads as lag.
+   The composer is set in the same face the transcript uses, so what is typed arrives looking
+   like what is written back. */
 .composer textarea {
   flex: 1;
   resize: none;
   height: var(--dock-control);
   min-height: var(--dock-control);
-  max-height: 12rem;
+  max-height: 30dvh;
+  overflow-y: hidden;
   line-height: 1.4;
   padding: 0.55rem 0.85rem;
   border-radius: 14px;
@@ -2286,8 +2310,11 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   }
 
   /* Every dock control shrinks together on a phone; the composer keeps the same height as
-     the buttons beside it rather than towering over them. */
+     the buttons beside it rather than towering over them. It still grows with a draft, and
+     the ceiling stays a share of the screen rather than a pixel figure — on a phone that
+     share is what keeps a long turn from eating the transcript. */
   .dock-inner { --dock-control: 2.6rem; }
+  .composer textarea { max-height: 28dvh; }
 
   /* The site bar keeps only its way out here, plus the gear. Importing is a world-level act
      you leave the scene for, so that link goes; the gear is how a phone reaches settings

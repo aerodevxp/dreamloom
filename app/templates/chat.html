@@ -612,6 +612,48 @@ toLatest();
 addEventListener("load", () => { if (stick) toLatest(); });
 watchStage();
 
+/* The composer grows with what is written into it, up to a share of the screen, and the page
+   keeps clear of the dock instead of reserving a fixed slab at the foot of the document.
+
+   The dock is fixed, so its height is exactly what the last beat has to clear — and that
+   height stops being a constant the moment the box can grow. It is measured into `--dock-h`,
+   which `body.rp`'s padding-bottom reads, so the gap under the transcript is the dock and
+   nothing else. The old flat 11rem was a guess at a bar about 5rem tall, and the guess, not
+   the bar, decided the gap: on a phone the leftover was a visible band of nothing between the
+   last message and the box.
+
+   Growth is capped at a share of the viewport rather than at a pixel figure, because the
+   useful ceiling is how much of the screen a draft may take — a fixed number is cramped on a
+   phone and pointless on a desktop. Past the cap the box scrolls instead. */
+const composerBox = document.querySelector(".composer textarea");
+const dock = document.querySelector(".dock");
+
+function measureDock() {
+  if (!dock) return;
+  document.documentElement.style.setProperty("--dock-h", dock.offsetHeight + "px");
+}
+
+function growComposer() {
+  if (!composerBox) return;
+  const room = Math.round(window.innerHeight * 0.3);
+  /* `auto` first, so the box is measuring its content rather than its own last height. */
+  composerBox.style.height = "auto";
+  composerBox.style.height = Math.min(composerBox.scrollHeight, room) + "px";
+  composerBox.style.overflowY = composerBox.scrollHeight > room ? "auto" : "hidden";
+  measureDock();
+  /* The band the transcript is read in just got shorter, so a stuck page has to keep its foot
+     in view — otherwise the box eats the lines it was opened to write about. */
+  if (stick) requestAnimationFrame(() => { if (stick) jump(); });
+}
+
+if (composerBox) {
+  composerBox.addEventListener("input", growComposer);
+  /* A rotate, a resize or a raised keyboard changes what 30% of the screen is. */
+  addEventListener("resize", growComposer);
+  growComposer();
+}
+measureDock();
+
 const povBox = document.querySelector(".pov");
 const povSummary = povBox.querySelector("summary");
 const povState = document.getElementById("pov-state");
