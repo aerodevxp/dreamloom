@@ -90,12 +90,16 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
       {% for seg in segs %}
         {# Colour comes from the beat's own tag, or from the only name on the cast line when
            there is just one — so a solo reply keeps the tint it always had. Two names and no
-           tag is honest: the bubble stays neutral and the faces above say who is in the room. #}
+           tag is honest: the bubble stays neutral and the faces above say who is in the room.
+
+           `data-side` is where this bubble arrives from. It is decided in `speech.side_for`
+           against the speaker's own name, so the same person always speaks from the same
+           corner; a beat with nobody on it keeps the plain left. #}
         {% set owner = seg.name or solo %}
         {% set tint = colors.get(owner|lower) if owner else '' %}
         {% set voice = fonts.get(owner|lower) if owner else '' %}
         {% set plate = seg.name if (seg.name and present|length > 1) else '' %}
-        <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
+        <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}" data-side="{{ seg.side or 'left' }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
           {% if plate %}
             <span class="who">{% if seg.asleep %}<span aria-hidden="true">🌙</span> {% endif %}{{ plate }}</span>
           {% endif %}
@@ -461,10 +465,10 @@ function castStrip(names) {
   return box;
 }
 
-/* `seg` already carries the message's cast line, so this needs nothing handed in. Colour comes
-   from the beat's own tag, or from the only name on the line when there is one; a plate is only
-   added where a tag named somebody and the strip holds more than one, since otherwise the strip
-   directly above already says it. */
+/* `seg` already carries the message's cast line and its own `side`, so this needs nothing
+   handed in. Colour comes from the beat's own tag, or from the only name on the line when
+   there is one; a plate is only added where a tag named somebody and the strip holds more
+   than one, since otherwise the strip directly above already says it. */
 function beat(seg) {
   const list = seg.cast || [];
   const solo = list.length === 1 ? list[0] : "";
@@ -472,8 +476,11 @@ function beat(seg) {
   const el = document.createElement("div");
   el.className = "beat" + (owner ? " as-char" : "");
   /* The speaker rides into the DOM as `data-kind` unchanged, so a `[set_state]` block survives
-     the stream as a state beat and does not lose its styling on the way in. */
+     the stream as a state beat and does not lose its styling on the way in. `data-side` is
+     chosen by the server from the speaker's name, so a live beat and its saved twin arrive
+     from the same corner. */
   el.dataset.kind = seg.speaker || "narrator";
+  el.dataset.side = seg.side || "left";
   const who = (owner || "").toLowerCase();
   if (colors[who]) el.style.setProperty("--who", colors[who]);
   if (FONTS[who]) el.style.setProperty("--font", FONTS[who]);

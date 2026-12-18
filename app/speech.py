@@ -33,6 +33,12 @@ fixed vocabulary rather than arbitrary CSS. The splitting above never sees the t
 inside a beat stays inside it — and anything outside the allowlist is escaped to text or
 dropped, tag with its text kept.
 
+Entities are decoded on the way in (`_decode`). A model reaching for an arrow or a quote mark
+writes HTML as often as it writes the character, and left alone `--&gt;` reached the renderer
+as text, was escaped a second time, and the reader was shown the literal entity. Decoding first
+also means a `&quot;` pair counts as speech and an `&lt;b&gt;` arrives as a real tag. Only the
+parsed copy is decoded; the stored message is left exactly as it was written.
+
 Splitting on quote marks has one trap that is worth naming here because it is invisible until
 it happens: a quote inside an *attribute* (`style="opacity:.8"`) is not a quote in the prose.
 Read as one, it cut the tag in half, the fragment before it stopped parsing as a tag, and the
@@ -58,6 +64,12 @@ pair back: the theme's own `“ ”`, taken from here so the streamed beats and 
 are identical down to the character. Keeping them in the run instead meant the client wrapped
 an already-wrapped string, every bubble reflowed on the last render, and a line that had been
 live for ten seconds visibly changed under the reader.
+
+Every beat also carries a `side` — where on the column its bubble arrives from. It is derived
+from the speaker's name and nothing else, so the same character always speaks from the same
+corner, across beats, messages and reloads; two people in a scene are told apart by where their
+bubbles come from as well as by colour, shape and voice. Narration and any beat with nobody on
+it keep the plain left.
 
 `set_cast` is the correction path: the page posts which names are in the message and the line
 is rewritten, so a correction is stored in the transcript the model reads back rather than
@@ -87,6 +99,25 @@ DASH_LEAD = re.compile(r"^[ \t]*[—–][ \t]*")
 PARAGRAPH = re.compile(r"\n[ \t]*\n")
 EMPHASIS = re.compile(r"\*{1,3}")
 
+
+def _decode(text):
+    """Turn HTML entities in the prose back into the characters they stand for.
+
+    A model typing `--&gt;` or `&quot;` is writing HTML, not the arrow or the quote. Left alone
+    the entity survived to the renderer as *text*, was escaped a second time on the way out, and
+    the reader was shown the literal `--&gt;` — which is exactly what unformatted HTML looks
+    like when nothing catches it.
+
+    It runs before the split, so a `&quot;` pair is seen as speech and an `&lt;b&gt;` arrives as
+    a real tag rather than as angle brackets in the prose. Only the parsed copy is decoded: the
+    stored message keeps the bytes it was written with, so a later pass sees the same input this
+    one did.
+    """
+    if not text or "&" not in text:
+        return text
+    return html.unescape(text)
+
+
 # The cast line, and only ever at the very top of a message. Anchored there on purpose: a
 # `[cast: ...]` typed mid-reply is left as prose rather than being hoisted, so what the reader
 # sees and what was stored cannot disagree about where the line lives.
@@ -96,6 +127,29 @@ CAST_LINE = re.compile(r"[ \t]*\[[ \t]*cast[ \t]*:?[^\]\n]*\][ \t]*\n?", re.I)
 NO_HEADER = "__header__"
 
 MAX_CAST = 12
+
+# Where a bubble arrives from. The renderer hangs the tail, the resting tilt and the entrance
+# on this, so it is a presentation constant rather than a parsing one — but it is decided here
+# because the spikes that carry a name are made here.
+SIDES = ("left", "right", "top-left", "top-right", "top")
+
+
+def side_for(name):
+    """The side a speaker's bubbles arrive from. Stable for the life of the name.
+
+    `hash()` is salted per process, so every bubble would move on a restart; the name is mixed
+    by hand instead and the same person speaks from the same corner forever. A beat with nobody
+    on it — narration, a state block — keeps the plain left, which is also what an untagged
+    reply reads as.
+    """
+    name = (name or "").strip().lower()
+    if not name:
+        return "left"
+    total = 0
+    for ch in name:
+        total = (total * 33 + ord(ch)) & 0xFFFFFFFF
+    return SIDES[total % len(SIDES)]
+
 
 # Tool names, as a model would spell them back at the reader. A small local model does not
 # always make a tool call and instead types the call into the prose. The quote marks inside such
@@ -440,6 +494,7 @@ def _segment(speaker, name, text, spoken=False, action=False, asleep=False):
         "text": body,
         "spoken": spoken,
         "asleep": asleep,
+        "side": side_for(name),
         "html": tagged or any(p["html"] for p in parts),
         "parts": parts,
     }
@@ -461,6 +516,7 @@ def _state_segment(text, tag="[set_state]"):
         "tag": tag,
         "text": body,
         "spoken": False,
+        "side": "left",
         "html": tagged,
         "parts": [{"text": body, "quoted": False, "action": False, "html": tagged}],
     }
@@ -672,12 +728,16 @@ def _tagged_segments(text, cast_map):
 
 def parse(text, cast=(), fallback=""):
     """Split prose into ordered segments:
-    {"speaker", "name", "text", "spoken", "asleep", "html", "parts", "cast"}.
+    {"speaker", "name", "text", "spoken", "asleep", "side", "html", "parts", "cast"}.
 
     `cast` is stamped onto every beat and is the message's answer to who is in it: the line the
     model wrote, or one derived from who the prose names plus `fallback` when it wrote none.
     The renderer reads it off the first beat and puts the faces above the message; without it a
     bubble is just a bubble.
+
+    `side` is where the beat's bubble arrives from. It is taken from the beat's own tag, or from
+    the only name on the cast line when there is one, so a solo reply speaks from that person's
+    corner and an untagged two-hander speaks from the plain left.
 
     The tag grammar and the blank-line split are the whole contract and do not change: HTML
     never takes part in the split, so a `<p>` inside a beat stays inside it. Only the runs of
@@ -689,7 +749,7 @@ def parse(text, cast=(), fallback=""):
     than speech; an untagged quote is a narrator beat like any other, and its words are the
     cast line's business.
     """
-    text = (text or "").replace("\r\n", "\n")
+    text = _decode((text or "").replace("\r\n", "\n"))
     names, found, text = take_cast(text)
     if not text.strip():
         if not found:
@@ -697,7 +757,8 @@ def parse(text, cast=(), fallback=""):
         return [
             {
                 "speaker": "narrator", "name": "", "text": "", "spoken": False,
-                "asleep": False, "html": False,
+                "asleep": False, "side": side_for(names[0] if len(names) == 1 else ""),
+                "html": False,
                 "parts": [{"text": "", "quoted": False, "action": False, "html": False}],
                 "cast": names,
             }
@@ -735,8 +796,12 @@ def parse(text, cast=(), fallback=""):
 
     if not found:
         names = _derive(text, cast_map, fallback)
+    solo = names[0] if len(names) == 1 else ""
     for seg in out:
         seg["cast"] = names
+        # A beat with its own name always speaks from that name's corner; a beat without one
+        # borrows the only name on the line, so a solo reply keeps the side it always had.
+        seg["side"] = side_for(seg["name"] or solo)
     return out
 
 
@@ -752,7 +817,7 @@ def parse_message(text, cast=(), default=""):
     """
     default = (default or "").strip()
     if default:
-        body = (text or "").replace("\r\n", "\n")
+        body = _decode((text or "").replace("\r\n", "\n"))
         _, _, body = take_cast(body)
         body = body.strip("\n")
         if not body.strip():
@@ -760,6 +825,7 @@ def parse_message(text, cast=(), default=""):
         action = bool(QUOTED.search(_mask_tags(body)))
         seg = _segment("char", default, body, spoken=True, action=action)
         seg["cast"] = [default]
+        seg["side"] = side_for(default)
         return [seg]
     return parse(text, cast, default)
 
@@ -805,7 +871,7 @@ def unattributed(text, cast=()):
     Deliberately narrow: a line that lists somebody who is merely present is right, not a
     problem, and a reply whose line is complete is finished however many people it holds.
     """
-    text = (text or "").replace("\r\n", "\n")
+    text = _decode((text or "").replace("\r\n", "\n"))
     if not text.strip():
         return []
 
