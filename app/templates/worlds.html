@@ -1,6 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Dreamloom{% endblock %}
 {% block body %}
+{# Above the world list on purpose: picking a scene back up is the more urgent act, and it was
+   the one thing a returning reader had to scroll past every world card to reach. #}
+{% if recent %}
+<section class="card">
+  <h1>Pick up where you left off</h1>
+  <ul class="list">
+  {% for s in recent %}
+    <li>
+      <a href="/worlds/{{ s.world_id }}/timelines/{{ s.timeline_id }}/scenes/{{ s.id }}">{{ s.title }}</a>
+      <span class="muted">{{ s.world_name }} · {{ s.timeline_title }} · {{ s.created }}</span>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <section class="card">
   <h1>Worlds</h1>
   <p class="muted">Settings, casts and arcs, each one its own place. Pick a world to open its arcs.</p>
@@ -56,20 +72,6 @@
     <button>Create world</button>
   </form>
 </section>
-
-{% if recent %}
-<section class="card">
-  <h1>Pick up where you left off</h1>
-  <ul class="list">
-  {% for s in recent %}
-    <li>
-      <a href="/worlds/{{ s.world_id }}/timelines/{{ s.timeline_id }}/scenes/{{ s.id }}">{{ s.title }}</a>
-      <span class="muted">{{ s.world_name }} · {{ s.timeline_title }} · {{ s.created }}</span>
-    </li>
-  {% endfor %}
-  </ul>
-</section>
-{% endif %}
 
 <section class="card">
   <h1>Import a world</h1>

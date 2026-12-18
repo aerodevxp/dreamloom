@@ -14,12 +14,27 @@
   --radius: 16px;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   /* The transcript's own face. Lexend was drawn for reading proficiency and Atkinson
-     Hyperlegible for readers who lose their place, so both lead; everything after them is a
-     wide local sans that survives a phone at speed. Nothing is fetched — a stack that has to
-     download a font is a stack that reflows under the reader mid-sentence. */
-  --font-chat: "Lexend", "Atkinson Hyperlegible", "Segoe UI Variable Text", "Segoe UI",
-    Verdana, system-ui, sans-serif;
-  --font-ui: system-ui, "Segoe UI", sans-serif;
+     Hyperlegible for readers who lose their place, so both lead, and both are now fetched —
+     base.html carries the sheet, with `display=swap` so a cold cache paints in the fallback
+     below and swaps rather than holding a blank line. Everything after them is the local
+     ladder that stack used to be: Inter, the Windows humanist sans, Apple's, then the Linux
+     open sets. `system-ui` sits late on purpose: on a machine with none of these it resolves
+     to whatever the distro calls sans-serif, which is usually Liberation Sans or Arial and
+     reads as a default rather than a choice. The swap case is the only time the tail is seen,
+     and it is still a readable one.
+
+     Weights are kept to regular, medium and semibold, which is the whole of what the theme
+     asks for — a webfont request is bytes on every cold load, so nothing is fetched that no
+     rule here names. */
+  --font-chat: "Lexend", "Atkinson Hyperlegible", "Inter", "Segoe UI Variable Text",
+    "Segoe UI", "Helvetica Neue", "Avenir Next", "Noto Sans", "Cantarell", "Ubuntu",
+    "Fira Sans", "DejaVu Sans", "Tahoma", "Verdana", system-ui, sans-serif;
+  /* The interface face. Same ordering logic, minus the legibility-first two: this one is
+     labels and buttons, so the OS-native humanist leads and nothing tries to be a reading
+     font. Inter is the only entry here that is ever fetched, and only if the OS has nothing
+     before it. */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Inter", "Noto Sans",
+    "Cantarell", "Ubuntu", "DejaVu Sans", Tahoma, system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

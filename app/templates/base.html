@@ -9,6 +9,17 @@
    script at the end of the body. Filling this block is opt-in, so every other page keeps the
    browser's default of returning you to where you were. #}
 {% block head %}{% endblock %}
+{# Web fonts, from Bunny Fonts — a Google Fonts mirror serving the same files without the
+   third-party request to Google. Two faces only, and only the weights the theme uses: Lexend,
+   which was drawn for reading proficiency, and Atkinson Hyperlegible, for readers who lose
+   their place. `display=swap` is what makes this safe — text is painted immediately in the
+   local fallback and reflowed once the face arrives, so a cold cache is never a blank page.
+   The two preconnects trim the DNS and TLS round trips that would otherwise land before the
+   first byte of the sheet; the `crossorigin` one is for the font files themselves, which are
+   a separate request from the CSS. #}
+<link rel="preconnect" href="https://fonts.bunny.net">
+<link rel="preconnect" href="https://fonts.bunny.net" crossorigin>
+<link rel="stylesheet" href="https://fonts.bunny.net/css?family=atkinson-hyperlegible:400,400i,700,700i|lexend:400,500,600&display=swap">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="{% block bodyclass %}{% endblock %}">
