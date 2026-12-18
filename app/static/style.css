@@ -1248,6 +1248,11 @@ tr:last-child td { border-bottom: none; }
   --in-y: 0.4rem;
   --tilt: -0.4deg;
   position: relative;
+  /* The watermark behind the words is painted at `z-index: -1`, and a negative layer is only
+     kept above this bubble's own fill by the stacking context it is inside. `translate` and
+     `rotate` already make one, but they are switched off under reduced motion, so the
+     isolation is stated here rather than left to a side effect that can be taken away. */
+  isolation: isolate;
   display: inline-block;
   max-width: 100%;
   margin: 0.15rem 0 0.6rem;
@@ -1406,6 +1411,47 @@ tr:last-child td { border-bottom: none; }
 .beat[data-kind="narrator"][data-side="top"] .msg-body .q::before {
   border-right-color: transparent;
   border-bottom-color: transparent;
+}
+/* The speaker's own face, hung behind the words.
+
+   A bubble is already tinted by who is speaking, but a tint is only a colour, and two people
+   can end up wearing shades close enough to be told apart only by reading the plate. The
+   portrait is the thing that actually reads as them. It sits under the prose as a watermark
+   rather than beside it as a picture: the face is in the cast strip above already, and a
+   second full-size copy would cost the message its height for no new information.
+
+   `--avatar` is written onto the beat as a `url()` by the template and by the script alike, and
+   it is simply absent for a beat nobody owns — an unattributed narrator run, or a two-hander
+   whose lines carried no names — in which case the layer paints nothing. There is no `<img>`
+   here and so no `onerror` to clean up either: a speaker with no picture has no background to
+   remove, and the route's 404 is a layer that draws nothing rather than a broken tile.
+
+   The box is a fixed square clamped to the bubble rather than a stretch of its full width.
+   `cover` on a wide, short bubble zooms a face down to a band of forehead; the square keeps
+   the portrait whole, and the mask melts its edges into the fill so the seam is never a
+   rectangle of photograph sitting in a bubble. `z-index: -1` is what puts it over the bubble's
+   own fill and under its text, which is what the isolation on the bubble above is for. */
+.msg-body .q::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  right: 0.4rem;
+  top: 50%;
+  translate: 0 -50%;
+  width: 5rem;
+  height: 5rem;
+  max-width: calc(100% - 0.8rem);
+  max-height: calc(100% - 0.8rem);
+  border-radius: 14px;
+  background-image: var(--avatar, none);
+  background-size: cover;
+  background-position: 50% 22%;
+  background-repeat: no-repeat;
+  opacity: 0.22;
+  filter: saturate(0.75);
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(closest-side, #000 55%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 55%, transparent 100%);
 }
 /* Contrast, restored for everything a bubble may carry. */
 .msg-body .q b, .msg-body .q strong { color: #0c0716; }
@@ -2459,6 +2505,9 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
      so the smaller bubble keeps a proportionally smaller tail rather than a full-size one
      hanging off a shrunken corner. */
   .msg-body .q { padding: 0.45rem 0.72rem; }
+  /* The watermark gives back its share of a narrow bubble too: the square is small enough to
+     leave the prose its column, and the clamp still keeps it inside a one-line bubble. */
+  .msg-body .q::after { width: 3.6rem; height: 3.6rem; right: 0.3rem; }
   .msg-body .q::before { width: 0.7rem; height: 0.7rem; }
   .beat[data-side="left"] .msg-body .q::before { left: 0.7rem; bottom: -0.46rem; }
   .beat[data-side="right"] .msg-body .q::before { right: 0.7rem; bottom: -0.46rem; }

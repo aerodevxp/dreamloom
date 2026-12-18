@@ -112,12 +112,17 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
            `data-side` is where this bubble arrives from. It is decided in `speech.side_for`
            against the speaker's own name, so the same person always speaks from the same
-           corner; a beat with nobody on it keeps the plain left. #}
+           corner; a beat with nobody on it keeps the plain left.
+
+           `--avatar` is that same speaker's face, handed over for the watermark behind the
+           bubble rather than for a picture in the flow — the `::after` rule in style.css reads
+           it. It is written only when the beat owns somebody, so an untagged narrator run
+           hangs nothing behind it. #}
         {% set owner = seg.name or solo %}
         {% set tint = colors.get(owner|lower) if owner else '' %}
         {% set voice = fonts.get(owner|lower) if owner else '' %}
         {% set plate = seg.name if (seg.name and present|length > 1) else '' %}
-        <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}" data-side="{{ seg.side or 'left' }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
+        <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}" data-side="{{ seg.side or 'left' }}"{% if owner or tint or voice %} style="{% if owner %}--avatar: url('/avatars/{{ world.id }}?name={{ owner|urlencode }}'); {% endif %}{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
           {% if seg.speaker == 'state' %}<span class="state-tag">state</span>{% endif %}
           {% if plate %}
             <span class="who">{% if seg.asleep %}<span aria-hidden="true">🌙</span> {% endif %}{{ plate }}</span>
@@ -503,6 +508,14 @@ function beat(seg) {
   const who = (owner || "").toLowerCase();
   if (colors[who]) el.style.setProperty("--who", colors[who]);
   if (FONTS[who]) el.style.setProperty("--font", FONTS[who]);
+  /* The same `--avatar` the template writes, so a beat rebuilt here — a player turn repainted
+     on a point-of-view switch — keeps the face the server's markup would have hung behind it.
+     The quotes are safe to type into the value: `encodeURIComponent` has already turned any
+     quote in the name into `%22`. */
+  if (owner) {
+    const src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(owner);
+    el.style.setProperty("--avatar", 'url("' + src + '")');
+  }
 
   if (seg.speaker === "state") {
     const tag = document.createElement("span");
