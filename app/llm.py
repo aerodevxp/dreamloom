@@ -20,10 +20,12 @@ RETRIES = 3
 BACKOFF = 1.5
 BACKOFF_CAP = 15.0
 
-# How many times a reply may be sent back for missing speaker tags before it is taken as it is.
-# Each pass is a whole model call, so this is a latency ceiling as much as a quality one: two
-# settles almost every reply, and a model that has not managed it in two is not going to.
-_RETAG_PASSES = 2
+# How many times a reply may be sent back for a missing cast line before it is taken as it is.
+# Each pass is a whole model call, and the common case never needs one at all — the line is
+# derived in code from who the prose names — so this is the floor under a reply that names
+# nobody while people are talking. One settles it; a model that cannot answer "who is in this"
+# with its own text in front of it is not going to on a second try.
+_RETAG_PASSES = 1
 
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
@@ -306,34 +308,27 @@ SCENE_SYSTEM = (
     "what the scene is for. Do not invent proper nouns the world does not already own."
 )
 
-# The repair brief. A reply that leaves a quote unattributed is handed back with itself in the
-# conversation, and this is what it is asked to do to it. The whole difficulty is that the
-# repair pass is *not* a rewrite: a model told to "fix the tags" will also tighten a sentence,
-# drop a beat it thinks is redundant and reword a line of dialogue, which loses exactly the
-# fidelity the reply was generated for. So the first paragraph is a prohibition, and the
-# example is given to fix the shape of the output rather than the content of it.
+# The repair brief, and it is now a very small job: one line, at the top, naming people.
 #
-# The fallback ladder is stated because the failing case is a bare quote sitting under somebody
-# else's beat, and the model's instinct is to hand it to whoever spoke last — which is the same
-# coin flip the code makes. "Being answered" is the better signal, and narration is the last
-# resort rather than the default.
+# It used to be a whole re-issue of the reply with a tag forced onto every quote, which is why
+# it needed forbidding from rewriting and still drifted. Asking for one header line means the
+# prose is never touched by design rather than by instruction, and the model has an easy
+# question to answer even when it forgot the harder one.
+#
+# The fallbacks are stated because the failing case is a reply that names nobody in its prose —
+# bare quotes with the speakers only in the model's head. "Being answered" and "the paragraph's
+# subject" catch almost all of those; `[cast]` is the honest last resort rather than a guess.
 REPAIR_RULES = (
-    "You are repairing speaker attribution in a reply that has already been written. Change "
-    "nothing but the tags.\n"
-    "Every word of prose stays exactly as it is, and so do the quote marks, the line breaks, "
-    "the order and any formatting. Do not tighten, shorten, reorder, paraphrase or improve "
-    "anything, and do not invent a new line of dialogue. If the reply says something awkward, "
-    "leave it awkward.\n"
-    "The beats that are already tagged keep their tags. Where a quoted line has no tag of its "
-    "own, put one above it, on a line by itself:\n\n"
-    "[char:Name]\n"
-    "“the line exactly as it was written”\n\n"
-    "Use a name from this cast and nothing else: {cast}. If the prose names somebody against "
-    "the quote, that is the speaker — use that name, not the person who spoke last. If nothing "
-    "names them, the speaker is whoever the surrounding paragraph is about or whoever is "
-    "plainly being answered. Only if neither is true, carry on the character already speaking "
-    "above; use [narrator] only for a line nobody is saying.\n"
-    "A quotation inside another quotation keeps its own marks and takes no tag.\n"
+    "You are giving a reply that has already been written its cast line. Change nothing else: "
+    "no word of prose, no quote marks, no line breaks, no order, no formatting.\n"
+    "The line is the very first thing in the reply, on its own, and names everyone who speaks "
+    "in it or is physically present in it. Use a name from this cast and nothing else: {cast}. "
+    "Write it exactly like this:\n\n"
+    "[cast: Name, Name]\n\n"
+    "A reply that is only description, with nobody named in it, carries the bare word [cast] "
+    "instead. Keep anyone the reply already names against a quote — that is the speaker. Where "
+    "a bare quote names nobody, the speaker is whoever the paragraph is about or whoever is "
+    "plainly being answered. Do not add anyone who neither speaks nor appears.\n"
     "Answer with the whole reply and nothing else — no preamble, no fence, no commentary."
 )
 
@@ -598,26 +593,38 @@ async def generate(messages, lookup, state):
         return await _plain_round(client, messages)
 
 
-async def retag(messages, draft, cast, missing):
-    """Send a finished reply back for the tags it is missing, and nothing else.
+async def retag(messages, draft, cast, problems):
+    """Send a finished reply back for the cast line it is missing, and nothing else.
 
-    `missing` is what `speech.unattributed` found: quoted lines nothing in the reply owns. The
-    draft is put back in front of the model as its own turn, so this is a *repair* of a text it
-    can see rather than a second generation that would compete with the first — which is the
-    whole reason the pass exists, and why the rules in `REPAIR_RULES` spend their first
-    paragraph forbidding a rewrite.
+    `problems` is what `speech.unattributed` found: either no cast line at all, or cast names
+    who speak in the reply and were left off one. The draft goes back in front of the model as
+    its own turn, so this is a repair of a text it can see rather than a second generation that
+    would compete with the first — which is why `REPAIR_RULES` is about one line and not about
+    a rewrite.
 
     The conversation up to and including the tool results is carried over as the context, so
     the repair has the same world, scene and cast in view as the reply did; the standing system
     prompt is kept and the repair rules are appended to it rather than replacing it, because
-    the tag grammar lives there.
+    the cast grammar lives there.
 
     The replacement call is plain — no tools. A second tool round here would mean the repair
     could also decide to update the scene state, and the state was already recorded.
     """
+    from . import speech
+
     names = [c.strip() for c in cast or () if c.strip()]
     system = (messages[0].get("content") or "") if messages else ""
     rules = REPAIR_RULES.replace("{cast}", ", ".join(names) or "the cast")
+
+    asked = []
+    if speech.NO_HEADER in problems:
+        asked.append("It has no [cast: ...] line at all, so add one.")
+    missing = [p for p in problems if p != speech.NO_HEADER]
+    if missing:
+        asked.append(
+            "These characters speak or appear in it and are missing from its line: "
+            + ", ".join(missing) + "."
+        )
 
     body = [{"role": "system", "content": (system + "\n\n" + rules).strip()}]
     body.extend(messages[1:])
@@ -626,10 +633,9 @@ async def retag(messages, draft, cast, missing):
         {
             "role": "user",
             "content": (
-                "These quotes are the ones with no speaker. Each one, in the order it appears:\n\n"
-                + "\n".join(f"- “{q}”" for q in missing)
-                + "\n\nRewrite the whole reply exactly as it stands, with a "
-                "[char:Name] tag above each of these lines. Change nothing else."
+                "Give this reply its cast line. " + " ".join(asked)
+                + "\n\nRewrite the whole reply exactly as it stands, with the line at the very "
+                "top and the prose untouched."
             ),
         }
     )

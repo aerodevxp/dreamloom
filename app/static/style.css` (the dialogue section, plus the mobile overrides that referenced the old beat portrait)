@@ -1,0 +1,83 @@
+/* ---------- dialogue ---------- */
+
+/* Spoken words are pulled out of the prose into their own shape instead of sitting in it as
+   italics: a speech bubble, outlined in the speaker's colour with dark ink on a pale fill.
+
+   `inline-block` is what makes that possible inside a paragraph that also carries narration —
+   the bubble cannot be torn in half across a line, it simply drops whole when it will not
+   fit, and a whole beat of speech ends up as one bubble rather than a stripe of tinted text.
+   `max-width: 100%` keeps a long speech inside the column; the beat's own left padding is
+   already spent on the border, so 100% is measured against what is left of it.
+
+   The fill is pale, which is the one contrast risk: inline colours the model writes are aimed
+   at a dark ground. So the ink is forced dark here and each tag it can reach is given its own
+   readable colour back below. */
+.msg-body .q {
+  --ink: #191026;
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  margin: 0.15rem 0 0.6rem;
+  padding: 0.55rem 0.95rem;
+  border: 1.5px solid var(--who, var(--accent));
+  border-radius: 16px 16px 16px 5px;
+  background: rgba(247, 242, 232, 0.93);
+  color: var(--ink);
+  font-style: normal;
+  line-height: 1.55;
+  vertical-align: top;
+}
+/* The tail: a rotated square hung off the bottom-left corner, its two outer edges carrying
+   the bubble's own border and its fill matching so the seam disappears. The corner it grows
+   from is squared off above so the two shapes join rather than overlap.
+
+   It points down and left into the body of the beat rather than up at a face, now that the
+   faces live in a strip above the whole message rather than inside each beat. */
+.msg-body .q::before {
+  content: "";
+  position: absolute;
+  left: 0.85rem;
+  bottom: -0.52rem;
+  width: 0.8rem;
+  height: 0.8rem;
+  background: rgba(247, 242, 232, 0.93);
+  border-right: 1.5px solid var(--who, var(--accent));
+  border-bottom: 1.5px solid var(--who, var(--accent));
+  border-bottom-right-radius: 4px;
+  transform: rotate(45deg) skew(6deg, 6deg);
+}
+/* A character actually speaking is the confident bubble: opaque and drawn heavier. It is
+   tinted by whoever the beat named, or by the only name on the message's cast line — so a solo
+   reply looks exactly as it always did, and a two-hander is tinted where the prose said who. */
+.beat.as-char .msg-body .q,
+.beat.as-char .msg-body .q::before { background: #f9f4ec; }
+.beat.as-char .msg-body .q { border-width: 2px; }
+/* Narration carries quotes too, but reports them rather than performing them: a thinner,
+   dashed and slightly see-through bubble keeps someone being quoted at arm's length from
+   someone speaking in front of you. */
+.beat[data-kind="narrator"] .msg-body .q {
+  border-style: dashed;
+  border-color: var(--accent);
+  background: rgba(247, 242, 232, 0.78);
+}
+.beat[data-kind="narrator"] .msg-body .q::before {
+  border-color: var(--accent);
+  background: rgba(247, 242, 232, 0.78);
+  border-style: dashed;
+}
+/* Contrast, restored for everything a bubble may carry. */
+.msg-body .q b, .msg-body .q strong { color: #0c0716; }
+.msg-body .q em, .msg-body .q i,
+.msg-body .q .q em, .msg-body .q .q i { color: #3a2b54; font-style: italic; }
+.msg-body .q mark { background: rgba(240, 166, 216, 0.55); color: #170b1c; }
+.msg-body .q code {
+  color: var(--ink);
+  background: rgba(25, 16, 38, 0.09);
+  border-color: rgba(25, 16, 38, 0.18);
+}
+.msg-body .q small { color: #55446f; }
+.msg-body .q blockquote {
+  border-left-color: rgba(25, 16, 38, 0.28);
+  color: #3a2b54;
+}
+.msg-body .q a { color: #5b2f9c; }

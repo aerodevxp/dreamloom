@@ -47,9 +47,9 @@ MODE_DIRECTIVES = {
         "Point of view: the player speaks for {who}. Write the world around them — the other "
         "characters, the environment, the consequences — and leave what {who} says and does to "
         "the player. {who} is not off the page, though: when the scene turns to them, or the "
-        "player leaves the box empty, a short [char:{who}] beat of something new is right. "
-        "Nobody else is held back: any character the player has spoken for before is ordinary "
-        "cast now, yours to play like the rest."
+        "player leaves the box empty, a short beat of something new is right. Nobody else is "
+        "held back: any character the player has spoken for before is ordinary cast now, yours "
+        "to play like the rest."
     ),
 }
 
@@ -271,9 +271,9 @@ def label_turns(history, fallback=""):
     rather than a restatement of the scene's current setting. `fallback` — the scene's player
     right now — only covers rows written before the column existed.
 
-    Assistant turns are left alone: they carry their own `[tag]` attribution in the prose, and
-    prefixing them would double it. A turn with no speaker and no fallback is labelled
-    `Narrator:`, which is exactly what a narrating player is.
+    Assistant turns are left alone: they carry their own `[cast: ...]` line and any beat tags in
+    the prose, and prefixing them would double it. A turn with no speaker and no fallback is
+    labelled `Narrator:`, which is exactly what a narrating player is.
     """
     out = []
     for m in history:
@@ -529,104 +529,76 @@ def entries_block(rows, budget):
 
 
 def speaker_directive(cast, scene, free_turn=True):
-    """The tag grammar, and the two habits that keep attribution from being lost.
+    """The cast line, and the optional beat tag under it.
 
-    The failure this guards is a reply whose speakers are named only in the prose — “Get
-    back,” Raph said — with the quote itself carrying no tag. The name is right there and a
-    reader has no trouble, but nothing in the markup says who spoke, so the beat is read as
-    unattributed narration and arrives at the next turn that way too.
+    The failure this is built around is the one that survived two repair passes: per-line
+    attribution. Asking a small model to glue a name to every quote makes it answer a hard
+    question N times a reply, where a single wrong answer is invisible, permanent, and read back
+    by every later turn.
 
-    So the rule is stated as an obligation rather than an option, with the tag as the thing
-    that carries attribution and the prose name demoted to a supplement. The exceptions are
-    made narrow and one-sided: a speaker carrying straight on may keep one tag, and re-tagging
-    is always allowed, so the safe move is never the wrong one. Narration is the mirror case
-    and is told to stay under a single tag, or the model starts re-tagging description instead.
+    So the obligation moves to *one* line per reply naming who is in it, and the per-beat tag
+    becomes optional help rather than the mechanism. A mention scan can answer "who is in this
+    message" safely in a way it never could answer "who said this line": listing somebody who is
+    only described is right, and the one real error left — a line with nobody named in it — is
+    both rare and caught in code afterwards.
 
-    Two near-misses are named outright, because both are what an untagged reply gets *wrong*
-    rather than merely unfinished. A bare quote sitting straight after somebody else's beat has
-    no owner at all, and a name that has just been described staying quiet is the most
-    convincing wrong answer there is — `Raph said nothing.` puts a speech verb flush against the
-    next quote and Raph is precisely not the one talking.
+    The tag grammar is still stated, because it is still what makes an ambiguous beat
+    unambiguous and models reach for it readily once told. Its two rules are kept because they
+    are the ones the renderer cannot fix: one quote per beat, and the tag matching the name in
+    the prose against it.
 
-    The structural half of this is what is new, and it is what the code alone could never
-    enforce. One quote per beat, and never two characters' lines inside one paragraph: a second
-    quote in a beat is where the model starts guessing, because the beat has one tag and two
-    mouths. And the name in the tag has to be the name in the prose against that quote — a
-    mismatch between the two is the misattribution the reader actually sees, and it is invisible
-    to a check that only asks whether *a* tag exists.
+    The structural half is unchanged and still stated: one quote per beat, and never two
+    characters' lines inside one paragraph, because a paragraph with two quotes in it is the
+    one place a reader has nothing to go on at all.
 
     The played character is *not* excluded. Holding them back entirely read as them leaving the
     scene: the model would open on a beat for them, remember the rule, and retreat into
-    scenery. So they are allowed, with the constraint that the line must be new — and on a free
-    turn they are openly the model's, because otherwise nobody moves.
+    scenery. On a free turn they are openly the model's, because otherwise nobody moves.
 
-    `speech.normalize_reply` repairs what still slips through on the way in, and the retag pass
-    in `main.run_chat` sends the reply back for the tags it missed, so this paragraph is the
-    first line of defence rather than the only one — and the 🎙 control on each reply is the
-    last, for what all of them get wrong.
+    `speech.normalize_reply` derives the line when it is missing, so this paragraph is the good
+    path rather than the only one, and the 🎙 control on each reply is the correction of last
+    resort.
     """
     names = [c.strip() for c in cast or () if c and c.strip()]
     if not names:
         return ""
     text = (
-        "Speaker tags — how every beat is attributed. The tag is what carries the "
-        "attribution: a quote without one has no speaker when the reply is read, and reaches "
-        "the next turn that way. This is a rule, not a habit.\n\n"
-        "Begin every beat on a new line, with its tag first and nothing before it:\n\n"
-        "[narrator]\n"
-        "The yard is empty. A shutter bangs somewhere above.\n\n"
-        f"[char:{names[0]}]\n"
-        "“You took your time,” she says. “I was starting to think you would not come.”\n\n"
-        "Use [narrator] for description, environment, action, and any line that is not spoken "
-        "by one character. Use [char:Name] for a line that character speaks or performs, with "
-        "the name exactly as listed. Use [asleep:Name] for a beat about a character who is "
-        "asleep.\n\n"
-        "EVERY RUN OF SPEECH BY ONE OF THESE CHARACTERS GETS ITS OWN [char:Name] BEAT, however "
-        "short it is. A line, a half-line, a single word: if one of them says it, it opens with "
-        "their tag. Naming them in the prose as well is good — “Get back,” Raph said — but the "
-        "prose name never stands in for the tag. Three of them trading lines is three tags, one "
-        "per run, not one tag and two bare quotes.\n"
-        "The single exception is the same speaker carrying straight on without interruption. "
-        "Even then a second tag on the next line is never wrong, so re-tag rather than assume. "
-        "A continuous run of narration is the mirror case: it stays under one [narrator] tag, "
-        "with no re-tagging between sentences.\n"
-        "Mind the two ways this goes wrong. A bare quote sitting directly after another "
-        "character's beat has no owner until you give it one, so when two of them trade lines "
-        "with nothing in between, tag each line. And a person the prose has just described "
-        "staying quiet is not the speaker — “Raph said nothing.” does not make the next quote "
-        "his, so if a beat names somebody who does not speak in it, say in the next beat who "
-        "does. Keep a character's own action inside their own beat too: narration wedged "
-        "between two lines is where a name gets glued to the wrong mouth.\n"
-        "Never put a tag mid-line, never nest tags, and never tag anyone outside this list: "
-        f"{', '.join(names)}.\n\n"
-        "TWO THINGS ARE NOT OPTIONAL, because they are what makes a beat unambiguous:\n"
-        "1. ONE quote per beat. Never put two characters' lines in the same paragraph, and "
-        "never answer inside the beat that asked — the reply goes on its own tag, on its own "
-        "line. A paragraph with two quotes in it has one tag over two mouths and can only be "
-        "guessed at afterwards.\n"
-        "2. The name in the tag is the name in the prose against that quote. If the line "
-        "beside it says Raph, the tag above it says [char:Raph] and nobody else. When those "
-        "two agree, a beat cannot be misread even by a reader who started mid-paragraph."
+        "Cast line — the first thing in every reply, on its own line, before any prose:\n\n"
+        f"[cast: {names[0]}, …]\n\n"
+        "It names everyone who speaks in the reply or is physically present in it, and nobody "
+        "else. This is checked, and it is what puts their faces at the top of the message, so "
+        "never skip it. A reply that is only description, with nobody named in it, opens with "
+        "the bare word [cast] instead. Anyone the scene already has on stage belongs on the "
+        "line even if they only watch; anyone the prose is about belongs on it even if they "
+        "only get described. It is one line: list them, do not explain them.\n\n"
+        f"Names you may use, exactly as written: {', '.join(names)}.\n\n"
+        "Beat tags are optional and worth it where a line could be misread. A beat may open "
+        "with [char:Name] for a line that character speaks or performs, [narrator] for "
+        "description, and [asleep:Name] for a beat about someone asleep. Naming them in the "
+        "prose as well is good — “Get back,” Raph said — and where you do, the tag above the "
+        "quote must be the same name the prose uses.\n"
+        "Two rules matter more than the rest, because they are what a reader has nothing to go "
+        "on without:\n"
+        "1. One quote per beat. Never two characters' lines in the same paragraph, and never "
+        "answer inside the beat that asked — the reply goes on its own line.\n"
+        "2. The tag matches the prose against the quote. If the line beside it says Raph, the "
+        "tag says [char:Raph] and nobody else. And a person the prose has just described "
+        "staying quiet is not the speaker: “Raph said nothing.” does not make the next quote "
+        "his."
     )
     if normalize_mode(scene.get("mode")) == "character":
         who = (scene.get("player") or "").strip()
         if who and free_turn:
             text += (
-                f" {who} is yours this turn, so a [char:{who}] beat is expected — for something "
-                "they have not said or done already."
+                f" {who} is yours this turn, so a beat of something new from them is expected — "
+                "it belongs on the cast line like anyone else."
             )
         elif who:
             text += (
                 f" {who} is the player's to move, but do not leave them mute: if the scene turns "
-                f"to them, a short [char:{who}] beat of a new line or gesture is right. Never "
-                "repeat one they have already given."
+                f"to them, a short beat of a new line or gesture is right. Never repeat one they "
+                "have already given."
             )
-    text += (
-        "\n\nBefore you send, read the reply back line by line and ask of every quote: whose "
-        "line is this, and does the line above it say so? If a quote has no tag of its own and "
-        "no name physically against it, add the tag now. If the name in a tag disagrees with "
-        "the name in the prose beside that quote, the tag is the one to change."
-    )
     return text
 
 
@@ -644,7 +616,8 @@ def sleep_directive():
         "at the open, after a rest, or sent under by the prose — say so plainly and name them, "
         "and keep saying it for as long as it is true. Open with a `[narrator]` beat that names "
         "who is asleep and where: \"Wren is asleep in the chair by the window, chin on her "
-        "chest.\" While a sleeper is in view, give them their own `[asleep:Name]` beat.\n"
+        "chest.\" While a sleeper is in view, give them their own `[asleep:Name]` beat, and put "
+        "them on the cast line.\n"
         "A sleeping character does not answer, decide, react, or move across the room unless "
         "the prose wakes them first. If they mumble, dream, shift or roll over, mark it as "
         "sleep — (asleep), (muttering in her sleep), a dream beat — so it can never be read as "
@@ -736,6 +709,9 @@ def fold_roles(messages):
     alternation then re-cut the run themselves, and the newest instruction is crowded out by a
     block of the model's own prose. Folding them here gives the shape every template expects
     while keeping every word — nothing is dropped, the turns are only joined.
+
+    A `[cast: ...]` line that ends up mid-message when two replies fold together is left where
+    it is. It reads as a beat of bookkeeping, which is what it is.
     """
     folded = []
     for m in messages:

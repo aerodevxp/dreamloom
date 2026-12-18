@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Prompt · {{ world.name }}{% endblock %}
+{% block body %}
+<p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+{% if saved %}<p class="ok">Saved.</p>{% endif %}
+<h1>Prompt assembly</h1>
+
+<section class="card">
+  <h2>Preset</h2>
+  <p class="muted tiny">
+    {% if preset %}
+      Currently <strong>{{ preset.name }}</strong>
+      ({% if preset_source == 'world' %}set on this world{% else %}the app default{% endif %}).
+    {% else %}
+      No preset resolves — the built-in sections are used.
+    {% endif %}
+    Sections are edited on the preset itself; this page only picks one and adds local extras.
+    Every preset is listed, including ones written for another world — a preset's world is
+    where it was written, not a limit on where it can be used.
+  </p>
+  <form method="post" action="/worlds/{{ world.id }}/preset" class="inline">
+    <select name="preset_id">
+      <option value="">— follow the app default —</option>
+      {% for p in presets %}
+        <option value="{{ p.id }}"{% if world.preset_id == p.id %} selected{% endif %}>{{ p.name }}{% if p.world_id and p.world_id != world.id %} (other world){% endif %}</option>
+      {% endfor %}
+    </select>
+    <button class="ghost">Set</button>
+  </form>
+  {% if preset %}<p><a href="/presets/{{ preset.id }}">Edit this preset</a> · <a href="/presets">all presets</a></p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Always appended</h2>
+  <p class="muted">Added after everything assembled here, on every turn, and not editable as sections:</p>
+  <ul class="list">
+    <li><div><strong>Point of view</strong> <span class="muted">— who the player speaks for, and whose turn it is</span></div></li>
+    <li><div><strong>Timeframe and clock</strong> <span class="muted">— when the scene happens, and the fixed opening stamp</span></div></li>
+    <li><div><strong>Brief and agenda</strong> <span class="muted">— what the scene is for, and what is meant to happen</span></div></li>
+    <li><div><strong>State cadence</strong> <span class="muted">— how often to restate location, clock, agenda and timeframe</span></div></li>
+    <li><div><strong>Cast</strong> <span class="muted">— each NPC's look, personality and voice</span></div></li>
+    <li><div><strong>Cast line</strong> <span class="muted">— the <code>[cast: …]</code> header naming who is in a reply, and the optional beat tag under it. Only when the world has NPCs</span></div></li>
+    <li><div><strong>Sleep</strong> <span class="muted">— naming who is asleep, and holding them asleep until something wakes them</span></div></li>
+    <li><div><strong>Formatting</strong> <span class="muted">— the tag, style and animation allowlist, plus the <code>**bold**</code> and <code>*italic*</code> shorthands</span></div></li>
+  </ul>
+  <p class="muted tiny">Only the character the player is speaking for right now is held back, and only while they are using them. Narrating opens every voice at once, and so does a reply with no new turn behind it — an empty box pressed to Send, a retry, a second press before the first answer. A character the player used to play is ordinary cast again the moment they stop; the model may play them, and the player may take them back. The one rule either way is that nothing already on the page is written twice.</p>
+  <p class="muted tiny">The cast block carries only look, personality and voice. Secrets and notes arrive through <code>lookup_world</code> instead, so the prompt is a description rather than a dossier.</p>
+  <p class="muted tiny">The cast line is asked for once per reply rather than a name per beat, because a single answer per message is far easier to get right than one per line. A reply that arrives without one has it derived in code from the names its own prose uses, plus the player's turn where there is one, so a missing line is filled rather than lost. One repair pass covers the case code cannot: speech with nobody named at all. The reply's 🎙 control rewrites the line by hand, and it is stored in the text, so a correction is read back by every later turn.</p>
+  <p class="muted tiny">A <code>[char:Name]</code> tag is still honoured where the model writes one and still wins for its own beat; an untagged bubble sits under the message's cast line, which already says who is in the room. A paragraph with two quotes in it is still asked to be avoided, because that is the one shape the reader has nothing to go on for.</p>
+  <p class="muted tiny">Formatting is sanitised on the way out against <code>speech.ALLOWED</code> and <code>speech.STYLE_PROPS</code>: an unknown tag is dropped and its text kept, and motion only works by a keyframe name that exists in <code>style.css</code>.</p>
+  <p class="muted tiny">Asterisks are converted in <code>speech._inline</code> before the sanitiser runs, so a shorthand obeys the same allowlist as a real tag. A pair must sit against non-space and cannot cross a line break; anything unpaired stays literal.</p>
+</section>
+
+<section class="card">
+  <h2>Sections in use</h2>
+  <p class="muted tiny">Read-only here — edit them on the preset.</p>
+  {% for s in sections %}
+    <details class="spoiler">
+      <summary>{{ s.title }}{% if not s.enabled %} (off){% endif %}</summary>
+      <pre class="prompt-pre">{{ s.content }}</pre>
+    </details>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>Appended for this world</h2>
+  <ul class="list">
+  {% for x in extras %}
+    <li>
+      <strong>{{ x.title }}</strong>
+      <span class="muted small-cell">{{ x.content|truncate(90) }}</span>
+      <form method="post" action="/worlds/{{ world.id }}/extras/{{ x.id }}/delete">
+        <input type="hidden" name="back" value="/worlds/{{ world.id }}/prompt">
+        <button class="link">remove</button>
+      </form>
+    </li>
+  {% endfor %}
+  </ul>
+  <form method="post" action="/worlds/{{ world.id }}/extras" class="grid">
+    <input name="title" placeholder="Title" required>
+    <textarea name="content" rows="3" placeholder="Text, with {{ '{{tokens}}' }}"></textarea>
+    <button class="ghost">Append</button>
+  </form>
+  <p class="muted tiny">Tokens: {{ '{{world_name}}' }} {{ '{{world_description}}' }} {{ '{{world_tone}}' }} {{ '{{world_rules}}' }} {{ '{{scene_title}}' }} {{ '{{scene_location}}' }} {{ '{{scene_opened}}' }} {{ '{{scene_time}}' }} {{ '{{scene_agenda}}' }} {{ '{{scene_when}}' }} {{ '{{scene_brief}}' }} {{ '{{story_before}}' }} {{ '{{story_after}}' }}</p>
+</section>
+
+<section class="card">
+  <h2>Full override</h2>
+  <form method="post" action="/worlds/{{ world.id }}/prompt">
+    <label class="inline">
+      <input type="checkbox" name="use_raw_prompt" {% if world.use_raw_prompt %}checked{% endif %}>
+      Use this instead of the preset's sections
+    </label>
+    <textarea name="raw_prompt" rows="20" placeholder="Paste your full system prompt here.">{{ world.raw_prompt }}</textarea>
+    <p class="muted tiny">Extras, the appended blocks and the cast still come after this text.</p>
+    <button>Save override</button>
+  </form>
+</section>
+{% endblock %}

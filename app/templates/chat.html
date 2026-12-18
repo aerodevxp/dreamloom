@@ -61,29 +61,43 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   {% for m in messages %}
     {# A player turn is read from its own frozen speaker, not from who is being played now, so
        switching voice never rewrites the beats already on the page. Rows written before the
-       column existed carry nothing and fall back to the scene's current player. The speaker is
-       also carried on the row as `data-fb`, because a repainted turn has to put the same name
-       plate back on a narrated quote that the server would have drawn. #}
+       column existed carry nothing and fall back to the scene's current player — which
+       `parse_message` uses as the cast line, not as a guess about each quote. #}
     {% set fb = (m.speaker or scene.player) if m.role == 'user' else '' %}
-    {# Parsed once and kept: the same list renders the beats and fills the retagging form, so a
-       save can never act on a different set of beats than the one on screen. #}
     {% set segs = m.content|speech(cast, fb) %}
+    {# The message's own cast line, off the first beat. It is what the faces at the top are
+       drawn from, and what the beats below are read against: a tagged beat names itself, an
+       untagged one is covered by the row above it. #}
+    {% set present = (segs|first).cast if segs else [] %}
+    {% set solo = present[0] if present|length == 1 else '' %}
     <div class="msg {{ m.role }}" data-mid="{{ m.id }}"{% if fb %} data-fb="{{ fb }}"{% endif %}>
       {% if pending and not failed and pending.message_id == m.id %}
         <p class="gen-placeholder">Generating…</p>
       {% endif %}
+      {% if present %}
+        <div class="msg-cast{% if solo %} solo{% endif %}">
+          {% for name in present %}
+            {% set face_tint = colors.get(name|lower) or '' %}
+            {% set face_voice = fonts.get(name|lower) or '' %}
+            <span class="cast-face"{% if face_tint or face_voice %} style="{% if face_tint %}--who: {{ face_tint }}; {% endif %}{% if face_voice %}--font: {{ face_voice }};{% endif %}"{% endif %}>
+              <img class="avatar" src="/avatars/{{ world.id }}?name={{ name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+              {% if not solo or present|length > 1 %}<span class="who">{{ name }}</span>{% else %}<span class="who">{{ name }}</span>{% endif %}
+            </span>
+          {% endfor %}
+        </div>
+      {% endif %}
       {% for seg in segs %}
-        {% set tint = colors.get(seg.name|lower) if seg.speaker == 'char' else '' %}
-        {% set voice = fonts.get(seg.name|lower) if seg.speaker == 'char' else '' %}
-        {# A name plate is not optional in front of a speech run. A character beat wears their
-           own name; a narrated quote has no cast member of its own, so it wears the player
-           whose turn it was and then "Narrator" as the last resort. Narration with no quote in
-           it wears nothing, which is what keeps plain prose from being labelled. #}
-        {% set spoken = seg.parts|selectattr('quoted')|list|length %}
-        {% set plate = seg.name if seg.speaker == 'char' else ((seg.name or fb or 'Narrator') if spoken else '') %}
-        <div class="beat{% if seg.speaker == 'char' %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
-          {% if seg.speaker == 'char' %}<img class="avatar" src="/avatars/{{ world.id }}?name={{ seg.name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">{% endif %}
-          {% if plate %}<span class="who">{{ plate }}</span>{% endif %}
+        {# Colour comes from the beat's own tag, or from the only name on the cast line when
+           there is just one — so a solo reply keeps the tint it always had. Two names and no
+           tag is honest: the bubble stays neutral and the faces above say who is in the room. #}
+        {% set owner = seg.name or solo %}
+        {% set tint = colors.get(owner|lower) if owner else '' %}
+        {% set voice = fonts.get(owner|lower) if owner else '' %}
+        {% set plate = seg.name if (seg.name and present|length > 1) else '' %}
+        <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}"{% if tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
+          {% if plate %}
+            <span class="who">{% if seg.asleep %}<span aria-hidden="true">🌙</span> {% endif %}{{ plate }}</span>
+          {% endif %}
           {# The marks are the theme's own pair, put back here because the split takes them off
              the run. The streamed beats use the identical pair, so a line does not change shape
              when the server's markup replaces it. #}
@@ -112,30 +126,25 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
           <button class="link" title="Branch a new timeline from this message" aria-label="Branch a new timeline from here">⑃</button>
         </form>
         {% if segs %}
-        <details class="msg-speaker">
-          <summary title="Who says what — retag the beats in this message" aria-label="Who says what">🎙</summary>
-          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/speaker">
-            <input type="hidden" name="count" value="{{ segs|length }}">
-            <p class="muted tiny">Beat by beat, in order. The tags are written into the message, so a correction here is what the model reads back on every later turn. A tool block is left as it is.</p>
-            {% for seg in segs %}
-              <label class="beat-pick">
-                <span class="muted">Beat {{ loop.index }}</span>
-                {% if seg.speaker == 'state' %}
-                  <span class="muted tiny"><code>{{ seg.tag or 'tool block' }}</code> {{ seg.text|striptags|truncate(70) }}</span>
-                {% else %}
-                  <select name="speaker_{{ loop.index0 }}" aria-label="Speaker for beat {{ loop.index }}">
-                    <option value=""{% if seg.speaker == 'narrator' %} selected{% endif %}>narration</option>
-                    {% for n in cast %}
-                      <option value="{{ n }}"{% if seg.name and seg.name|lower == n|lower %} selected{% endif %}>{{ n }}</option>
-                    {% endfor %}
-                  </select>
-                  <span class="muted tiny">{{ seg.text|striptags|truncate(70) }}</span>
-                {% endif %}
-              </label>
-            {% endfor %}
-            <div class="inline"><button class="ghost">Save speakers</button></div>
-          </form>
-        </details>
+          {% set low_present = present|map('lower')|list %}
+          {% set offered = [] %}
+          {% for n in cast %}{% if n|lower not in offered|map('lower')|list %}{% set _ = offered.append(n) %}{% endif %}{% endfor %}
+          {% for n in present %}{% if n|lower not in offered|map('lower')|list %}{% set _ = offered.append(n) %}{% endif %}{% endfor %}
+          <details class="msg-cast-edit">
+            <summary title="Who is in this message — tick the people in it" aria-label="Who is in this message">🎙</summary>
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/cast">
+              <p class="muted tiny">Tick everyone who speaks in this message or is present in it. The line is written into the text, so it is also what the model reads back on every later turn. Untick everyone for a reply that is only description.</p>
+              <div class="cast-tick">
+                {% for n in offered %}
+                  <label class="inline">
+                    <input type="checkbox" name="cast" value="{{ n }}"{% if n|lower in low_present %} checked{% endif %}>
+                    <span{% if colors.get(n|lower) %} style="--who: {{ colors.get(n|lower) }}"{% endif %}>{{ n }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+              <div class="inline"><button class="ghost">Save cast</button></div>
+            </form>
+          </details>
         {% endif %}
         <details class="msg-edit">
           <summary title="Edit this message" aria-label="Edit this message">✎</summary>
@@ -416,21 +425,66 @@ const WORLD_ID = {{ world.id }};
    server-side, so a beat only has to look its speaker up and hand the string to CSS. */
 const FONTS = {{ fonts|tojson }};
 
-/* `fallback` is the turn's own speaker, passed by the caller. It only ever reaches a narrated
-   quote, which has no cast member of its own and would otherwise be a bubble with no name. */
-function beat(seg, fallback = "") {
+function face(name) {
+  const img = document.createElement("img");
+  img.className = "avatar";
+  img.alt = "";
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(name || "");
+  img.addEventListener("error", () => img.remove());
+  return img;
+}
+
+/* The cast strip: everyone the message says is in it, at the top of it. One name is the solo
+   layout and takes the portrait size; more than one is a compact reference row, because there
+   is no single face the beats belong to. */
+function castStrip(names) {
+  if (!names || !names.length) return null;
+  const box = document.createElement("div");
+  box.className = "msg-cast" + (names.length === 1 ? " solo" : "");
+  for (const name of names) {
+    const who = (name || "").toLowerCase();
+    const wrap = document.createElement("span");
+    wrap.className = "cast-face";
+    if (colors[who]) wrap.style.setProperty("--who", colors[who]);
+    if (FONTS[who]) wrap.style.setProperty("--font", FONTS[who]);
+    wrap.append(face(name));
+    const label = document.createElement("span");
+    label.className = "who";
+    label.textContent = name;
+    wrap.append(label);
+    box.append(wrap);
+  }
+  return box;
+}
+
+/* `seg` already carries the message's cast line, so this needs nothing handed in. Colour comes
+   from the beat's own tag, or from the only name on the line when there is one; a plate is only
+   added where a tag named somebody and the strip holds more than one, since otherwise the strip
+   directly above already says it. */
+function beat(seg) {
+  const list = seg.cast || [];
+  const solo = list.length === 1 ? list[0] : "";
+  const owner = seg.name || solo;
   const el = document.createElement("div");
-  el.className = "beat" + (seg.speaker === "char" ? " as-char" : "");
+  el.className = "beat" + (owner ? " as-char" : "");
   /* The speaker rides into the DOM as `data-kind` unchanged, so a `[set_state]` block survives
      the stream as a state beat and does not lose its styling on the way in. */
   el.dataset.kind = seg.speaker || "narrator";
-  const who = (seg.name || "").toLowerCase();
-  const tint = seg.speaker === "char" ? colors[who] : null;
-  const voice = seg.speaker === "char" ? FONTS[who] : null;
-  if (tint) el.style.setProperty("--who", tint);
-  if (voice) el.style.setProperty("--font", voice);
+  const who = (owner || "").toLowerCase();
+  if (colors[who]) el.style.setProperty("--who", colors[who]);
+  if (FONTS[who]) el.style.setProperty("--font", FONTS[who]);
+
+  const plate = seg.name && list.length > 1 ? seg.name : "";
+  if (plate) {
+    const label = document.createElement("span");
+    label.className = "who";
+    label.textContent = (seg.asleep ? "\u{1F319} " : "") + plate;
+    el.append(label);
+  }
+
   const parts = seg.parts || [{ text: seg.text, quoted: false }];
-  const spoken = parts.some((p) => p.quoted);
   const body = document.createElement("div");
   body.className = "msg-body";
   if (seg.html) body.dataset.html = "1";
@@ -461,38 +515,7 @@ function beat(seg, fallback = "") {
     if (quoted || action || part.html) body.append(wrap);
     else body.append(document.createTextNode(part.text));
   }
-  /* The name plate, matching the template's own rule exactly: a character's name on their
-     beat, the fallback on a narrated quote, and nothing at all on plain narration. A speech
-     run is never left without one, because a bubble that does not say whose it is is only
-     half a beat.
-
-     Narration otherwise wears no label — only a beat with somebody's words in it is named.
-     The tint and the left border still tell the two kinds apart. A character beat also asks
-     for their avatar; a 404 removes the element, so nobody without a picture keeps the
-     layout. */
-  const plate = seg.speaker === "char"
-    ? (seg.name || "")
-    : (spoken ? (seg.name || fallback || "Narrator") : "");
-  const label = document.createElement("span");
-  if (plate) {
-    label.className = "who";
-    label.textContent = plate;
-  }
-  if (seg.speaker === "char") {
-    const face = document.createElement("img");
-    face.className = "avatar";
-    face.alt = "";
-    face.loading = "lazy";
-    face.decoding = "async";
-    face.src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(seg.name || "");
-    face.addEventListener("error", () => face.remove());
-    el.append(face);
-    if (plate) el.append(label);
-    el.append(body);
-  } else {
-    if (plate) el.append(label);
-    el.append(body);
-  }
+  el.append(body);
   return el;
 }
 
@@ -566,15 +589,16 @@ const povCustomChip = povCustom ? povCustom.querySelector("summary") : null;
 
 /* Repaint one already-sent player beat. The server re-parses each row under its own stored
    speaker, so a switch only changes the turns that were narration before the column existed —
-   the ones stamped with a name come back exactly as they were. The row's own `data-fb` is
-   handed to the renderer so a narrated quote keeps the plate it had. */
+   the ones stamped with a name come back exactly as they were. The whole message is rebuilt,
+   strip included, because the strip is part of what a row renders. */
 function paintUser(mid, segments) {
   const msg = document.querySelector('.msg.user[data-mid="' + mid + '"]');
-  if (!msg) return;
+  if (!msg || !segments || !segments.length) return;
   const tools = msg.querySelector(".msg-tools");
-  const fallback = msg.dataset.fb || "";
   const frag = document.createDocumentFragment();
-  for (const seg of segments) frag.append(beat(seg, fallback));
+  const strip = castStrip(segments[0].cast || []);
+  if (strip) frag.append(strip);
+  for (const seg of segments) frag.append(beat(seg));
   msg.replaceChildren(frag);
   if (tools) msg.append(tools);
 }
@@ -740,8 +764,9 @@ function fail(message) {
    A reload is what used to happen here, and a reload lands at the top of the document — which
    reads as being yanked back to the first message at the exact moment the reply arrives. So
    the page is fetched once instead and only the transcript's own subtree is replaced: the
-   beats become the server's markup (plates, tools, tags and all), the window's scroll is never
-   touched, and the `?job=` is dropped so a later refresh does not re-attach a finished job.
+   beats become the server's markup (cast strips, tools, tags and all), the window's scroll is
+   never touched, and the `?job=` is dropped so a later refresh does not re-attach a finished
+   job.
 
    The stage holds no listeners of its own — everything is delegated from the document — so
    nothing is lost by replacing it. The one thing that cannot survive the swap is the resize
