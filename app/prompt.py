@@ -529,7 +529,7 @@ def entries_block(rows, budget):
 
 
 def speaker_directive(cast, scene, free_turn=True):
-    """The tag grammar, and the one rule that keeps attribution from being lost.
+    """The tag grammar, and the two habits that keep attribution from being lost.
 
     The failure this guards is a reply whose speakers are named only in the prose — “Get
     back,” Raph said — with the quote itself carrying no tag. The name is right there and a
@@ -548,14 +548,22 @@ def speaker_directive(cast, scene, free_turn=True):
     convincing wrong answer there is — `Raph said nothing.` puts a speech verb flush against the
     next quote and Raph is precisely not the one talking.
 
+    The structural half of this is what is new, and it is what the code alone could never
+    enforce. One quote per beat, and never two characters' lines inside one paragraph: a second
+    quote in a beat is where the model starts guessing, because the beat has one tag and two
+    mouths. And the name in the tag has to be the name in the prose against that quote — a
+    mismatch between the two is the misattribution the reader actually sees, and it is invisible
+    to a check that only asks whether *a* tag exists.
+
     The played character is *not* excluded. Holding them back entirely read as them leaving the
     scene: the model would open on a beat for them, remember the rule, and retreat into
     scenery. So they are allowed, with the constraint that the line must be new — and on a free
     turn they are openly the model's, because otherwise nobody moves.
 
-    `speech.normalize_reply` repairs what still slips through on the way in, so this paragraph
-    is the first line of defence rather than the only one — and the 🎙 control on each reply is
-    the third, for what both of them get wrong.
+    `speech.normalize_reply` repairs what still slips through on the way in, and the retag pass
+    in `main.run_chat` sends the reply back for the tags it missed, so this paragraph is the
+    first line of defence rather than the only one — and the 🎙 control on each reply is the
+    last, for what all of them get wrong.
     """
     names = [c.strip() for c in cast or () if c and c.strip()]
     if not names:
@@ -591,9 +599,14 @@ def speaker_directive(cast, scene, free_turn=True):
         "between two lines is where a name gets glued to the wrong mouth.\n"
         "Never put a tag mid-line, never nest tags, and never tag anyone outside this list: "
         f"{', '.join(names)}.\n\n"
-        "Before you move on from a beat, check each quote in it: is the name in the tag, or in "
-        "the prose pressed right against the quote? If it is in neither, the beat is wrong — go "
-        "back and add the tag."
+        "TWO THINGS ARE NOT OPTIONAL, because they are what makes a beat unambiguous:\n"
+        "1. ONE quote per beat. Never put two characters' lines in the same paragraph, and "
+        "never answer inside the beat that asked — the reply goes on its own tag, on its own "
+        "line. A paragraph with two quotes in it has one tag over two mouths and can only be "
+        "guessed at afterwards.\n"
+        "2. The name in the tag is the name in the prose against that quote. If the line "
+        "beside it says Raph, the tag above it says [char:Raph] and nobody else. When those "
+        "two agree, a beat cannot be misread even by a reader who started mid-paragraph."
     )
     if normalize_mode(scene.get("mode")) == "character":
         who = (scene.get("player") or "").strip()
@@ -608,6 +621,12 @@ def speaker_directive(cast, scene, free_turn=True):
                 f"to them, a short [char:{who}] beat of a new line or gesture is right. Never "
                 "repeat one they have already given."
             )
+    text += (
+        "\n\nBefore you send, read the reply back line by line and ask of every quote: whose "
+        "line is this, and does the line above it say so? If a quote has no tag of its own and "
+        "no name physically against it, add the tag now. If the name in a tag disagrees with "
+        "the name in the prose beside that quote, the tag is the one to change."
+    )
     return text
 
 

@@ -20,6 +20,11 @@ RETRIES = 3
 BACKOFF = 1.5
 BACKOFF_CAP = 15.0
 
+# How many times a reply may be sent back for missing speaker tags before it is taken as it is.
+# Each pass is a whole model call, so this is a latency ceiling as much as a quality one: two
+# settles almost every reply, and a model that has not managed it in two is not going to.
+_RETAG_PASSES = 2
+
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
 IMAGE_BASE_URL = ""
@@ -64,6 +69,27 @@ def refresh():
 
 def can_image():
     return bool(IMAGE_MODEL)
+
+
+def _number(key, fallback, low, high):
+    """A numeric setting that may not exist in the settings spec yet.
+
+    `settings.value` hands back an empty string for an undeclared key, and `settings.number`
+    would have to be told a default it does not have, so the fallback lives here instead. Junk
+    and out-of-range values land on the same clamp as a missing one rather than raising.
+    """
+    try:
+        raw = settings.value(key)
+    except Exception:
+        return fallback
+    try:
+        return max(low, min(high, int(str(raw).strip())))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def retag_passes():
+    return _number("RETAG_PASSES", _RETAG_PASSES, 0, 5)
 
 
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
@@ -279,6 +305,38 @@ SCENE_SYSTEM = (
     "not a recap. The title is two to five concrete words. The brief is one sentence naming "
     "what the scene is for. Do not invent proper nouns the world does not already own."
 )
+
+# The repair brief. A reply that leaves a quote unattributed is handed back with itself in the
+# conversation, and this is what it is asked to do to it. The whole difficulty is that the
+# repair pass is *not* a rewrite: a model told to "fix the tags" will also tighten a sentence,
+# drop a beat it thinks is redundant and reword a line of dialogue, which loses exactly the
+# fidelity the reply was generated for. So the first paragraph is a prohibition, and the
+# example is given to fix the shape of the output rather than the content of it.
+#
+# The fallback ladder is stated because the failing case is a bare quote sitting under somebody
+# else's beat, and the model's instinct is to hand it to whoever spoke last — which is the same
+# coin flip the code makes. "Being answered" is the better signal, and narration is the last
+# resort rather than the default.
+REPAIR_RULES = (
+    "You are repairing speaker attribution in a reply that has already been written. Change "
+    "nothing but the tags.\n"
+    "Every word of prose stays exactly as it is, and so do the quote marks, the line breaks, "
+    "the order and any formatting. Do not tighten, shorten, reorder, paraphrase or improve "
+    "anything, and do not invent a new line of dialogue. If the reply says something awkward, "
+    "leave it awkward.\n"
+    "The beats that are already tagged keep their tags. Where a quoted line has no tag of its "
+    "own, put one above it, on a line by itself:\n\n"
+    "[char:Name]\n"
+    "“the line exactly as it was written”\n\n"
+    "Use a name from this cast and nothing else: {cast}. If the prose names somebody against "
+    "the quote, that is the speaker — use that name, not the person who spoke last. If nothing "
+    "names them, the speaker is whoever the surrounding paragraph is about or whoever is "
+    "plainly being answered. Only if neither is true, carry on the character already speaking "
+    "above; use [narrator] only for a line nobody is saying.\n"
+    "A quotation inside another quotation keeps its own marks and takes no tag.\n"
+    "Answer with the whole reply and nothing else — no preamble, no fence, no commentary."
+)
+
 
 # A typed note this short is a subject, not a scene. Its draft is capped in code at
 # TIGHT_PROMPT_WORDS, because asking politely is not enough: a five-word brief came back as
@@ -538,6 +596,46 @@ async def generate(messages, lookup, state):
                 )
 
         return await _plain_round(client, messages)
+
+
+async def retag(messages, draft, cast, missing):
+    """Send a finished reply back for the tags it is missing, and nothing else.
+
+    `missing` is what `speech.unattributed` found: quoted lines nothing in the reply owns. The
+    draft is put back in front of the model as its own turn, so this is a *repair* of a text it
+    can see rather than a second generation that would compete with the first — which is the
+    whole reason the pass exists, and why the rules in `REPAIR_RULES` spend their first
+    paragraph forbidding a rewrite.
+
+    The conversation up to and including the tool results is carried over as the context, so
+    the repair has the same world, scene and cast in view as the reply did; the standing system
+    prompt is kept and the repair rules are appended to it rather than replacing it, because
+    the tag grammar lives there.
+
+    The replacement call is plain — no tools. A second tool round here would mean the repair
+    could also decide to update the scene state, and the state was already recorded.
+    """
+    names = [c.strip() for c in cast or () if c.strip()]
+    system = (messages[0].get("content") or "") if messages else ""
+    rules = REPAIR_RULES.replace("{cast}", ", ".join(names) or "the cast")
+
+    body = [{"role": "system", "content": (system + "\n\n" + rules).strip()}]
+    body.extend(messages[1:])
+    body.append({"role": "assistant", "content": draft})
+    body.append(
+        {
+            "role": "user",
+            "content": (
+                "These quotes are the ones with no speaker. Each one, in the order it appears:\n\n"
+                + "\n".join(f"- “{q}”" for q in missing)
+                + "\n\nRewrite the whole reply exactly as it stands, with a "
+                "[char:Name] tag above each of these lines. Change nothing else."
+            ),
+        }
+    )
+
+    async with httpx.AsyncClient(timeout=300) as client:
+        return await _plain_round(client, body)
 
 
 async def generate_stream(messages, lookup, state, on_delta):

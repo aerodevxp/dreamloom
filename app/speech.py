@@ -71,6 +71,13 @@ and `retire_speaker` do the same job for a name that has moved or gone, and `rew
 `retire_name` carry them across a world's transcript and its stored columns — because a name is
 the key that every `[char:Name]`, every `message.speaker` and every `scene.player` resolves by,
 and renaming an entity used to orphan all three.
+
+`unattributed` is the outside half of all this: after a reply is generated it lists the quotes
+that nothing in the reply owns — no tag, no name against them — and the turn is sent back to
+the model for a pass that adds only tags. A guess the renderer makes cannot be relied on, and a
+guess `normalize_reply` freezes is only as good as the prose was; asking the model to say who
+spoke, with its own reply in front of it, is the one step that actually settles the question
+rather than inferring it.
 """
 
 import html
@@ -930,6 +937,11 @@ def normalize_reply(text: str, cast=()) -> str:
     cost the beat its speaker on screen *and* on every later turn, because the stored prose is
     what the model reads back. Promoting it fixes both at once: the beat renders attributed,
     and the transcript handed over next turn already carries the tag.
+
+    This runs *after* the retag pass in `main.run_chat`, so what it sees is already the model's
+    repaired best answer rather than its first draft. Anything it still cannot place is left
+    inline deliberately: a second guess written over the top of the model's own words is worse
+    than the renderer's live one.
     """
     text = (text or "").replace("\r\n", "\n").lstrip("\n")
     if not text:
@@ -943,6 +955,46 @@ def normalize_reply(text: str, cast=()) -> str:
     if not cast_map:
         return text
     return _promote_quotes(text, cast_map)
+
+
+def unattributed(text, cast=()):
+    """Quoted lines in this reply that nothing in it owns, as short extracts.
+
+    This is the audit the retag pass runs on. `parse` can always produce *a* speaker for a
+    quote — that is what the fallback chain is for — but a fallback is a guess, and the guess
+    most often reached ("whoever spoke last") is exactly the coin flip that puts a line in the
+    wrong mouth. So the question asked here is not "who said it" but "does the reply say who
+    said it": a tag of its own, a name sitting against the quote, or the only cast member on
+    that line. Anything else is listed and sent back to the model.
+
+    Structural beats are skipped. A `[char:Name]` beat is already answered; a tool block's
+    quoted values are field names, not speech. Only narrator prose is searched, which is the
+    same body `_promote_body` would lift out of — so a quote this lists is exactly a quote the
+    writer would have had to tag and did not.
+
+    Deliberately *not* reusing `_promote_body`: that returns None for a run where nothing was
+    confident and a string when everything was, but says nothing about a run where it managed
+    two of three. The per-span walk is the only way to see the third.
+    """
+    cast_map = _cast_map(cast)
+    text = (text or "").replace("\r\n", "\n")
+    if not text.strip() or not cast_map:
+        return []
+
+    missing = []
+    for body, _tag, kind in _segments(text, cast_map):
+        if kind is not None and kind[0] != "narrator":
+            continue
+        spans = _spans(body)
+        for start, end, _kind in spans:
+            if _attribute(body, spans, start, end, cast_map, strict=True):
+                continue
+            if _line_attribute(body, start, end, cast_map):
+                continue
+            quote = _bare(body[start:end])
+            if len(quote) >= 2:
+                missing.append(" ".join(quote.split())[:140])
+    return missing
 
 
 def restamp(text, cast=(), default="", names=None, segments=None):

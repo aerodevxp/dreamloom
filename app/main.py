@@ -27,7 +27,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-18-retag"
+BUILD = "2026-12-18-retag2"
 
 KINDS = db.KINDS
 
@@ -1256,6 +1256,50 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
         db.fail_job(job_id, reason(exc))
 
 
+async def repair_speakers(messages, reply, cast, job_id):
+    """Send a reply back for the speaker tags it is missing, and try again if some remain.
+
+    A model writing a turn in one breath does not read it back, so an untagged quote is left to
+    whatever the code guesses at afterwards — and `parse`'s guess is "whoever spoke last",
+    which is exactly the coin flip that puts a line in the wrong mouth in a two-hander. The
+    prompt asks for the tags, but asking is a request; this is the half that checks.
+
+    `speech.unattributed` returns the quotes nothing in the reply owns. Each pass hands the
+    draft back with those quotes listed and `llm.retag`'s rules forbidding a rewrite, so the
+    model is adding tags to its own text rather than generating a new one. The result is
+    re-audited, so a pass that fixes two of three is followed by one for the third — and the
+    passes are capped by `llm.retag_passes()`, because each is a whole model call and a model
+    that has not managed it twice is not going to.
+
+    Failure at any point is swallowed: the draft as it stands is still a valid reply, the
+    renderer will still attribute it, and a repair that costs the turn would be worse than a
+    beat in the wrong mouth.
+    """
+    for attempt in range(1, llm.retag_passes() + 1):
+        missing = speech.unattributed(reply, cast)
+        if not missing:
+            return reply
+        if job_id in _cancel:
+            return reply
+        log.info(
+            "chat job %s: %d quote(s) with no speaker, repair pass %d", job_id, len(missing),
+            attempt,
+        )
+        try:
+            fixed = await llm.retag(messages, reply, cast, missing)
+        except Exception:
+            log.exception("retag pass %d failed for job %s — keeping the draft", attempt, job_id)
+            return reply
+        if not fixed.strip():
+            return reply
+        reply = fixed
+
+    left = speech.unattributed(reply, cast)
+    if left:
+        log.info("chat job %s: %d quote(s) still unattributed after repair", job_id, len(left))
+    return reply
+
+
 async def run_chat(job_id, world_id, timeline_id, scene_id):
     """Ask for the whole reply in one call, and write it only once it has finished.
 
@@ -1271,6 +1315,13 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     assembled never spends a model call at all, and again after it returns. Whatever prose
     arrived is kept either way, because a stopped turn is a short reply rather than a lost one;
     only an empty one is dropped.
+
+    Attribution gets a second pass before the reply is stored. A reply that leaves a quote with
+    no owner at all goes back through `repair_speakers`, which is bounded and safe to lose; only
+    then is `speech.normalize_reply` run, so the freeze-time promotion works on the model's
+    repaired answer rather than on its first draft. That ordering matters: `normalize_reply`
+    only promotes where the prose is confident, so the cleaner the prose is about who spoke,
+    the less of the transcript is left as a render-time guess.
 
     The preset is resolved here, inside the job, so a selector change between the POST and the
     turn is honoured.
@@ -1324,6 +1375,10 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             reply = await llm.generate(messages, lookup, state)
             stopped = job_id in _cancel
 
+        if reply.strip():
+            reply = await repair_speakers(messages, reply, cast, job_id)
+
+        stopped = stopped or job_id in _cancel
         _cancel.discard(job_id)
         final = speech.normalize_reply(reply, cast)
 
