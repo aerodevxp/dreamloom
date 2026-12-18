@@ -541,16 +541,39 @@ let userMoved = false;
 const atBottom = () =>
   scroller.scrollHeight - scroller.scrollTop - window.innerHeight <= NEAR_BOTTOM;
 
-function jump() {
-  scroller.scrollTop = scroller.scrollHeight;
+function scrollToY(y) {
+  scroller.scrollTop = y;
   /* An engine that scrolls the body instead of the root gets the same number. */
-  document.body.scrollTop = scroller.scrollHeight;
-  window.scrollTo(0, scroller.scrollHeight);
+  document.body.scrollTop = y;
+  window.scrollTo(0, y);
+}
+
+function jump() {
+  scrollToY(scroller.scrollHeight);
+}
+
+/* The very top of a message, sat just clear of the sticky chrome instead of under it. Both bars
+   are measured rather than assumed: the header folds on a phone, so the offset is not a
+   constant. `window.scrollY` is the current position because the document is what scrolls. */
+function toStart(el) {
+  if (!el) return;
+  const nav = document.querySelector("nav");
+  const bar = document.querySelector(".scene-bar");
+  const pad = (nav ? nav.getBoundingClientRect().height : 0)
+    + (bar ? bar.getBoundingClientRect().height : 0)
+    + 10;
+  scrollToY(Math.max(0, el.getBoundingClientRect().top + window.scrollY - pad));
 }
 
 /* One call is not enough on its own: at this point the layout is still settling, and a single
-   jump measures a page the stylesheet and the fonts have not finished with. So it jumps, jumps
-   again on the next frame once that frame has been laid out, and is repeated on `load`. */
+   measurement is of a page the stylesheet, the fonts and a decoding avatar have not finished
+   with. So it lands, then lands again on the next frame once that frame has been laid out. */
+function toStartSoon(el) {
+  toStart(el);
+  requestAnimationFrame(() => toStart(el));
+}
+
+/* The same second try for the foot of the page, repeated on `load`. */
 function toLatest() {
   jump();
   requestAnimationFrame(() => { if (stick) jump(); });
@@ -735,8 +758,11 @@ if (target) {
   target = live;
   live.hidden = false;
 }
-/* A reload into a running job is still an arrival at the scene, so it lands at the end too. */
-toLatest();
+/* A turn is read from its first line and not from the foot of the page, so a reload into a
+   running job lands on the start of the message it is filling in. `stick` goes off with it: a
+   reply arriving below the fold must not drag the view off the sentence it just wrote. */
+stick = false;
+toStartSoon(target);
 watchStage();
 
 let closed = false;
@@ -767,8 +793,13 @@ function fail(message) {
    reads as being yanked back to the first message at the exact moment the reply arrives. So
    the page is fetched once instead and only the transcript's own subtree is replaced: the
    beats become the server's markup (cast strips, tools, tags and all), the window's scroll is
-   never touched, and the `?job=` is dropped so a later refresh does not re-attach a finished
-   job.
+   never touched by the swap, and the `?job=` is dropped so a later refresh does not re-attach a
+   finished job.
+
+   What it lands on is the first line of the reply, not the foot of it. A long turn is read from
+   its open, and the bottom of it is a place the reader has not reached yet; arriving there
+   means scrolling back up a paragraph to find where the reply began. `stick` is left off after
+   the jump so a late avatar or a wrapping line cannot pull the view back down to the end.
 
    The stage holds no listeners of its own — everything is delegated from the document — so
    nothing is lost by replacing it. The one thing that cannot survive the swap is the resize
@@ -777,7 +808,6 @@ function fail(message) {
 async function finish() {
   if (closed) return;
   settle();
-  const y = window.scrollY;
   try {
     const r = await fetch(location.pathname, { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -787,9 +817,16 @@ async function finish() {
     if (!fresh || !here) throw new Error("no stage to swap");
     here.replaceWith(fresh);
     watchStage();
-    window.scrollTo(0, y);
     history.replaceState(history.state, "", location.pathname);
-    if (stick) jump();
+
+    /* The reply is the message this job was writing; failing that — a turn whose message row
+       was still being created when the page loaded — the last real one in the fresh stage. The
+       placeholder bubble is skipped because it is hidden by then. */
+    const landed = (pendingMid && fresh.querySelector('.msg[data-mid="' + pendingMid + '"]'))
+      || Array.from(fresh.querySelectorAll(".msg")).filter((n) => n.id !== "live").pop();
+    stick = false;
+    if (landed) toStartSoon(landed);
+    else jump();
   } catch (err) {
     console.warn("[dreamloom] could not settle the turn in place — reloading", err);
     location.reload();
