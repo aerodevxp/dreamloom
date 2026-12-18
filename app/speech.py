@@ -26,6 +26,13 @@ fixed vocabulary rather than arbitrary CSS. The splitting above never sees the t
 inside a beat stays inside it — and anything outside the allowlist is escaped to text or
 dropped, tag with its text kept.
 
+Splitting on quote marks has one trap that is worth naming here because it is invisible until
+it happens: a quote inside an *attribute* (`style="opacity:.8"`) is not a quote in the prose.
+Read as one, it cut the tag in half, the fragment before it stopped parsing as a tag, and the
+attribute value surfaced as a bubble of its own — "opacity:.8" spoken aloud. So every pass that
+looks for quotation marks first masks the markup out (`_mask_tags`), which leaves only the
+quotes that are actually around speech.
+
 Every run also carries a *role* the renderer paints by: a quote is something said, an action is
 the speaker's own prose with nothing said, and everything else is plain narration. The role is
 decided here rather than guessed in the template, and the two are mutually exclusive — a quote
@@ -142,6 +149,22 @@ STYLE_PROPS = {
 }
 
 
+def _mask_tags(text):
+    """Blank out every tag with same-length filler, keeping the newlines inside it.
+
+    The point is that quote marks inside a tag are not quotes in the prose. `style="opacity:.8"`
+    carries a pair around a value, and read as speech it cut the tag in half at `style=`: the
+    leading fragment stopped parsing as a tag, was escaped to text, and the attribute value came
+    out as a bubble of its own. Asking the splitter about the masked string means it only ever
+    sees quotes that are actually around words.
+
+    The filler is one character per character so every offset still indexes the original, which
+    is what lets the caller slice real text against spans found here. Newlines are left alone so
+    line-based helpers (`_line_bounds`) still find the line they are looking for.
+    """
+    return MARKUP.sub(lambda m: re.sub(r"[^\n]", "\x00", m.group(0)), text)
+
+
 def _style(raw):
     kept = []
     for decl in (raw or "").split(";"):
@@ -152,6 +175,13 @@ def _style(raw):
             continue
         if any(bad in value for bad in ("url(", "expression", "<", ">")):
             continue
+        # The declaration is about to be written back inside a `"`-quoted attribute, so its own
+        # quotes have to go. A pair around the whole value is dropped; anything left inside is
+        # downgraded to `'`, which is valid in every property here and cannot end the attribute
+        # early — `font-family:"Lexend"` used to do exactly that and cost the tag its style.
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        value = value.replace('"', "'")
         kept.append(f"{name}: {value}"[:MAX_STYLE])
     return "; ".join(kept)
 
@@ -309,18 +339,24 @@ def _parts(chunk, plain=None):
     unquoted prose is that character's own doing ("she breathes", "the cup goes down") and must
     not read as something said.
 
+    The search runs against a masked copy of the chunk, so an attribute's own quotes are not
+    mistaken for speech and a tag is never cut in half; the runs themselves are then sliced
+    from the real text so nothing masked reaches the output.
+
     The split happens on the raw text and the runs are sanitised one at a time, so a tag that
     straddles a quote boundary (`<em>"hi"</em>`) loses its span rather than leaking an unclosed
-    tag into the beat. The common shape — the tag inside the quotes — is unaffected.
+    tag into the beat. The common shapes — the tag inside the quotes, or a whole tag between
+    two of them — are unaffected.
     """
     parts = []
     pos = 0
-    for match in QUOTED.finditer(chunk):
-        before = chunk[pos:match.start()]
+    for match in QUOTED.finditer(_mask_tags(chunk)):
+        start, end = match.span()
+        before = chunk[pos:start]
         if before:
             parts.append(_piece(before, plain=plain))
-        parts.append(_piece(match.group(0), quoted=True))
-        pos = match.end()
+        parts.append(_piece(chunk[start:end], quoted=True))
+        pos = end
     rest = chunk[pos:]
     if rest:
         parts.append(_piece(rest, plain=plain))
@@ -392,15 +428,20 @@ def kind_of(inner: str, cast_map: dict):
 def _spans(paragraph):
     """Dialogue spans in this paragraph: (start, end, kind), in order, non-overlapping.
 
+    Found on a masked copy, so a `style="..."` between words is not offered up as somebody
+    speaking and its value never becomes a beat. Offsets are the same in both strings, so the
+    caller slices the real paragraph with them.
+
     A dash line is taken whole and any quote inside it is dropped, because the line is already
     one beat and splitting it again would chop a single speech in two.
     """
+    body = _mask_tags(paragraph)
     found = []
-    for m in QUOTED.finditer(paragraph):
-        if len(_bare(m.group(0))) >= 2:
+    for m in QUOTED.finditer(body):
+        if len(_bare(paragraph[m.start():m.end()])) >= 2:
             found.append((m.start(), m.end(), "quote"))
-    for m in DASH_LINE.finditer(paragraph):
-        if len(_bare(m.group(0))) >= 2:
+    for m in DASH_LINE.finditer(body):
+        if len(_bare(paragraph[m.start():m.end()])) >= 2:
             found.append((m.start(), m.end(), "dash"))
     found.sort()
     kept = []
@@ -415,7 +456,8 @@ def _score(paragraph, name_low, start, end, blocked):
     """How strongly this name owns the span at [start, end). Lower is better, None is no.
 
     Both directions count. A name *inside another quote* does not, since that is somebody
-    being spoken to rather than the one speaking.
+    being spoken to rather than the one speaking. `paragraph` is expected to be masked, so a
+    name sitting in an attribute is not read as somebody in the line.
     """
     pattern = re.compile(r"\b" + re.escape(name_low) + r"\b")
     best = None
@@ -441,11 +483,16 @@ def _score(paragraph, name_low, start, end, blocked):
 
 
 def _attribute(paragraph, spans, start, end, cast_map):
-    """The cast name this span most likely belongs to, or "" when nothing is close enough."""
+    """The cast name this span most likely belongs to, or "" when nothing is close enough.
+
+    Scored against a masked copy so the tag markup between a name and its quote counts as
+    neither distance nor a word.
+    """
+    body = _mask_tags(paragraph)
     blocked = [s for s in spans if s[0] != start]
     best_name, best = "", None
     for name_low, name in cast_map.items():
-        score = _score(paragraph, name_low, start, end, blocked)
+        score = _score(body, name_low, start, end, blocked)
         if score is None:
             continue
         if best is None or score < best:
@@ -474,10 +521,12 @@ def _line_attribute(body, start, end, cast_map):
     Two names on the line is a conversation, so nothing is returned and the score (or the
     renderer) keeps it. A name *inside* the quote is excluded — that is usually the person
     being spoken to, and `“Raph, get back”` said by Wren would otherwise attribute itself to
-    Raph.
+    Raph. The line is read masked, so a name in an attribute is not counted either, while the
+    newlines that find the line are preserved.
     """
-    left, right = _line_bounds(body, start, end)
-    around = body[left:start] + "\n" + body[end:right]
+    masked = _mask_tags(body)
+    left, right = _line_bounds(masked, start, end)
+    around = masked[left:start] + "\n" + masked[end:right]
     hits = {
         name
         for name_low, name in cast_map.items()
@@ -623,7 +672,7 @@ def parse_message(text, cast=(), default=""):
         body = (text or "").replace("\r\n", "\n").strip("\n")
         if not body.strip():
             return []
-        action = bool(QUOTED.search(body))
+        action = bool(QUOTED.search(_mask_tags(body)))
         return [_segment("char", default, body, spoken=True, action=action)]
     return parse(text, cast)
 
