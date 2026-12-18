@@ -68,7 +68,7 @@
 <section class="card">
   <h2>Cast</h2>
   {% if npcs %}
-    <p class="muted tiny">The model leads each beat with <code>[narrator]</code> or <code>[char:Name]</code>. Their <code>look</code> lines also feed thumbnails.</p>
+    <p class="muted tiny">Every reply opens with a <code>[cast: …]</code> line naming who is in it, and their faces are shown from it. Their <code>look</code> lines also feed thumbnails.</p>
     <ul class="list">
     {% for n in npcs %}
       <li><a href="/worlds/{{ world.id }}/entities/{{ n.id }}"><strong>{{ n.name }}</strong></a>
@@ -76,7 +76,7 @@
     {% endfor %}
     </ul>
   {% else %}
-    <p class="muted tiny">No NPCs, so replies stay untagged narration. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add one</a>.</p>
+    <p class="muted tiny">No NPCs, so replies carry nobody on their cast line and every beat is narration. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add one</a>.</p>
   {% endif %}
 </section>
 

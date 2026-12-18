@@ -20,9 +20,9 @@ from a speech verb, or from who spoke last, so the renderer shows exactly what t
 and nothing else.
 
 The cast line is derived in code when the model forgets it — every cast name the prose
-mentions, plus the player's own turn where there is one — because a mention scan is a safe
-answer to "who is in this message" in a way it never was to "who said this line". `unattributed`
-only lists what is genuinely missing, so the one repair pass is rare and cheap.
+mentions — because a mention scan is a safe answer to "who is in this message" in a way it
+never was to "who said this line". `unattributed` only lists what is genuinely missing, so the
+one repair pass is rare and cheap.
 
 A third layer sits under both and touches only the *rendering*: markdown emphasis is converted
 to tags first, then each run of prose is sanitised against a small tag allowlist (emphasis,
@@ -609,15 +609,6 @@ def set_cast(text, names, cast=()):
     return f"{head}\n\n{body}" if body else head
 
 
-def _line_bounds(text, start, end):
-    """The line the span at [start, end) sits on, as a slice of boundaries."""
-    left = text.rfind("\n", 0, start) + 1
-    right = text.find("\n", end)
-    if right < 0:
-        right = len(text)
-    return left, right
-
-
 def _paragraph_beats(paragraph, out):
     """Turn one paragraph into beats: narration outside the quotes, a run per quote.
 
@@ -757,9 +748,7 @@ def parse_message(text, cast=(), default=""):
     two halves of it are still not the same thing: a line with no quote marks is speech, while
     one that does carry quotes is cut properly and the runs outside them become their action.
 
-    A narration-mode message goes through `parse`, so its cast comes off who it names. The
-    player's own frozen speaker is handed in as the fallback, so a narrated turn that names
-    nobody still lands on them rather than on the page.
+    A narration-mode message goes through `parse`, so its cast comes off who it names.
     """
     default = (default or "").strip()
     if default:
@@ -773,20 +762,6 @@ def parse_message(text, cast=(), default=""):
         seg["cast"] = [default]
         return [seg]
     return parse(text, cast, default)
-
-
-def _segments(text, cast_map):
-    """Split on recognised tags: [(body, tag literal, kind)], unknown tags left in the body."""
-    found = []
-    pos = 0
-    for match in TAG.finditer(text):
-        kind = kind_of(match.group(0).strip()[1:-1], cast_map)
-        if kind is None:
-            continue
-        found.append((text[pos:match.start()], match.group(0).strip(), kind))
-        pos = match.end()
-    found.append((text[pos:], "", None))
-    return found
 
 
 def normalize_reply(text: str, cast=()) -> str:
@@ -823,9 +798,9 @@ def unattributed(text, cast=()):
     speaks or is written into the reply but is missing from the line. Both are checked against
     the prose, never against what the line "should" have been.
 
-    Structural beats are skipped. A `[char:Name]` beat is already answered; a tool block's
-    quoted values are field names, not speech. Only replies with something actually said are
-    audited at all, so a description-only turn can never be sent back.
+    A tool block is skipped, since its quoted values are field names rather than speech. Only
+    replies with something actually said are audited at all, so a description-only turn can
+    never be sent back.
 
     Deliberately narrow: a line that lists somebody who is merely present is right, not a
     problem, and a reply whose line is complete is finished however many people it holds.

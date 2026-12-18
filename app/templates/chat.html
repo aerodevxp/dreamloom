@@ -61,13 +61,14 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   {% for m in messages %}
     {# A player turn is read from its own frozen speaker, not from who is being played now, so
        switching voice never rewrites the beats already on the page. Rows written before the
-       column existed carry nothing and fall back to the scene's current player — which
-       `parse_message` uses as the cast line, not as a guess about each quote. #}
+       column existed carry nothing and fall back to the scene's current player. The speaker is
+       also carried on the row as `data-fb`, because a repainted turn has to tint the same beats
+       the server would have tinted. #}
     {% set fb = (m.speaker or scene.player) if m.role == 'user' else '' %}
     {% set segs = m.content|speech(cast, fb) %}
-    {# The message's own cast line, off the first beat. It is what the faces at the top are
-       drawn from, and what the beats below are read against: a tagged beat names itself, an
-       untagged one is covered by the row above it. #}
+    {# The message's own cast line, off the first beat. That line is the whole attribution: the
+       faces at the top are drawn from it, and a beat only names itself where the model tagged
+       one. Nothing here guesses. #}
     {% set present = (segs|first).cast if segs else [] %}
     {% set solo = present[0] if present|length == 1 else '' %}
     <div class="msg {{ m.role }}" data-mid="{{ m.id }}"{% if fb %} data-fb="{{ fb }}"{% endif %}>
@@ -81,7 +82,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
             {% set face_voice = fonts.get(name|lower) or '' %}
             <span class="cast-face"{% if face_tint or face_voice %} style="{% if face_tint %}--who: {{ face_tint }}; {% endif %}{% if face_voice %}--font: {{ face_voice }};{% endif %}"{% endif %}>
               <img class="avatar" src="/avatars/{{ world.id }}?name={{ name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
-              {% if not solo or present|length > 1 %}<span class="who">{{ name }}</span>{% else %}<span class="who">{{ name }}</span>{% endif %}
+              <span class="who">{{ name }}</span>
             </span>
           {% endfor %}
         </div>
@@ -128,8 +129,9 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
         {% if segs %}
           {% set low_present = present|map('lower')|list %}
           {% set offered = [] %}
-          {% for n in cast %}{% if n|lower not in offered|map('lower')|list %}{% set _ = offered.append(n) %}{% endif %}{% endfor %}
-          {% for n in present %}{% if n|lower not in offered|map('lower')|list %}{% set _ = offered.append(n) %}{% endif %}{% endfor %}
+          {% set lows = [] %}
+          {% for n in cast %}{% if n|lower not in lows %}{% set _ = offered.append(n) %}{% set _ = lows.append(n|lower) %}{% endif %}{% endfor %}
+          {% for n in present %}{% if n|lower not in lows %}{% set _ = offered.append(n) %}{% set _ = lows.append(n|lower) %}{% endif %}{% endfor %}
           <details class="msg-cast-edit">
             <summary title="Who is in this message — tick the people in it" aria-label="Who is in this message">🎙</summary>
             <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/cast">

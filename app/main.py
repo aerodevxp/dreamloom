@@ -27,7 +27,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-18-retag2"
+BUILD = "2026-12-18-cast2"
 
 KINDS = db.KINDS
 
@@ -1257,36 +1257,35 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
 
 
 async def repair_speakers(messages, reply, cast, job_id):
-    """Send a reply back for the speaker tags it is missing, and try again if some remain.
+    """Send a reply back for the cast line it is missing, and try again if any problem remains.
 
-    A model writing a turn in one breath does not read it back, so an untagged quote is left to
-    whatever the code guesses at afterwards — and `parse`'s guess is "whoever spoke last",
-    which is exactly the coin flip that puts a line in the wrong mouth in a two-hander. The
-    prompt asks for the tags, but asking is a request; this is the half that checks.
+    The line is normally derived in code (`speech.normalize_reply`, called after this), so this
+    only fires for the case code cannot answer: a reply with speech in it that names nobody at
+    all in its prose. The people are only in the model's head, and the model is the one thing
+    that can still say who they were — its own reply in front of it, asked one easy question.
 
-    `speech.unattributed` returns the quotes nothing in the reply owns. Each pass hands the
-    draft back with those quotes listed and `llm.retag`'s rules forbidding a rewrite, so the
-    model is adding tags to its own text rather than generating a new one. The result is
-    re-audited, so a pass that fixes two of three is followed by one for the third — and the
-    passes are capped by `llm.retag_passes()`, because each is a whole model call and a model
-    that has not managed it twice is not going to.
+    It is one line's worth of work rather than a tag per quote, which is why it is allowed to
+    be a model call at all. `speech.unattributed` returns the problems: no line at all, or cast
+    names who speak and were left off one. The draft goes back with those listed and
+    `llm.retag`'s rules forbidding anything but the line itself, and the passes are capped by
+    `llm.retag_passes()` because a model given its own text twice has had every chance.
 
-    Failure at any point is swallowed: the draft as it stands is still a valid reply, the
-    renderer will still attribute it, and a repair that costs the turn would be worse than a
-    beat in the wrong mouth.
+    Failure at any point is swallowed: the draft as it stands is still a valid reply, and
+    `normalize_reply` will stamp whatever it can derive. A repair that cost the turn would be
+    worse than a thin cast line.
     """
     for attempt in range(1, llm.retag_passes() + 1):
-        missing = speech.unattributed(reply, cast)
-        if not missing:
+        problems = speech.unattributed(reply, cast)
+        if not problems:
             return reply
         if job_id in _cancel:
             return reply
         log.info(
-            "chat job %s: %d quote(s) with no speaker, repair pass %d", job_id, len(missing),
-            attempt,
+            "chat job %s: cast line problem (%d item(s)), repair pass %d", job_id,
+            len(problems), attempt,
         )
         try:
-            fixed = await llm.retag(messages, reply, cast, missing)
+            fixed = await llm.retag(messages, reply, cast, problems)
         except Exception:
             log.exception("retag pass %d failed for job %s — keeping the draft", attempt, job_id)
             return reply
@@ -1296,7 +1295,7 @@ async def repair_speakers(messages, reply, cast, job_id):
 
     left = speech.unattributed(reply, cast)
     if left:
-        log.info("chat job %s: %d quote(s) still unattributed after repair", job_id, len(left))
+        log.info("chat job %s: cast line still incomplete after repair", job_id)
     return reply
 
 
@@ -1316,12 +1315,11 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     arrived is kept either way, because a stopped turn is a short reply rather than a lost one;
     only an empty one is dropped.
 
-    Attribution gets a second pass before the reply is stored. A reply that leaves a quote with
-    no owner at all goes back through `repair_speakers`, which is bounded and safe to lose; only
-    then is `speech.normalize_reply` run, so the freeze-time promotion works on the model's
-    repaired answer rather than on its first draft. That ordering matters: `normalize_reply`
-    only promotes where the prose is confident, so the cleaner the prose is about who spoke,
-    the less of the transcript is left as a render-time guess.
+    Attribution gets a second pass before the reply is stored, but only for the case code
+    cannot reach: a reply with speech in it and nobody named. `repair_speakers` bounds it, and
+    `speech.normalize_reply` then writes the cast line — derived from the prose where the model
+    left it out entirely — so what is stored always carries one. Nothing per beat is rewritten:
+    a beat the model tagged keeps that tag, and a beat it did not is carried by the line.
 
     The preset is resolved here, inside the job, so a selector change between the POST and the
     turn is honoured.
@@ -2219,11 +2217,12 @@ async def update_entity(
     columns and anything the old kind had that the new one does not is left in place.
 
     A rename is carried into the transcript here, inside the same transaction. Every stored
-    `[char:Old]`, every `[asleep:Old]`, every player turn stamped `Old` and every scene still
-    playing them resolve by name, and none of them used to follow the row. Left alone the beats
-    keep parsing — they render, attributed, under a name that no longer exists — so the damage
-    is quiet: the avatar 404s, the colour falls back, and the model reads a cast member it
-    cannot find. The case-only comparison means recasing a name still counts as a rename.
+    `[char:Old]`, every `[asleep:Old]`, every cast line holding them, every player turn stamped
+    `Old` and every scene still playing them resolve by name, and none of them used to follow
+    the row. Left alone the beats keep parsing — they render under a name that no longer
+    exists — so the damage is quiet: the avatar 404s, the colour falls back, and the model
+    reads a cast member it cannot find. The case-only comparison means recasing a name still
+    counts as a rename.
     """
     kind = db.normalize_kind(kind)
     form = await request.form()
@@ -2255,8 +2254,9 @@ def delete_entity(world_id: int, entity_id: int):
     """Drop the row and retire their tags.
 
     The prose is not the row's to take with it: a deleted character still said what they said.
-    So their beats become `[narrator]` — the words stay, the name goes — and any scene still
-    playing them goes back to narrating rather than keeping a player no cast chip can light.
+    So their beats become `[narrator]` — the words stay, the name goes — they come off every
+    cast line, and any scene still playing them goes back to narrating rather than keeping a
+    player no cast chip can light.
     """
     with db.session() as conn:
         entity = entity_or_404(conn, world_id, entity_id)
@@ -2812,13 +2812,14 @@ def edit_message(
     Only the text changes — the row keeps its id, its role, its place and its speaker, so
     nothing else in the transcript shifts and an edited line does not silently change hands. An
     assistant reply is normalised on the way in for the same reason `run_chat` normalises one on
-    the way out: an edit that strips the opening `[narrator]` should not leave a beat with no
-    speaker.
+    the way out: an edit that strips the cast line should not leave a reply with no answer to
+    who is in it.
 
     A blank box keeps whatever is already stored rather than writing an empty beat, because an
     empty message renders as a blank bubble with nothing to click.
 
-    Retagging who says what is a separate route — this one is the words, that one is the mouths.
+    Correcting who is in the message is a separate route — this one is the words, that one is
+    the faces.
     """
     text = content.replace("\r\n", "\n").strip()
     with db.session() as conn:
@@ -2832,48 +2833,34 @@ def edit_message(
 
 
 @app.post(
-    "/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/messages/{message_id}/speaker"
+    "/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/messages/{message_id}/cast"
 )
-async def set_message_speakers(
+async def set_message_cast(
     request: Request, world_id: int, timeline_id: int, scene_id: int, message_id: int
 ):
-    """Rewrite which beat is whose.
+    """Rewrite who is in a message.
 
-    The page renders one select per beat, in render order, so the fix is a click rather than
-    hand-typing `[char:Name]` into the message body. Each beat is submitted by index —
-    `speaker_0`, `speaker_1` — with `""` meaning narration; a beat the form did not offer, such
-    as a tool block, simply has no key and is left exactly as it was.
+    The page offers a tick box per cast member, so the fix for a thin or wrong cast line is a
+    click rather than hand-typing `[cast: ...]` into the message body. The names are checked
+    against the world's own cast (plus the turn's frozen speaker) before being written, so a
+    checkbox post cannot introduce somebody the world does not have.
 
-    The list the page rendered is rebuilt here from the stored text with the same call the
-    template used, so an index means the same beat on both sides. If the two disagree on length
-    — an older tab whose cast has since changed — the correction is dropped rather than applied
-    to the wrong lines; `restamp` writes nothing half-way.
+    Ticking nobody is not an error — it writes a bare `[cast]`, which is the correct answer for
+    a reply that is pure description.
 
-    Player turns get the same treatment, but their fallback is the row's own frozen speaker:
-    `parse_message` already attributes a whole player turn to them, and retagging that one beat
-    is how a mis-stamped turn gets corrected.
+    Unlike a per-beat select there is no beat count to go stale, so an open tab can always be
+    saved: the line is rewritten from the names regardless of what the prose has become
+    underneath it.
     """
     form = await request.form()
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
         message = message_or_404(conn, scene_id, message_id)
-        cast = db.cast(conn, world_id)
-        fb = (message["speaker"] or "") if message["role"] == "user" else ""
-        segments = speech.parse_message(message["content"], cast, fb)
-        try:
-            count = int(form.get("count", 0))
-        except (TypeError, ValueError):
-            count = 0
-        if count != len(segments):
-            log.info(
-                "speaker save on message %s dropped: form had %d beat(s), message has %d",
-                message_id, count, len(segments),
-            )
-            return RedirectResponse(
-                scene_url(world_id, timeline_id, scene_id), status_code=303
-            )
-        names = [form.get(f"speaker_{i}") for i in range(count)]
-        text = speech.restamp(message["content"], cast, fb, names, segments)
+        offered = list(db.cast(conn, world_id))
+        if message["role"] == "user" and (message["speaker"] or ""):
+            offered.append(message["speaker"])
+        wanted = [n for n in form.getlist("cast") if n in offered]
+        text = speech.set_cast(message["content"], wanted, offered)
         conn.execute("UPDATE message SET content = ? WHERE id = ?", (text, message_id))
     return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 

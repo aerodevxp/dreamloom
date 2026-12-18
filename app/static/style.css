@@ -1064,7 +1064,7 @@ body.sheet-open { overflow: hidden; }
    `title` and `aria-label` instead. The box is a tap target in its own right. */
 .msg-tools .link,
 .msg-edit > summary,
-.msg-speaker > summary {
+.msg-cast-edit > summary {
   display: grid;
   place-items: center;
   min-width: 1.5rem;
@@ -1102,37 +1102,35 @@ body.sheet-open { overflow: hidden; }
 }
 .msg-edit .inline { gap: 0.5rem; }
 
-/* Retagging who says what. Same disclosure shape as the editor and the same full-width rule
-   once open, because the list is a select per beat and needs the column.
+/* Correcting who is in a message. Same disclosure shape as the editor and the same full-width
+   rule once open, because the list is a tick per cast member and needs the column.
 
-   Attribution by prose is a guess and the guess is written into the transcript, so the wrong
-   one compounds: the model reads it back and continues it. This is the one-click way out, and
-   because it rewrites the tags rather than just the paint, it holds. Each row is a beat in
-   render order with the cast as its options, so the labels line up with the beats directly
-   above them. A tool block is shown as a row with no select — there is nobody to name. */
-.msg-speaker { flex: none; }
-.msg-speaker > summary {
+   This is now the *only* attribution control. A select per beat meant a control per line and
+   an index that could go stale against prose edited underneath it; a tick per person is one
+   decision about the message, written into its `[cast: …]` line, and it is what the model
+   reads back on every later turn — so a correction holds rather than only repainting. */
+.msg-cast-edit { flex: none; }
+.msg-cast-edit > summary {
   list-style: none;
   cursor: pointer;
   color: var(--muted);
   user-select: none;
   transition: color 0.2s ease;
 }
-.msg-speaker > summary::-webkit-details-marker { display: none; }
-.msg-speaker > summary:hover, .msg-speaker[open] > summary { color: var(--accent); }
-.msg-speaker[open] { flex-basis: 100%; }
-.msg-speaker form { display: grid; gap: 0.5rem; margin-top: 0.6rem; }
-.beat-pick {
+.msg-cast-edit > summary::-webkit-details-marker { display: none; }
+.msg-cast-edit > summary:hover, .msg-cast-edit[open] > summary { color: var(--accent); }
+.msg-cast-edit[open] { flex-basis: 100%; }
+.msg-cast-edit form { display: grid; gap: 0.5rem; margin-top: 0.6rem; }
+/* Names in columns rather than one per line: a tick list does not need a full row each, and
+   `auto-fit` folds it back to a single column on a phone by itself. */
+.cast-tick {
   display: grid;
-  gap: 0.2rem;
-  padding: 0.4rem 0;
-  border-top: 1px solid var(--line);
-  color: var(--text);
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.3rem 0.8rem;
 }
-.beat-pick:first-of-type { border-top: none; padding-top: 0; }
-.beat-pick > .muted { font-size: 0.76rem; }
-.beat-pick select { font-size: 0.85rem; }
-.beat-pick code { font-size: 0.85em; }
+.cast-tick label { font-size: 0.85rem; }
+.cast-tick label > span { color: var(--who, var(--text)); }
+
 .muted { color: var(--muted); }
 .error { color: var(--danger); }
 .ok { color: #9fe3b8; }
@@ -1262,7 +1260,7 @@ tr:last-child td { border-bottom: none; }
   transform: rotate(45deg) skew(6deg, 6deg);
 }
 /* A character actually speaking is the confident bubble: opaque, drawn heavier, and with its
-   tail moved to the top centre so the point faces the avatar stacked above it. Same rotated
+   tail moved to the top centre so the point faces the name plate above it. Same rotated
    square, only hung from the top edge and carrying the top and left borders instead, on a
    bubble whose top corners are squared off to meet it. */
 .beat.as-char .msg-body .q,
@@ -1275,8 +1273,7 @@ tr:last-child td { border-bottom: none; }
 .beat.as-char .msg-body .q::before {
   top: -0.46rem;
   bottom: auto;
-  left: 50%;
-  margin-left: -0.42rem;
+  left: 2.6rem;
   border: none;
   border-left: 2px solid var(--who, var(--accent));
   border-top: 2px solid var(--who, var(--accent));
@@ -2046,22 +2043,64 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 }
 .toast.bad .dot { background: var(--danger); animation: none; }
 
-/* Speaker-tagged beats: the face, the name and the prose carry who, in that order.
+/* The cast strip, and the beats under it.
 
-   Only a character beat wears a label. Narration is the resting state — it is most of any
-   reply, so naming it every time spent a line of type on "Narrator" and a glyph on nothing
-   the reader needed told. A nameless beat now *is* narration, the named ones are the ones
-   worth catching.
+   Who is in a message is one line at the top of it rather than a name per bubble: a strip of
+   faces and names, in the speaker's own colour, read once before the prose. It is the answer
+   the model gives to an easy question ("who is here?") instead of the hard one it kept getting
+   wrong ("who said this line?"), so the beats themselves only carry a name where the model
+   tagged one and are otherwise left plain and covered by the row above.
 
-   A character beat is a STACK, not a row: the avatar sits centred at the top, the name under
-   it, and the prose hangs beneath both, so the whole thing reads as one message from one
-   person rather than as a two-column table of portrait and text. The bubble's tail is turned
-   to point up into the avatar, so the words visibly arrive from the face above them. The
-   column is centred, the avatar is drawn large — it is the anchor of the beat, not an icon —
-   and the body is full width so a long speech still fills the line.
+   One name is the solo case and takes the portrait size, centred, because there is exactly one
+   face the whole message belongs to. Several names are a compact reference row — the beats
+   below are a conversation and no single face owns them. Nothing here depends on an avatar
+   having loaded: a 404 drops the picture and leaves the name. */
+.msg-cast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.7rem;
+  align-items: center;
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+.msg-cast .cast-face { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; }
+.msg-cast .who {
+  font-family: var(--font-ui);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--who, var(--muted));
+}
+.msg-cast .avatar {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-color: var(--who, var(--line));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--who, var(--accent)) 28%, transparent);
+}
+/* Solo: the face is the message's anchor, so it is drawn like one — a portrait, ringed in the
+   speaker's colour and lit from behind, with the name under it in the reading column. */
+.msg-cast.solo {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 0.5rem;
+  text-align: center;
+}
+.msg-cast.solo .cast-face { flex-direction: column; gap: 0.25rem; }
+.msg-cast.solo .avatar {
+  width: 4.5rem;
+  height: 4.5rem;
+  border-width: 2px;
+  box-shadow: 0 0 24px color-mix(in srgb, var(--who, var(--accent)) 38%, transparent);
+}
 
-   Nothing here depends on the avatar having loaded: the stack is the same shape with or
-   without it, and a 404 simply removes the picture and leaves the name and prose centred. */
+/* A beat is a stack only when it names somebody itself — a plate and the prose under it. The
+   rest of the time it is bare prose, already covered by the strip above. The face for a beat
+   lives in that strip rather than here, so a solo reply is one portrait and not two. */
 .beat { display: grid; gap: 0.2rem; font-family: var(--font, var(--font-chat)); }
 .beat + .beat { margin-top: 0.8rem; }
 .beat .who {
@@ -2069,32 +2108,12 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   align-items: center;
   gap: 0.3rem;
   font-family: var(--font-ui);
-  font-size: 0.8rem;
+  font-size: 0.74rem;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--who, var(--muted));
 }
-.beat .who::before { content: "🎭"; font-size: 0.85rem; line-height: 1; font-weight: 400; }
-
-.beat.as-char {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-.beat.as-char > .msg-body { width: 100%; }
-/* The face is the anchor of the beat, so it is sized like one: a portrait, not a token. It is
-   ringed in the speaker's own colour and lit from behind so it sits forward of the glass
-   instead of in it, and the gap under it belongs to the label rather than to the picture. */
-.beat.as-char > .avatar {
-  width: 5.5rem;
-  height: 5.5rem;
-  margin-bottom: 0.5rem;
-  border-width: 2px;
-  box-shadow: 0 0 26px color-mix(in srgb, var(--who, var(--accent)) 38%, transparent);
-}
-.beat.as-char > .who { margin-bottom: 0.3rem; }
 
 /* The pending turn and the streaming cursor. */
 .msg.streaming .beat:last-child .msg-body::after {
@@ -2189,22 +2208,20 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   .state-grid { grid-template-columns: 1fr; }
 
   /* The speaker label keeps its name on a phone — it is the one part that says who is
-     talking — at a smaller size, with the glyph kept as the shape cue. */
+     talking — at a smaller size. */
   .beat .who { font-size: 0.7rem; letter-spacing: 0.08em; gap: 0.22rem; }
-  .beat .who::before { font-size: 0.76rem; }
 
   /* Bubbles give back some of their padding here: the column is narrow enough that a long
      speech needs the characters back more than the air. Asides give back their indent too. */
   .msg-body .q { padding: 0.45rem 0.72rem; }
   .msg-body .q::before { left: 0.7rem; bottom: -0.46rem; width: 0.7rem; height: 0.7rem; }
   .msg-body .act { padding-left: 0.5rem; }
-  /* The char tail is centred again after the left-anchored line above, and its offsets are
-     restated because a top tail measured against the left edge would sit off-centre. */
+  /* The char tail is restated after the left-anchored line above, because it hangs from the
+     top edge rather than the bottom corner. */
   .beat.as-char .msg-body .q::before {
     top: -0.4rem;
     bottom: auto;
-    left: 50%;
-    margin-left: -0.35rem;
+    left: 2.2rem;
     width: 0.7rem;
     height: 0.7rem;
   }
@@ -2218,11 +2235,9 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   .thumb.sm, .thumb.xs { max-width: 100%; }
   .thumb-tools form.thumb-upload { flex-basis: 100%; }
 
-  /* List avatars shrink with the type they sit beside; the beat's own face stays comfortably
-     larger than them, because it is the message's anchor rather than a reference mark. */
+  /* List avatars shrink with the type they sit beside. */
   .avatar { width: 1.75rem; height: 1.75rem; }
   .avatar.lg { width: 5rem; height: 5rem; font-size: 1.75rem; }
-  .beat.as-char > .avatar { width: 4.25rem; height: 4.25rem; }
 
   /* The transcript steps down with the column, but only a little — the phone is exactly where
      a too-small face costs the most. */
