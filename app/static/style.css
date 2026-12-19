@@ -1248,10 +1248,11 @@ tr:last-child td { border-bottom: none; }
   --in-y: 0.4rem;
   --tilt: -0.4deg;
   position: relative;
-  /* The watermark behind the words is painted at `z-index: -1`, and a negative layer is only
-     kept above this bubble's own fill by the stacking context it is inside. `translate` and
-     `rotate` already make one, but they are switched off under reduced motion, so the
-     isolation is stated here rather than left to a side effect that can be taken away. */
+  /* The watermark behind the words is painted at `z-index: -1`. On a stacking-context element
+     a negative layer is drawn above the element's own background and below its text, which is
+     the only place it can be both seen and read past — so the bubble is made an isolated
+     context here to hold it there. `translate` and `rotate` would make one anyway, but they
+     are switched off under reduced motion, and the isolation must not go with them. */
   isolation: isolate;
   display: inline-block;
   max-width: 100%;
@@ -1412,46 +1413,57 @@ tr:last-child td { border-bottom: none; }
   border-right-color: transparent;
   border-bottom-color: transparent;
 }
-/* The speaker's own face, hung behind the words.
+/* The speaker's own face, hung behind the words as a ghost of them.
 
-   A bubble is already tinted by who is speaking, but a tint is only a colour, and two people
-   can end up wearing shades close enough to be told apart only by reading the plate. The
-   portrait is the thing that actually reads as them. It sits under the prose as a watermark
-   rather than beside it as a picture: the face is in the cast strip above already, and a
-   second full-size copy would cost the message its height for no new information.
+   The bubble is already tinted by who is speaking, but a tint is only a colour and two people
+   can wear shades close enough to be told apart only by reading the plate. The portrait is the
+   thing that actually reads as them, and it belongs *under* the prose: the words stay the
+   subject, the face is the air they are said in.
 
-   `--avatar` is written onto the beat as a `url()` by the template and by the script alike, and
-   it is simply absent for a beat nobody owns — an unattributed narrator run, or a two-hander
-   whose lines carried no names — in which case the layer paints nothing. There is no `<img>`
-   here and so no `onerror` to clean up either: a speaker with no picture has no background to
-   remove, and the route's 404 is a layer that draws nothing rather than a broken tile.
+   The first version of this put the picture under the fill at 0.22 and the reader just saw a
+   white pill, so all three of the deciding layers are deliberate here:
 
-   The box is a fixed square clamped to the bubble rather than a stretch of its full width.
-   `cover` on a wide, short bubble zooms a face down to a band of forehead; the square keeps
-   the portrait whole, and the mask melts its edges into the fill so the seam is never a
-   rectangle of photograph sitting in a bubble. `z-index: -1` is what puts it over the bubble's
-   own fill and under its text, which is what the isolation on the bubble above is for. */
+     - the layer is painted *above* the bubble's fill, not behind it. `isolation` on the bubble
+       makes it a stacking context, so `z-index: -1` lands over the fill and under the text —
+       the only seam where it can be both visible and readable past;
+     - `luminosity` blends the photo down to a monochrome ghost, so a backlit portrait and a
+       dim one weigh the same (multiply would let the pale one vanish entirely);
+     - the opacity plus a radial mask feather it, so it melts into the fill instead of sitting
+       in the bubble as a rounded rectangle of photograph.
+
+   `--avatar` is written onto the beat as a `url()` by the template and by the stream script
+   alike, and is simply absent for a beat nobody owns — an unattributed narrator run, a state
+   block, a two-hander whose lines carried no names — in which case this layer paints nothing.
+   There is no `<img>` and so no `onerror` to clean up either: a speaker with no picture has no
+   background to drop, and the route's 404 is a layer that draws nothing rather than a broken
+   tile.
+
+   The box is a clamped square rather than a stretch of the full width: `cover` on a wide, short
+   bubble zooms a face down to a band of forehead, while the square keeps the portrait whole
+   and lets the mask dissolve its edges into the fill. The `max-*` pair keeps it inside even a
+   one-line bubble. */
 .msg-body .q::after {
   content: "";
   position: absolute;
   z-index: -1;
-  right: 0.4rem;
+  right: 0.3rem;
   top: 50%;
   translate: 0 -50%;
-  width: 5rem;
-  height: 5rem;
-  max-width: calc(100% - 0.8rem);
-  max-height: calc(100% - 0.8rem);
-  border-radius: 14px;
+  width: 7rem;
+  height: 7rem;
+  max-width: calc(100% - 0.6rem);
+  max-height: calc(100% - 0.6rem);
+  border-radius: 18px;
   background-image: var(--avatar, none);
   background-size: cover;
-  background-position: 50% 22%;
+  background-position: 50% 16%;
   background-repeat: no-repeat;
-  opacity: 0.22;
-  filter: saturate(0.75);
+  opacity: 0.42;
+  mix-blend-mode: luminosity;
+  filter: saturate(0.9) contrast(1.12);
   pointer-events: none;
-  -webkit-mask-image: radial-gradient(closest-side, #000 55%, transparent 100%);
-  mask-image: radial-gradient(closest-side, #000 55%, transparent 100%);
+  -webkit-mask-image: radial-gradient(closest-side, #000 34%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 34%, transparent 100%);
 }
 /* Contrast, restored for everything a bubble may carry. */
 .msg-body .q b, .msg-body .q strong { color: #0c0716; }
@@ -1504,6 +1516,43 @@ tr:last-child td { border-bottom: none; }
 .msg-body .act b, .msg-body .act strong { color: #f2ecfb; }
 .msg-body .act em, .msg-body .act i { color: color-mix(in srgb, var(--who, var(--accent)) 70%, #e4d8f5); }
 .msg-body .act small { color: inherit; opacity: 0.85; }
+
+/* The face behind an action, the same ghost as on a bubble and with the same layers doing the
+   same work — but there is no pale fill here to sit on. The aside is directly on the card, so
+   the portrait is smaller, fainter and feathered harder, and it is the *card* the mask
+   dissolves into rather than a cream pill.
+
+   `.act` has to become the containing and stacking element itself for this, because it has
+   neither `position` nor `isolation` of its own. Without the first, `right` and `top` would
+   measure against the message; without the second, the `z-index: -1` layer would drop behind
+   the card and vanish entirely. Both are declared on the element above rather than here, so
+   they hold for the tail and any future layer too. */
+.msg-body .act { position: relative; isolation: isolate; }
+.msg-body .act::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  right: -0.2rem;
+  top: 50%;
+  translate: 0 -50%;
+  width: 5.5rem;
+  height: 5.5rem;
+  max-width: calc(100% - 0.3rem);
+  max-height: calc(100% - 0.3rem);
+  border-radius: 16px;
+  background-image: var(--avatar, none);
+  background-size: cover;
+  background-position: 50% 18%;
+  background-repeat: no-repeat;
+  /* Lower than a bubble's 0.42: an aside's own ink is a mid-tone against the card, not near
+     black on cream, so a ghost at the bubble's weight starts eating it. */
+  opacity: 0.3;
+  mix-blend-mode: luminosity;
+  filter: saturate(0.9) contrast(1.1);
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(closest-side, #000 28%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 28%, transparent 100%);
+}
 
 /* The tag set a beat may carry, styled to sit in the surface rather than shout over it. Kept
    narrow on purpose: these are the shapes that read inside a paragraph, and a model that
@@ -2506,8 +2555,23 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
      hanging off a shrunken corner. */
   .msg-body .q { padding: 0.45rem 0.72rem; }
   /* The watermark gives back its share of a narrow bubble too: the square is small enough to
-     leave the prose its column, and the clamp still keeps it inside a one-line bubble. */
-  .msg-body .q::after { width: 3.6rem; height: 3.6rem; right: 0.3rem; }
+     leave the prose its column, the clamp still keeps it inside a one-line bubble, and the
+     opacity drops with it so a small ghost does not sit heavier than a large one. */
+  .msg-body .q::after {
+    width: 4.8rem;
+    height: 4.8rem;
+    right: 0.25rem;
+    opacity: 0.36;
+  }
+  /* The aside's ghost shrinks and fades with it for the same reason, and one step further:
+     on a phone an action run is often only a few words wide, so a face at desktop size would
+     cover the words rather than sit behind them. */
+  .msg-body .act::after {
+    width: 3.8rem;
+    height: 3.8rem;
+    right: -0.1rem;
+    opacity: 0.24;
+  }
   .msg-body .q::before { width: 0.7rem; height: 0.7rem; }
   .beat[data-side="left"] .msg-body .q::before { left: 0.7rem; bottom: -0.46rem; }
   .beat[data-side="right"] .msg-body .q::before { right: 0.7rem; bottom: -0.46rem; }
