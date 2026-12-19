@@ -133,18 +133,26 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
            against the speaker's own name, so the same person always speaks from the same
            corner; a beat with nobody on it keeps the plain left.
 
-           `--avatar` is that same speaker's face, handed over for the watermark behind the
-           bubble rather than for a picture in the flow — the `::after` rule in style.css reads
-           it. It is written only when the beat owns somebody, so an untagged narrator run
-           hangs nothing behind it. #}
+           `--avatar` is that same speaker's face, and it serves two jobs: the portrait in this
+           section's header, and the ghost of it washed across the section behind the prose.
+           It is written only when the beat owns somebody, so an untagged narrator run has
+           neither. `owner` is also what decides the header face, so narration stays plain and
+           a character section is unmistakably theirs. #}
         {% set owner = seg.name or fallback %}
         {% set tint = colors.get(owner|lower) if owner else '' %}
         {% set voice = fonts.get(owner|lower) if owner else '' %}
         {% set plate = seg.name if (seg.name and present|length > 1) else '' %}
         <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}" data-side="{{ seg.side or 'left' }}"{% if owner or tint or voice %} style="{% if owner %}--avatar: url('/avatars/{{ world.id }}?name={{ owner|urlencode }}'); {% endif %}{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
           {% if seg.speaker == 'state' %}<span class="state-tag">state</span>{% endif %}
-          {% if plate %}
-            <span class="who">{% if seg.asleep %}<span aria-hidden="true">🌙</span> {% endif %}{{ plate }}</span>
+          {% if owner or plate %}
+            <div class="beat-head">
+              {% if owner %}
+                <img class="avatar beat-face" src="/avatars/{{ world.id }}?name={{ owner|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+              {% endif %}
+              {% if plate %}
+                <span class="who">{% if seg.asleep %}<span aria-hidden="true">🌙</span> {% endif %}{{ plate }}</span>
+              {% endif %}
+            </div>
           {% endif %}
           {# The marks are the theme's own pair, put back here because the split takes them off
              the run. The streamed beats use the identical pair, so a line does not change shape
@@ -485,9 +493,9 @@ function face(name) {
   return img;
 }
 
-/* The cast strip: everyone the message says is in it, at the top of it. One name is the solo
-   layout and takes the portrait size; more than one is a compact reference row, because there
-   is no single face the beats belong to. */
+/* The cast strip: everyone the message says is in it, at the top of it, as one compact row.
+   It is the message's overview and not its portrait — the portrait belongs to the beat that
+   owns it (see `beat()` below), so a solo reply does not print the same face twice. */
 function castStrip(names) {
   if (!names || !names.length) return null;
   const box = document.createElement("div");
@@ -511,7 +519,11 @@ function castStrip(names) {
 /* `seg` already carries the message's cast line and its own `side`, so this needs nothing
    handed in. Colour comes from the beat's own tag, or from the only name on the line when
    there is one; a plate is only added where a tag named somebody and the strip holds more
-   than one, since otherwise the strip directly above already says it. */
+   than one, since otherwise the strip directly above already says it.
+
+   The header portrait is the section's own face, and it is a real `<img>` — the same picture
+   the `--avatar` ghost washes across the section, but visible at plate scale. It is skipped
+   for a state block, which is machine output and belongs to nobody. */
 function beat(seg) {
   const list = seg.cast || [];
   const solo = list.length === 1 ? list[0] : "";
@@ -533,7 +545,7 @@ function beat(seg) {
      quote in the name into `%22`. */
   if (owner) {
     const src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(owner);
-    el.style.setProperty("--avatar", 'url("' + src + '")');
+    el.style.setProperty("--avatar", 'url(\"' + src + '\")');
   }
 
   if (seg.speaker === "state") {
@@ -544,12 +556,20 @@ function beat(seg) {
   }
 
   const plate = seg.name && list.length > 1 ? seg.name : "";
+  const head = document.createElement("div");
+  head.className = "beat-head";
+  if (owner && seg.speaker !== "state") {
+    const img = face(owner);
+    img.className = "avatar beat-face";
+    head.append(img);
+  }
   if (plate) {
     const label = document.createElement("span");
     label.className = "who";
     label.textContent = (seg.asleep ? "\u{1F319} " : "") + plate;
-    el.append(label);
+    head.append(label);
   }
+  if (head.children.length) el.append(head);
 
   const parts = seg.parts || [{ text: seg.text, quoted: false }];
   const body = document.createElement("div");
