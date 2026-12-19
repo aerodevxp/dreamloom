@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS scene (
     brief TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL DEFAULT 'narrator',
     player TEXT NOT NULL DEFAULT '',
+    player_from TEXT NOT NULL DEFAULT '',
     reply_paragraphs INTEGER NOT NULL DEFAULT 2,
     when_at TEXT NOT NULL DEFAULT '',
     opened_at TEXT NOT NULL DEFAULT '',
@@ -634,6 +635,7 @@ def init_db():
         _ensure_column(conn, "scene", "summary", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "scene", "brief", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "scene", "reply_paragraphs", "INTEGER NOT NULL DEFAULT 2")
+        _ensure_column(conn, "scene", "player_from", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "message", "scene_id", "INTEGER")
         _ensure_column(conn, "job", "timeline_id", "INTEGER")
         _ensure_column(conn, "job", "scene_id", "INTEGER")
@@ -1089,6 +1091,35 @@ def set_scene_when(conn, scene_id, when_at, stamp=True):
         conn.execute("UPDATE scene SET state_at = datetime('now') WHERE id = ?", (scene_id,))
 
 
+def set_scene_player_from(conn, scene_id, name):
+    """Remember who the player has just stopped speaking for.
+
+    Holds the *outgoing* name (or the `narrating` sentinel when there was nobody), never the
+    current one, and is only ever written by the point-of-view switch when the two actually
+    differ. `prompt.switch_directive` turns it into the note that hands that character back to
+    the model.
+
+    It is sticky: nothing here is spent by a turn. It stays until the next switch overwrites it
+    or `clear_scene_player_from` is called from the dismiss button, so a turn can never quietly
+    eat a note the reader has not acknowledged.
+    """
+    conn.execute(
+        "UPDATE scene SET player_from = ? WHERE id = ?", ((name or "").strip(), scene_id)
+    )
+
+
+def clear_scene_player_from(conn, scene_id, expected):
+    """Dismiss the pending switch note — but only the one that was actually on screen.
+
+    Matching on the stored value keeps a dismiss pressed against a stale page from clearing a
+    note that a later switch has already replaced.
+    """
+    conn.execute(
+        "UPDATE scene SET player_from = '' WHERE id = ? AND player_from = ?",
+        (scene_id, (expected or "").strip()),
+    )
+
+
 def set_scene_brief(conn, scene_id, brief):
     conn.execute("UPDATE scene SET brief = ? WHERE id = ?", (str(brief or "").strip(), scene_id))
 
@@ -1287,7 +1318,7 @@ def latest_scene(conn, timeline_id):
 
 def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None, when_at=None,
               brief=None, location=None, time=None, agenda=None, opened_at=None, agenda_ai=None,
-              preset_id=None, reply_paragraphs=None):
+              preset_id=None, reply_paragraphs=None, player_from=None):
     position = conn.execute(
         "SELECT COALESCE(MAX(position), -1) + 1 FROM scene WHERE timeline_id = ?", (timeline_id,)
     ).fetchone()[0]
@@ -1296,6 +1327,7 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
         mode is None or player is None or when_at is None or brief is None
         or location is None or time is None or agenda is None or opened_at is None
         or agenda_ai is None or preset_id is None or reply_paragraphs is None
+        or player_from is None
     )
     if missing:
         previous = current_scene(conn, timeline_id)
@@ -1324,6 +1356,10 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
                 preset_id = timeline.get("preset_id")
             if reply_paragraphs is None:
                 reply_paragraphs = 2
+            # Deliberately NOT inherited. A switch note is about the scene it was made in; a
+            # brand-new scene starts clean and says nothing about a pick that predates it.
+            if player_from is None:
+                player_from = ""
         else:
             if mode is None:
                 mode = previous["mode"]
@@ -1347,6 +1383,8 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
                 preset_id = previous.get("preset_id")
             if reply_paragraphs is None:
                 reply_paragraphs = previous.get("reply_paragraphs") or 2
+            if player_from is None:
+                player_from = ""
 
     if not (when_at or "").strip():
         when_at = date.today().isoformat()
@@ -1360,10 +1398,10 @@ def add_scene(conn, timeline_id, title=None, summary="", mode=None, player=None,
 
     cur = conn.execute(
         "INSERT INTO scene (timeline_id, position, title, summary, brief, mode, player, "
-        "reply_paragraphs, when_at, opened_at, location, time, agenda, agenda_ai, preset_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "player_from, reply_paragraphs, when_at, opened_at, location, time, agenda, agenda_ai, "
+        "preset_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (timeline_id, position, clean_title(title, f"Scene {position + 1}"), summary,
-         brief or "", normalize_mode(mode), player or "",
+         brief or "", normalize_mode(mode), player or "", (player_from or "").strip(),
          normalize_paragraphs(reply_paragraphs), when_at.strip(), opened_at.strip(),
          str(location or "").strip(), str(time or "").strip(), str(agenda or "").strip(),
          1 if agenda_ai else 0, preset_id),
@@ -1449,7 +1487,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
             earlier["mode"], earlier["player"], earlier["when_at"],
             earlier.get("brief") or "", earlier["location"], earlier["time"], earlier["agenda"],
             earlier["opened_at"], earlier["agenda_ai"], earlier.get("preset_id"),
-            earlier.get("reply_paragraphs"),
+            earlier.get("reply_paragraphs"), earlier.get("player_from"),
         )
         conn.execute(
             "INSERT INTO message (scene_id, role, content, speaker, created) "
@@ -1462,7 +1500,7 @@ def branch_timeline_from_scene(conn, world_id, timeline, scene, message_id):
         conn, new_timeline, scene["title"], scene["summary"], scene["mode"], scene["player"],
         scene["when_at"], scene.get("brief") or "", scene["location"], scene["time"],
         scene["agenda"], scene["opened_at"], scene["agenda_ai"], scene.get("preset_id"),
-        scene.get("reply_paragraphs"),
+        scene.get("reply_paragraphs"), scene.get("player_from"),
     )
     conn.execute(
         "INSERT INTO message (scene_id, role, content, speaker, created) "
@@ -1498,7 +1536,7 @@ def branch_timeline(conn, world_id, timeline):
             conn, new_id, scene["title"], scene["summary"], scene["mode"], scene["player"],
             scene["when_at"], scene.get("brief") or "", scene["location"], scene["time"],
             scene["agenda"], scene["opened_at"], scene["agenda_ai"], scene.get("preset_id"),
-            scene.get("reply_paragraphs"),
+            scene.get("reply_paragraphs"), scene.get("player_from"),
         )
         conn.execute(
             "INSERT INTO message (scene_id, role, content, speaker, created) "

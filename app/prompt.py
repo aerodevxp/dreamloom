@@ -21,6 +21,12 @@ HISTORY_FLOOR = 0.3
 
 MODE_LABELS = {"narrator": "narrator", "character": "character"}
 
+# The sentinel `scene.player_from` holds when the player walked out of character rather than
+# out of another character. It cannot be an empty string, because empty already means "no
+# switch is pending", so a nameless placeholder carries the one case the note could otherwise
+# not tell apart: narration → a character.
+NARRATING = "narrating"
+
 # Who owns which voice.
 #
 # Two rules, and only one of them is absolute: a line the player has already written is theirs
@@ -349,6 +355,7 @@ def context(world, timeline, scene):
         "scene_brief": scene.get("brief") or "",
         "scene_mode": normalize_mode(scene.get("mode")),
         "scene_player": scene.get("player") or "",
+        "scene_player_from": scene.get("player_from") or "",
     }
 
 
@@ -391,6 +398,56 @@ def label_turns(history, fallback=""):
         who = (m.get("speaker") or fallback or "").strip() or "Narrator"
         out.append({"role": "user", "content": f"{who}: {m.get('content') or ''}"})
     return out
+
+
+def switch_directive(scene):
+    """The note that tells the model the player changed hands mid-scene.
+
+    Driven by `scene.player_from` — the name the player has just stopped speaking for (or the
+    `NARRATING` sentinel when they were narrating). It is written by the point-of-view switch
+    when the pick actually changes.
+
+    It is sticky, not one-shot. A note that vanished after a single turn was gone the moment a
+    turn was stopped, retried or abandoned, and the reader had no way to tell whether the model
+    had ever read it. It now stands until it is dismissed by hand or replaced by the next
+    switch, and the transcript shows exactly the text that goes into the prompt.
+
+    All three directions are spelled out rather than left as an empty slot: "instead of
+    narrating" and "is no longer playing X" are both true statements about the two ways in and
+    out of character mode, and neither could be reached by interpolating a name.
+
+    The outgoing clause is the half that matters. A note that only said who the player is now
+    would be restating a picker the model can already see, and the character they walked away
+    from would be left standing in the scene doing nothing — which is the stall this exists to
+    prevent.
+    """
+    came = (scene.get("player_from") or "").strip()
+    if not came:
+        return ""
+    now = ""
+    if normalize_mode(scene.get("mode")) == "character":
+        now = (scene.get("player") or "").strip()
+
+    left_narration = came.casefold() == NARRATING
+    if left_narration and not now:
+        return ""
+    if not left_narration and came.casefold() == now.casefold():
+        return ""
+
+    if left_narration:
+        return (
+            f"[USER is no longer narrating and will now be playing {now}. Their lines and "
+            "actions are theirs from here — do not answer for them.]"
+        )
+    if now:
+        return (
+            f"[USER will now be playing {now} instead of {came}. If {came} is still relevant "
+            "within this context, please generate their actions and dialogue as well.]"
+        )
+    return (
+        f"[USER is no longer playing {came} and will now narrate. If {came} is still relevant "
+        "within this context, please generate their actions and dialogue as well.]"
+    )
 
 
 def point_of_view(scene, free_turn=True):
@@ -880,10 +937,15 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     through the same `render`, so a token works in either and an extra can never be a second
     kind of text.
 
-    The appended directives — point of view, length, timeframe, clock, brief, agenda, state
-    cadence, cast, tags, sleep and formatting — are not part of any preset. They survive a
-    preset, a raw override and a deleted section, because they are the contract rather than the
-    house style.
+    The appended directives — point of view, a pending player switch, length, timeframe, clock,
+    brief, agenda, state cadence, cast, tags, sleep and formatting — are not part of any preset.
+    They survive a preset, a raw override and a deleted section, because they are the contract
+    rather than the house style.
+
+    The switch note sits directly under the point of view because it is the most specific
+    version of it: that paragraph says whose voice is open in general, this one says whose voice
+    has just changed hands and asks for the character left behind. It is included for as long as
+    it stands rather than for one turn, so a stopped turn cannot quietly swallow it.
 
     Whether the player has just taken a turn is read off the raw history before it is trimmed,
     and decides how much of the cast the prompt opens up — see `player_just_spoke`. It is
@@ -908,6 +970,9 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
         system = "\n\n".join(p for p in parts if p.strip())
 
     extra_parts = [point_of_view(current or {}, free_turn)]
+    switching = switch_directive(current or {})
+    if switching:
+        extra_parts.append(switching)
     extra_parts.append(length_directive(current or {}))
     extra_parts.append(when_directive(current or {}))
     extra_parts.append(clock_directive(current or {}))

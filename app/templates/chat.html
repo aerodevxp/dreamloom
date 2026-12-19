@@ -74,6 +74,22 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   {% set wash = 'haze' %}
 {% endif %}
 
+{# The pending voice switch, said plainly and in the place the prompt spends it. It is the same
+   string the assembler sends, so the strip is not a summary of the prompt — it is the prompt's
+   own line. It stands until the ✕ dismisses it or the next switch replaces it, and it sits
+   OUTSIDE the stage on purpose: `finish()` swaps the stage out on every landed turn, and a
+   strip inside it would be torn down and rebuilt under the reader mid-turn.
+
+   The dismiss is a form so it works with JS off; the handler takes over otherwise and keeps the
+   stream and the scroll intact. #}
+<p class="switch-note" id="switch-note"{% if not switch_note %} hidden{% endif %}>
+  <span id="switch-note-text">{{ switch_note }}</span>
+  <form method="post" id="switch-note-dismiss"
+        action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/switch-note/dismiss">
+    <button class="link" title="Dismiss — stop telling the model about the switch" aria-label="Dismiss the voice-switch note">✕</button>
+  </form>
+</p>
+
 <section class="stage" data-wash="{{ wash }}">
   {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
   {% for m in messages %}
@@ -748,6 +764,40 @@ const povInput = povBox.querySelector('input[name="player"]');
 const povCustom = povBox.querySelector(".pov-custom");
 const povCustomChip = povCustom ? povCustom.querySelector("summary") : null;
 
+/* The pending voice-switch strip. It sits OUTSIDE the stage, so `finish()` replacing the stage
+   never touches it and its dismiss handler survives every turn. The text goes into its own
+   span so the dismiss button is not rewritten by a text assignment. An empty string hides it,
+   which is what a switch back to the pick already held has to do. */
+function setSwitchNote(text) {
+  const strip = document.getElementById("switch-note");
+  if (!strip) return;
+  const label = document.getElementById("switch-note-text");
+  if (label) label.textContent = text || "";
+  strip.hidden = !text;
+}
+
+/* Dismissing is a fetch so the stream and the scroll survive it. A navigation would rebuild
+   the stream on the redirect and drop the reader wherever the page happens to land. The form
+   is the no-JS path, and it is what the failure fallback posts too. */
+const switchForm = document.getElementById("switch-note-dismiss");
+if (switchForm) {
+  switchForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const strip = document.getElementById("switch-note");
+    if (strip) strip.hidden = true;
+    try {
+      const r = await fetch(switchForm.action, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+    } catch (err) {
+      console.warn("[dreamloom] could not dismiss the switch note, falling back", err);
+      switchForm.submit();
+    }
+  });
+}
+
 /* Repaint one already-sent player beat. The server re-parses each row under its own stored
    speaker, so a switch only changes the turns that were narration before the column existed —
    the ones stamped with a name come back exactly as they were. The whole message is rebuilt,
@@ -812,6 +862,10 @@ function applyPov(d) {
     povCustom.open = false;
     if (povCustomChip) povCustomChip.classList.toggle("on", !!playing && !named);
   }
+
+  /* The strip says what the next turn will be told. It is set from the server's own note, so
+     a switch back to the pick already held empties it and the strip hides itself. */
+  setSwitchNote(d.switch_note);
 
   for (const [mid, segs] of Object.entries(d.user_beats || {})) paintUser(mid, segs);
 }
@@ -949,7 +1003,10 @@ function fail(message) {
    watch, which was aimed at the old subtree, so it is pointed at the fresh one here. A fetch
    or parse that fails still falls back to the reload. This is also the path a cancelled turn
    takes: the row is already `cancelled` by the time the stream reports it, the worker has
-   stopped, and what comes back is whatever prose it kept. */
+   stopped, and what comes back is whatever prose it kept.
+
+   The switch strip is outside the stage and so is untouched by the swap. It is not spent by a
+   turn any more either, so it simply stays on screen — which is the point of it. */
 async function finish() {
   if (closed) return;
   settle();

@@ -1430,6 +1430,11 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     History is read with each player turn's own `speaker` so the assembler can label it. The
     scene's current player is only a fallback for rows written before the column existed.
 
+    A point-of-view switch note (`scene.player_from`) is *not* spent here. It rides every turn
+    until it is dismissed by hand on the chat page, so a turn that was stopped, retried or
+    abandoned can never quietly eat a note the reader has not acknowledged — and the note
+    itself stays visible at the top of the transcript for as long as it is in the prompt.
+
     The flag is popped in a `finally` rather than at each read, so a turn that ends in an
     exception cannot leave the scene looking permanently stopped.
     """
@@ -2836,6 +2841,10 @@ def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int)
     `fonts` is name → font family for whoever in this world has chosen a voice, already
     resolved from the stored key to the stylesheet's own stack.
 
+    `switch_note` is the pending point-of-view note, rendered from the same function the
+    assembler uses, so the strip above the transcript says exactly what the next turn will
+    send. It is empty for an ordinary scene, and it stands until it is dismissed by hand.
+
     Every user message carries its own `speaker`, so the transcript is read from the rows.
     `scene.player` is still passed implicitly by the template as a fallback for rows written
     before the column existed.
@@ -2877,6 +2886,7 @@ def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int)
         presets=available,
         extras=extras,
         pending=pending,
+        switch_note=prompt.switch_directive(scene),
         error=None,
         thumb_error="",
         thumb_job=0,
@@ -3101,6 +3111,19 @@ async def set_scene_mode(
     with. The repaint that comes back re-parses each of the player's past beats under *its own*
     speaker, falling back to the new player only for rows written before the column existed.
 
+    The outgoing name is recorded alongside (`scene.player_from`) whenever the pick actually
+    changes, which is what `prompt.switch_directive` turns into the note that hands that
+    character back to the model. Going *into* a character from narration has nobody to name, so
+    the `NARRATING` sentinel is stored instead — "instead of a character" and "instead of
+    narrating" are different sentences and neither is an empty slot. A re-post of the same pick
+    writes nothing, so a note already standing survives a picker that is clicked twice. The
+    case-only comparison means recasing a name is not a switch.
+
+    The fresh note is answered with the repaint so the transcript's strip changes on the click
+    rather than on the next load. It is read back off the row that was just written, not built
+    from the form, so it goes through the same function and the same guards the assembler uses
+    — a switch back to the pick already held yields an empty string and hides the strip.
+
     The picker is a fetch, so this answers with JSON. A plain form post still works — it gets a
     redirect and a reload instead.
     """
@@ -3108,10 +3131,15 @@ async def set_scene_mode(
     player = player.strip() if mode == "character" else ""
 
     with db.session() as conn:
-        scene_or_404(conn, timeline_id, scene_id)
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        was = (scene.get("player") or "").strip()
+        if was.casefold() != player.casefold():
+            db.set_scene_player_from(conn, scene_id, was or prompt.NARRATING)
         conn.execute(
             "UPDATE scene SET mode = ?, player = ? WHERE id = ?", (mode, player, scene_id)
         )
+        fresh = db.one(conn.execute("SELECT * FROM scene WHERE id = ?", (scene_id,)))
+        note = prompt.switch_directive(fresh or {})
         cast = db.cast(conn, world_id)
         tint = db.color_for(conn, world_id, player) if player else ""
         voice = cast_font_css(conn, world_id, player) if player else {}
@@ -3130,6 +3158,7 @@ async def set_scene_mode(
                 "player": player,
                 "tint": tint,
                 "voice": voice,
+                "switch_note": note,
                 "user_beats": {
                     str(row["id"]): speech.parse_message(
                         row["content"], cast, row["speaker"] or player
@@ -3138,6 +3167,26 @@ async def set_scene_mode(
                 },
             }
         )
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/switch-note/dismiss")
+def dismiss_switch_note(world_id: int, timeline_id: int, scene_id: int, request: Request):
+    """Put the voice-switch note away.
+
+    The note rides every turn until it is asked to stop, so there has to be a way to ask. It is
+    cleared against the value that is actually on the row, so a dismiss pressed on a stale tab
+    cannot wipe a note a later switch has already replaced.
+
+    Answering JSON on `Accept` follows the POV picker and Stop: the chat page fetches this so
+    its own scroll and stream survive, and the plain form post still works without JS.
+    """
+    with db.session() as conn:
+        scene = scene_or_404(conn, timeline_id, scene_id)
+        db.clear_scene_player_from(conn, scene_id, scene.get("player_from") or "")
+
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        return JSONResponse({"ok": True})
     return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 
 
