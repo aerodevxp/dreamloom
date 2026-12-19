@@ -179,6 +179,114 @@ def is_full(text):
     """
     return len((text or "").split()) >= FULL_PROMPT_WORDS
 
+# ---------- staging ----------
+
+# Anything that reads as spoken text rather than direction. Double quotes and guillemets are
+# always speech; a single quote only counts when it is not an apostrophe between two letters,
+# so "don't" stays direction while 'not now' is speech. A possessive plural ("the dogs'
+# bowls") reads as speech here — rare enough in direction that pairing quotes to be certain
+# is not worth the code.
+_QUOTES = re.compile(
+    r"[\"\u201c\u201d\u201e\u00ab\u00bb]"
+    r"|(?<![A-Za-z])['\u2018]"
+    r"|['\u2018](?![A-Za-z])"
+)
+
+# The whole line marking a note assembly stamped on a direction turn. A line of its own, found
+# by exact prefix, so `without_direction` cuts at it and never at a "[" the player typed.
+DIRECTION_MARK = "[direction]"
+
+# Cut back off by `run_chat` if the beat gets written, so the note and its opposite are never
+# in the same prompt: this one asks for the beat, `staging_note` says the beat exists.
+DIRECTION_NOTE = (
+    "\n\n" + DIRECTION_MARK + " This turn of the player's names somebody and puts nothing in "
+    "quotes, so it is direction rather than dialogue. Write that beat out first — what the "
+    "named character actually does and says — and then continue from it. Do not answer an "
+    "attempt that has not been written yet."
+)
+
+
+def needs_staging(scene, history, cast):
+    """Whether the player's turn is direction that has to be written before it is answered.
+
+    Narrow on purpose, and every clause of that narrowness earned. Narrator mode, because a
+    character-mode turn is already spoken as somebody. The player's own turn, because that is
+    the only row that can be direction. No quote marks, because a turn with speech in it is
+    already a written beat. And at least one cast name, because scenery — "the lamp gutters" —
+    names nobody and answers perfectly well in one call.
+
+    A name matches on word boundaries, which is what keeps "Raphael" from triggering a cast
+    entry named Raph while letting "Raph's not sure" through (the apostrophe is not a word
+    character, so the boundary still holds).
+
+    `history` is the raw transcript, read before `label_turns` prefixes anything: a labelled
+    turn would not be the player's words any more and the name and the quotes would be read
+    out of the label as readily as out of the prose.
+    """
+    if normalize_mode((scene or {}).get("mode")) != "narrator":
+        return False
+    if not history:
+        return False
+    last = history[-1]
+    if (last.get("role") or "") != "user":
+        return False
+
+    text = (last.get("content") or "").strip()
+    if not text or _QUOTES.search(text):
+        return False
+
+    lowered = text.casefold()
+    for name in cast or ():
+        name = (name or "").strip().casefold()
+        if not name:
+            continue
+        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", lowered):
+            return True
+    return False
+
+
+def without_direction(content):
+    """The player's turn with the stamped direction note cut back off.
+
+    The note is only ever appended in memory by `assemble` and is never stored, so finding it
+    is the exception rather than the rule: a turn that was trimmed, an assistant message that
+    was never stamped, or a flagged `[direction]` the player typed themselves all come back
+    untouched.
+    """
+    text = content or ""
+    at = text.find("\n\n" + DIRECTION_MARK)
+    return text[:at].rstrip() if at != -1 else text
+
+
+def staging_note(cast, history):
+    """The note that takes the direction note's place once the beat has been written.
+
+    The player's turn now sits under an assistant beat that *is* what they asked for, so the
+    note has to say the opposite of what it said: the beat exists, continue from it rather
+    than writing it again. It is a replacement, not a second note, because two notes on one
+    turn is two instructions and the model picks whichever it read last.
+
+    Whoever the direction named is repeated here, because the staged beat's own cast line is
+    the only other place they might appear and a name that arrives in the scene for the first
+    time has nothing else anchoring it.
+    """
+    lowered = ""
+    if history:
+        lowered = (history[-1].get("content") or "").casefold()
+    named = [
+        (name or "").strip()
+        for name in (cast or ())
+        if (name or "").strip()
+        and re.search(rf"(?<!\w){re.escape(name.strip().casefold())}(?!\w)", lowered)
+    ]
+    who = ", ".join(named)
+    asked = f"{who}'s direction" if who else "the player's direction"
+    return (
+        "\n\n" + DIRECTION_MARK + f" continued — the beat above is {asked} written out. "
+        "Continue from it, in the same scene and at the same instant: answer what that beat "
+        "set moving rather than writing it again, and do not repeat, replay or paraphrase "
+        "any of it."
+    )
 
 def _stamped(previous):
     match = STAMPED.search((previous or "").strip())
@@ -790,8 +898,8 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     ctx["story_before"] = before
     ctx["story_after"] = after
     free_turn = not player_just_spoke(history)
+    staging = needs_staging(current or {}, history, cast)
     history = label_turns(history, (current or {}).get("player") or "")
-
     if world["use_raw_prompt"]:
         system = render(world["raw_prompt"], ctx)
     else:
@@ -834,7 +942,8 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     entry_text, _ = entries_block(entries, max(0, spare - floor))
     history_room = max(spare - len(entry_text), floor)
     kept, trimmed = fit_history(history, min(history_room, HISTORY_BUDGET_CHARS))
-
+    if staging and kept and kept[-1].get("role") == "user":
+        kept[-1] = {"role": "user", "content": kept[-1]["content"] + DIRECTION_NOTE}
     recap = ""
     summary = ((current or {}).get("summary") or "").strip()
     if trimmed and summary:
