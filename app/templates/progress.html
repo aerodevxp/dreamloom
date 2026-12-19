@@ -4,12 +4,14 @@
 <p><a href="/worlds/{{ world.id }}/import">← {{ world.name }}</a></p>
 
 {% set failed = job.status == 'error' %}
+{% set stopped = job.status == 'cancelled' %}
 {% set ready = job.status == 'done' %}
 {% set pct = ((job.done * 100 / job.total)|round|int) if job.total else (100 if ready else 0) %}
 
 <section class="card pending">
   <h1 id="headline">
     {% if failed %}Extraction failed
+    {% elif stopped %}Extraction stopped
     {% elif ready %}Done — opening the preview…
     {% else %}Extracting entries…{% endif %}
   </h1>
@@ -28,8 +30,8 @@
 
 <script>
 /* First paint already carries the server's real progress, so a refresh resumes instead of
-   restarting, and a job that finished or failed while you were away reports it immediately
-   rather than after a poll tick. */
+   restarting, and a job that finished, failed or was stopped while you were away reports it
+   immediately rather than after a poll tick. */
 const jobId = {{ job.id }};
 const fill = document.getElementById("fill");
 const counter = document.getElementById("counter");
@@ -64,6 +66,14 @@ async function poll() {
     headline.textContent = "Done — opening the preview…";
     note.hidden = true;
     location.replace(draftUrl);
+    return;
+  }
+  /* A stopped extraction has nothing to open, so it reports and leaves you on the import page's
+     own link rather than following the draft URL into a job that never finished. Without this
+     branch a cancelled job was neither done nor error and the page polled it forever. */
+  if (d.status === "cancelled") {
+    headline.textContent = "Extraction stopped";
+    note.hidden = true;
     return;
   }
   if (d.status === "error") {

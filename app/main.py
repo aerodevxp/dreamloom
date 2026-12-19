@@ -47,7 +47,19 @@ LOGOUT_WINDOW = 60.0
 
 _loop = None
 _tasks = set()
-_cancel = set()
+
+# Jobs flagged for Stop, and the monotonic moment they were flagged. A dict rather than a set
+# because the flag can outlive the turn it names: the route writes it and the worker pops it in
+# a `finally`, but a cancel that lands a hair after that pop would otherwise leave the id
+# behind for the life of the process. Job ids are never reused, so a stale one is only a leak —
+# `_prune_cancel` clears anything older than a turn can possibly run.
+_cancel = {}
+
+# How often a running call is asked whether it has been stopped. Short enough that Stop feels
+# immediate, long enough that the check is not a spin.
+CANCEL_POLL = 0.1
+
+CANCEL_TTL = 3600.0
 
 MAX_FILES = 200
 MAX_FIELDS = 40000
@@ -57,6 +69,55 @@ MAX_IMPORT_BYTES = 24 * 1024 * 1024
 
 def reason(exc):
     return str(exc) or exc.__class__.__name__
+
+
+def _prune_cancel():
+    """Drop flags older than any turn could still be running."""
+    if not _cancel:
+        return
+    cutoff = time.monotonic() - CANCEL_TTL
+    for job_id, at in list(_cancel.items()):
+        if at < cutoff:
+            _cancel.pop(job_id, None)
+
+
+async def _race(job_id, call, partial=None):
+    """Await one model call, and stop it the moment the job is flagged for Stop.
+
+    Returns `(value, stopped)`. `partial` is read after an abort so prose the call had already
+    produced is kept rather than thrown away; a call with nothing to keep passes none.
+
+    The inner task is cancelled, not merely abandoned. A cancelled `httpx` request tears its
+    connection down, and that is what actually stops the model — leaving the task to run on and
+    ignoring its answer only freed the *page*, while the turn went on holding a connection and
+    the scene's one chat slot (`db.pending_chat`) until the 300-second timeout expired. Because
+    that slot is what every later send re-attaches to, a cancel that "did not take" was never
+    just slow: it wedged the scene until the model gave up.
+
+    A server that ignores the closed socket and generates on is not a problem: the wait has
+    already ended, so it costs nothing but its own electricity from here.
+    """
+    task = asyncio.ensure_future(call)
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=CANCEL_POLL)
+            if task in done:
+                return task.result(), False
+            if job_id in _cancel:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    # A half-read response routinely raises once its socket closes. The stop is
+                    # what matters here, so the abort is allowed to end in noise.
+                    log.exception("chat job %s: aborted call raised", job_id)
+                return (partial() if partial else ""), True
+    except asyncio.CancelledError:
+        if not task.done():
+            task.cancel()
+        raise
 
 
 def day_of_when(text):
@@ -1298,7 +1359,9 @@ async def repair_speakers(messages, reply, cast, job_id):
     all in its prose. The people are only in the model's head, and the model is the one thing
     that can still say who they were — its own reply in front of it, asked one easy question.
 
-    Failure at any point is swallowed: the draft as it stands is still a valid reply.
+    Failure at any point is swallowed: the draft as it stands is still a valid reply. A Stop
+    pressed during the repair takes effect at once and the draft stands, because a repair is
+    never worth holding a stopped turn open for.
     """
     for attempt in range(1, llm.retag_passes() + 1):
         problems = speech.unattributed(reply, cast)
@@ -1311,10 +1374,12 @@ async def repair_speakers(messages, reply, cast, job_id):
             len(problems), attempt,
         )
         try:
-            fixed = await llm.retag(messages, reply, cast, problems)
+            fixed, hit = await _race(job_id, llm.retag(messages, reply, cast, problems))
         except Exception:
             log.exception("retag pass %d failed for job %s — keeping the draft", attempt, job_id)
             return reply
+        if hit:
+            return fixed.strip() or reply
         if not fixed.strip():
             return reply
         reply = fixed
@@ -1328,10 +1393,18 @@ async def repair_speakers(messages, reply, cast, job_id):
 async def run_chat(job_id, world_id, timeline_id, scene_id):
     """Ask for the whole reply in one call, and write it only once it has finished.
 
-    Nothing is streamed to the page any more. The turn is held as a placeholder and the whole
-    reply lands in one piece, so the reader never watches a half-written paragraph grow. The
-    job's message row is created empty up front so the page has something to hold the
-    placeholder in; it is filled once, here, at the end.
+    Nothing is streamed to the page. The turn is held as a placeholder and the whole reply
+    lands in one piece, so the reader never watches a half-written paragraph grow. The job's
+    message row is created empty up front so the page has something to hold the placeholder in;
+    it is filled once, here, at the end.
+
+    **Stop is a cancellation, not a dropped page.** The flag is read before the staging call,
+    before the reply and after it, and every model call is raced against it by `_race` — so a
+    Stop pressed mid-call cancels the request itself rather than waiting for it to finish on its
+    own. The model call streams internally even though the page does not, because that is what
+    leaves prose behind to keep: the delta buffer *is* the reply if the call is aborted. A
+    stopped turn is therefore a short reply rather than a lost one, and only an empty one is
+    dropped.
 
     **A narrated beat is performed first.** A player turn in narrator mode that names somebody
     and says nothing in quotes is direction — "Raph tries to say it is not a competition" — and
@@ -1347,10 +1420,6 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     Staging failure is absorbed — the reply runs without it and the direction note that
     `assemble` stamps on the turn carries the same instruction as prose.
 
-    A cancel is read on both sides of every model call: before the staging call, before the
-    reply, and after it. Whatever prose arrived is kept either way, because a stopped turn is a
-    short reply rather than a lost one; only an empty one is dropped.
-
     Attribution gets a second pass before the reply is stored, but only for the case code
     cannot reach: a reply with speech in it and nobody named.
 
@@ -1360,6 +1429,9 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
 
     History is read with each player turn's own `speaker` so the assembler can label it. The
     scene's current player is only a fallback for rows written before the column existed.
+
+    The flag is popped in a `finally` rather than at each read, so a turn that ends in an
+    exception cannot leave the scene looking permanently stopped.
     """
     message_id = None
 
@@ -1394,18 +1466,27 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
         lookup = make_lookup(world_id)
         state = make_state(scene_id)
 
+        buffer = []
+
+        def keep(piece):
+            buffer.append(piece)
+
         reply = ""
         staged = ""
         stopped = job_id in _cancel
 
         if not stopped and prompt.needs_staging(scene, history, cast):
             try:
-                staged = await llm.stage_beat(
-                    (history[-1].get("content") or "").strip(), cast, cast_rows, scene
+                staged, hit = await _race(
+                    job_id,
+                    llm.stage_beat(
+                        (history[-1].get("content") or "").strip(), cast, cast_rows, scene
+                    ),
                 )
             except Exception:
                 log.exception("staging failed for job %s — replying in one call", job_id)
-                staged = ""
+                staged, hit = "", False
+            stopped = stopped or hit
             staged = staged.strip()
             if staged:
                 staged = speech.normalize_reply(staged, cast)
@@ -1419,16 +1500,30 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
                 }
                 log.info("chat job %s staged %d chars before the reply", job_id, len(staged))
 
-        stopped = job_id in _cancel
+        stopped = stopped or job_id in _cancel
         if not stopped:
-            reply = await llm.generate(messages, lookup, state)
-            stopped = job_id in _cancel
+            try:
+                reply, hit = await _race(
+                    job_id,
+                    llm.generate_stream(messages, lookup, state, keep),
+                    partial=lambda: "".join(buffer),
+                )
+            except Exception:
+                # Prose that had already arrived is worth more than the error is, so it is kept
+                # and the turn is filed as stopped instead of failed.
+                if not buffer:
+                    raise
+                log.exception("chat job %s: the reply call failed, keeping %d chars",
+                              job_id, len(buffer))
+                reply, hit = "".join(buffer), True
+            stopped = stopped or hit
+        else:
+            reply = ""
 
-        if reply.strip():
+        if reply.strip() and not stopped:
             reply = await repair_speakers(messages, reply, cast, job_id)
 
         stopped = stopped or job_id in _cancel
-        _cancel.discard(job_id)
 
         final = merge_staged(staged, reply, cast)
         if not staged:
@@ -1440,13 +1535,12 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             else:
                 db.drop_message(message_id)
             db.cancel_job(job_id)
-            log.info("chat job %s cancelled with %d chars kept", job_id, len(final))
+            log.info("chat job %s stopped with %d chars kept", job_id, len(final))
             return
 
         db.set_message_content(message_id, final)
         log.info("chat job %s wrote %d chars into message %s", job_id, len(final), message_id)
     except Exception as exc:
-        _cancel.discard(job_id)
         log.exception(
             "chat job %s failed (world=%s timeline=%s scene=%s)",
             job_id, world_id, timeline_id, scene_id,
@@ -1463,6 +1557,11 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
                 log.exception("could not clear empty message %s", message_id)
         db.fail_job(job_id, reason(exc))
         return
+    finally:
+        # Popped here rather than at each read: a cancel that arrives while the turn is unwinding
+        # would otherwise leave the flag behind, and a turn that raises would never reach a
+        # discard at all.
+        _cancel.pop(job_id, None)
 
     db.finish_job(job_id, {"scene_id": scene_id, "message_id": message_id})
     spawn(summarize_if_due(scene_id))
@@ -2821,24 +2920,38 @@ def post_message(
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/cancel")
-def cancel_chat(world_id: int, timeline_id: int, scene_id: int):
+def cancel_chat(world_id: int, timeline_id: int, scene_id: int, request: Request):
     """Ask the running turn to stop.
 
-    A flag rather than a dropped connection, because with nothing streamed there is no
-    per-chunk callback to raise from. The set is read on both sides of every model call — before
-    the staging call, before the reply, and after it. Whatever prose arrived is kept either
-    way, because a stopped turn is a short reply rather than a lost one.
+    A flag, not a dropped connection: nothing on the page holds the request open, so there is
+    no socket to close. The worker reads it before and after every model call and `_race`
+    cancels the call in flight, which is what makes Stop take effect at once instead of at the
+    end of a 300-second timeout.
 
-    Only a running chat job is flagged. A finished one is no longer in `pending_chat`, so a
-    Stop pressed a moment too late does nothing.
+    The job row is deliberately left as `running` here rather than being stamped `cancelled`
+    immediately. The worker still has to write the prose it kept and then close the row itself
+    with `db.cancel_job`; marking it done first would let the page settle and re-fetch before
+    that prose existed, so the kept reply would flash away and need a reload to come back.
+
+    Only a running chat job is flagged. A finished one is no longer in `pending_chat`, so a Stop
+    pressed a moment too late does nothing — and `ok: false` in the answer is how the page
+    knows to settle immediately rather than sit on a turn that has already closed.
+
+    Answering JSON on `Accept` mirrors the point-of-view picker: the chat page fetches this so
+    its own stream survives, and a plain POST still redirects for a browser without it.
     """
+    _prune_cancel()
+
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
         running = db.pending_chat(conn, scene_id)
 
     if running:
-        _cancel.add(running["id"])
+        _cancel[running["id"]] = time.monotonic()
         log.info("chat job %s flagged for cancel (scene=%s)", running["id"], scene_id)
+
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        return JSONResponse({"ok": bool(running), "job": running["id"] if running else None})
 
     return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 

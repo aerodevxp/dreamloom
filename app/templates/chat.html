@@ -231,12 +231,16 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   <span class="dot"></span>
   <span id="gen-label">{% if failed %}Generation failed: {{ pending.message or 'unknown error' }}{% else %}Generating…{% endif %}</span>
   {% if pending %}<span class="job-tag">job #{{ pending.id }} · {{ pending.status }}</span>{% endif %}
-  {# Stop is a flag, not a dropped connection: the reply already asked for is still written and
-     whatever arrived is kept, but the turn is filed as cancelled instead of done. It only
-     appears on a running turn, because on a finished one there is nothing left to flag. #}
+  {# Stop is a fetch, not a form post. A form post navigates, which tears this page's stream
+     down and builds it again on the redirect — so the "Stopping…" below would be wiped inside a
+     frame, the button would come back live, and the click would look like it had missed. It
+     also opens a reconnect window in which the `done` event for the cancellation can be lost.
+     The form stays for a browser without JS; the handler just takes over.
+
+     Only a running turn can reach here, so `gen-label` is the "Generating…" it was written as. #}
   {% if pending and pending.status == 'running' %}
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/cancel">
-      <button class="link stop" title="Stop — keeps whatever has arrived">Stop</button>
+    <form method="post" id="stop-form" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/cancel">
+      <button class="link stop" id="stop-btn" title="Stop — keeps whatever has arrived">Stop</button>
     </form>
   {% endif %}
 </div>
@@ -943,7 +947,9 @@ function fail(message) {
    The stage holds no listeners of its own — everything is delegated from the document — so
    nothing is lost by replacing it. The one thing that cannot survive the swap is the resize
    watch, which was aimed at the old subtree, so it is pointed at the fresh one here. A fetch
-   or parse that fails still falls back to the reload. */
+   or parse that fails still falls back to the reload. This is also the path a cancelled turn
+   takes: the row is already `cancelled` by the time the stream reports it, the worker has
+   stopped, and what comes back is whatever prose it kept. */
 async function finish() {
   if (closed) return;
   settle();
@@ -954,7 +960,7 @@ async function finish() {
     const fresh = doc.querySelector(".stage");
     const here = document.querySelector(".stage");
     if (!fresh || !here) throw new Error("no stage to swap");
-    /* Everything already on the page las already animated once. Left alone, the swap re-deals
+    /* Everything already on the page has already animated once. Left alone, the swap re-deals
        the entire transcript under the reader on every single turn, which is a whole-scene
        flicker for the sake of one new reply. `replayed` settles all of it; only the message
        that just landed keeps its entrance. */
@@ -986,11 +992,15 @@ async function finish() {
   }
 }
 
+/* The status probe, for a stream that has not reached us. `cancelled` settles exactly like
+   `done` — the turn is over and the page has to stop looking busy — which matters when a Stop
+   lands while the stream is reconnecting and the `done` event is the one that gets missed. */
 async function probe() {
   try {
     const r = await fetch("/jobs/" + jobId + "/status", { cache: "no-store" });
     const d = await r.json();
     if (d.status === "error") { fail(d.message); return true; }
+    if (d.status === "cancelled") { finish(); return true; }
     if (d.status === "done") { finish(); return true; }
   } catch (err) {
     console.warn("[dreamloom] status probe failed for job " + jobId, err);
@@ -998,8 +1008,61 @@ async function probe() {
   return false;
 }
 
+/* Stop, without leaving the page.
+
+   The request is a fetch so the stream above survives it. A navigation here would rebuild the
+   stream on the redirect and, worse, wipe this label about four frames in — which is exactly
+   what made a cancel that had worked look like one that had not, and invited a second press.
+
+   The button is disarmed for the rest of the turn and the toast says "Stopping…" until the
+   turn actually closes. `ok: false` means the job had already finished between the page load
+   and the click, so there is nothing to wait for and the page settles now. A failed fetch
+   falls back to the plain form post, which still works. */
+let stopping = false;
+const stopForm = document.getElementById("stop-form");
+const stopBtn = document.getElementById("stop-btn");
+
+async function stop() {
+  if (stopping || closed) return;
+  stopping = true;
+  stopBtn.disabled = true;
+  genToast.hidden = false;
+  genToast.classList.remove("bad");
+  genLabel.textContent = "Stopping…";
+
+  let ok = true;
+  try {
+    const r = await fetch(stopForm.action, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    ok = (await r.json()).ok !== false;
+  } catch (err) {
+    console.warn("[dreamloom] stop request failed, falling back to a form post", err);
+    stopForm.submit();
+    return;
+  }
+
+  if (!ok) {
+    finish();
+    return;
+  }
+
+  /* The stream's own `done` usually beats this, but it can be the thing that died. Watch the
+     status directly until the turn closes, so "Stopping…" can never be permanent. */
+  const timer = setInterval(async () => {
+    if (closed) { clearInterval(timer); return; }
+    if (await probe()) clearInterval(timer);
+  }, 700);
+}
+
+if (stopForm) stopForm.addEventListener("submit", (e) => { e.preventDefault(); stop(); });
+
 if (jobState === "error") {
   fail({{ pending.message|tojson }});
+} else if (jobState === "cancelled") {
+  finish();
 } else {
   const source = new EventSource("/jobs/" + jobId + "/stream");
   source.addEventListener("done", () => { source.close(); finish(); });
