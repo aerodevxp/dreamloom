@@ -89,6 +89,25 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
        one. Nothing here guesses. #}
     {% set present = (segs|first).cast if segs else [] %}
     {% set solo = present[0] if present|length == 1 else '' %}
+    {# A beat can own a speaker on its own — a `[char:Name]` tag — or borrow the only name on
+       the cast line. A reply that names several people is the ordinary case, though: the line
+       lists everyone who speaks *or is present*, so a two-hander is the played character plus
+       the NPC, and a beat the model left untagged would otherwise have neither a name nor a
+       face behind its bubble at all.
+
+       Where the line still resolves to one unmistakable voice, that voice is handed to every
+       untagged beat. The scene's current player is dropped first: the assistant's reply is
+       not written in their voice, and on a two-hander that leaves exactly the NPC. Two (or
+       more) non-player names left over is genuinely ambiguous, so nothing is guessed — the
+       beats stay plain and the faces at the top of the message carry the attribution. #}
+    {% set player_low = (scene.player or '')|lower %}
+    {% set others = [] %}
+    {% for n in present %}
+      {% if not playing or (n|lower) != player_low %}
+        {% set _ = others.append(n) %}
+      {% endif %}
+    {% endfor %}
+    {% set fallback = solo or (others[0] if others|length == 1 else '') %}
     <div class="msg {{ m.role }}" data-mid="{{ m.id }}"{% if fb %} data-fb="{{ fb }}"{% endif %}>
       {% if pending and not failed and pending.message_id == m.id %}
         <p class="gen-placeholder"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Generating…</p>
@@ -118,7 +137,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
            bubble rather than for a picture in the flow — the `::after` rule in style.css reads
            it. It is written only when the beat owns somebody, so an untagged narrator run
            hangs nothing behind it. #}
-        {% set owner = seg.name or solo %}
+        {% set owner = seg.name or fallback %}
         {% set tint = colors.get(owner|lower) if owner else '' %}
         {% set voice = fonts.get(owner|lower) if owner else '' %}
         {% set plate = seg.name if (seg.name and present|length > 1) else '' %}
