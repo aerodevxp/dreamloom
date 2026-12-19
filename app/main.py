@@ -27,7 +27,7 @@ from .prompt import (
 )
 
 BASE = Path(__file__).parent
-BUILD = "2026-12-18-cast2"
+BUILD = "2026-12-19-stage2"
 
 KINDS = db.KINDS
 
@@ -407,6 +407,40 @@ def cast_font_css(conn, world_id, player=""):
         for name, key in db.cast_fonts(conn, world_id, player).items()
         if key in db.FONT_STACKS
     }
+
+
+def merge_staged(staged, reply, cast):
+    """Join a staged opening beat onto the reply that answers it.
+
+    A narrated turn is staged in its own call before the reply is generated, so that what gets
+    answered is a beat actually on the page rather than a summary of one. Two pieces of prose
+    come back from that and they are one message: the beat, then the reaction to it.
+
+    Each carries its own cast line, so the second one would print as a literal `[cast: …]`
+    mid-message if the two were simply concatenated — `speech.take_cast` only ever consumes the
+    leading one. They are merged instead: the union of both lines, first spelling winning,
+    written once at the top by `speech.set_cast`.
+
+    Either half may be missing. A staging call that failed leaves only the reply, and a reply
+    that produced nothing leaves only the beat — neither loses what did arrive.
+    """
+    staged = (staged or "").strip()
+    reply = (reply or "").strip()
+    if not staged:
+        return reply
+    if not reply:
+        return staged
+
+    names, _, left = speech.take_cast(staged)
+    more, _, right = speech.take_cast(reply)
+    seen = {n.lower() for n in names}
+    for name in more:
+        if name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        names.append(name)
+
+    return speech.set_cast(left.strip("\n") + "\n\n" + right.strip("\n"), names, cast)
 
 
 def world_timelines(conn, world_id):
@@ -1264,15 +1298,7 @@ async def repair_speakers(messages, reply, cast, job_id):
     all in its prose. The people are only in the model's head, and the model is the one thing
     that can still say who they were — its own reply in front of it, asked one easy question.
 
-    It is one line's worth of work rather than a tag per quote, which is why it is allowed to
-    be a model call at all. `speech.unattributed` returns the problems: no line at all, or cast
-    names who speak and were left off one. The draft goes back with those listed and
-    `llm.retag`'s rules forbidding anything but the line itself, and the passes are capped by
-    `llm.retag_passes()` because a model given its own text twice has had every chance.
-
-    Failure at any point is swallowed: the draft as it stands is still a valid reply, and
-    `normalize_reply` will stamp whatever it can derive. A repair that cost the turn would be
-    worse than a thin cast line.
+    Failure at any point is swallowed: the draft as it stands is still a valid reply.
     """
     for attempt in range(1, llm.retag_passes() + 1):
         problems = speech.unattributed(reply, cast)
@@ -1303,36 +1329,37 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     """Ask for the whole reply in one call, and write it only once it has finished.
 
     Nothing is streamed to the page any more. The turn is held as a placeholder and the whole
-    reply lands in one piece, so the reader never watches a half-written paragraph grow and
-    never sees the beats of a line that is still being decided. The job's message row is
-    created empty up front so the page has something to hold the placeholder in; it is filled
-    once, here, at the end.
+    reply lands in one piece, so the reader never watches a half-written paragraph grow. The
+    job's message row is created empty up front so the page has something to hold the
+    placeholder in; it is filled once, here, at the end.
 
-    What that costs is the interruptible half of a turn. There is no per-chunk callback to
-    raise from, so a cancel cannot drop the model connection mid-sentence: it is read on both
-    sides of the call instead — before it, so a cancel posted while the prompt was being
-    assembled never spends a model call at all, and again after it returns. Whatever prose
-    arrived is kept either way, because a stopped turn is a short reply rather than a lost one;
-    only an empty one is dropped.
+    **A narrated beat is performed first.** A player turn in narrator mode that names somebody
+    and says nothing in quotes is direction — "Raph tries to say it is not a competition" — and
+    the reply used to open on the room reacting to an attempt that was never written. Prompt
+    wording alone was tried three times at three positions and was skipped every time. So
+    `prompt.needs_staging` gates it and `llm.stage_beat` writes the beat in its own small call;
+    the result is appended as an assistant turn and the reply is generated *from* it. The two
+    halves are then joined under one cast line by `merge_staged`, so what is stored is the beat
+    and the answer to it as a single message.
+
+    The trigger is narrow on purpose: narrator mode, the player's turn, no quote marks, at
+    least one cast name. Scenery ("the lamp gutters") names nobody and keeps its single call.
+    Staging failure is absorbed — the reply runs without it and the direction note that
+    `assemble` stamps on the turn carries the same instruction as prose.
+
+    A cancel is read on both sides of every model call: before the staging call, before the
+    reply, and after it. Whatever prose arrived is kept either way, because a stopped turn is a
+    short reply rather than a lost one; only an empty one is dropped.
 
     Attribution gets a second pass before the reply is stored, but only for the case code
-    cannot reach: a reply with speech in it and nobody named. `repair_speakers` bounds it, and
-    `speech.normalize_reply` then writes the cast line — derived from the prose where the model
-    left it out entirely — so what is stored always carries one. Nothing per beat is rewritten:
-    a beat the model tagged keeps that tag, and a beat it did not is carried by the line.
+    cannot reach: a reply with speech in it and nobody named.
 
     The preset is resolved here, inside the job, so a selector change between the POST and the
-    turn is honoured.
-
-    The world's entries are loaded ranked by importance and handed to the assembler, which
-    spends the context budget on them before it spends a character on history: the pinned
-    entries always make it, the low-importance tail is what gives way, and the transcript only
-    gets what is left.
+    turn is honoured. The world's entries are loaded ranked by importance and handed to the
+    assembler, which spends the context budget on them before it spends a character on history.
 
     History is read with each player turn's own `speaker` so the assembler can label it. The
-    scene's current player is only a fallback for rows written before the column existed; every
-    turn made since carries the name it was typed as, so a scene that switches voice mid-way
-    still reads correctly to the model.
+    scene's current player is only a fallback for rows written before the column existed.
     """
     message_id = None
 
@@ -1368,6 +1395,30 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
         state = make_state(scene_id)
 
         reply = ""
+        staged = ""
+        stopped = job_id in _cancel
+
+        if not stopped and prompt.needs_staging(scene, history, cast):
+            try:
+                staged = await llm.stage_beat(
+                    (history[-1].get("content") or "").strip(), cast, cast_rows, scene
+                )
+            except Exception:
+                log.exception("staging failed for job %s — replying in one call", job_id)
+                staged = ""
+            staged = staged.strip()
+            if staged:
+                staged = speech.normalize_reply(staged, cast)
+                messages.append({"role": "assistant", "content": staged})
+                # The turn now leads into a written beat rather than an unwritten one, so its
+                # note is swapped for the continuation note instead of stacking a second one.
+                messages[-2] = {
+                    "role": "user",
+                    "content": prompt.without_direction(messages[-2].get("content") or "").rstrip()
+                    + prompt.staging_note(cast, history),
+                }
+                log.info("chat job %s staged %d chars before the reply", job_id, len(staged))
+
         stopped = job_id in _cancel
         if not stopped:
             reply = await llm.generate(messages, lookup, state)
@@ -1378,7 +1429,10 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
 
         stopped = stopped or job_id in _cancel
         _cancel.discard(job_id)
-        final = speech.normalize_reply(reply, cast)
+
+        final = merge_staged(staged, reply, cast)
+        if not staged:
+            final = speech.normalize_reply(reply, cast)
 
         if stopped:
             if final.strip():
@@ -1879,9 +1933,7 @@ async def import_commit(request: Request, world_id: int, job_id: int = Form(0)):
     columns are read, so a location cannot gain a personality from a stray form key.
 
     The originating job is marked committed in the same transaction as the writes, so the
-    world's import page stops offering it the moment the rows exist. The mark is only set once
-    something was actually written: dropping every row and committing writes nothing, and the
-    preview should still be there when you come back to it.
+    world's import page stops offering it the moment the rows exist.
     """
     try:
         count = int(request.query_params.get("count", 0))
@@ -2219,10 +2271,7 @@ async def update_entity(
     A rename is carried into the transcript here, inside the same transaction. Every stored
     `[char:Old]`, every `[asleep:Old]`, every cast line holding them, every player turn stamped
     `Old` and every scene still playing them resolve by name, and none of them used to follow
-    the row. Left alone the beats keep parsing — they render under a name that no longer
-    exists — so the damage is quiet: the avatar 404s, the colour falls back, and the model
-    reads a cast member it cannot find. The case-only comparison means recasing a name still
-    counts as a rename.
+    the row. The case-only comparison means recasing a name still counts as a rename.
     """
     kind = db.normalize_kind(kind)
     form = await request.form()
@@ -2255,8 +2304,7 @@ def delete_entity(world_id: int, entity_id: int):
 
     The prose is not the row's to take with it: a deleted character still said what they said.
     So their beats become `[narrator]` — the words stay, the name goes — they come off every
-    cast line, and any scene still playing them goes back to narrating rather than keeping a
-    player no cast chip can light.
+    cast line, and any scene still playing them goes back to narrating.
     """
     with db.session() as conn:
         entity = entity_or_404(conn, world_id, entity_id)
@@ -2777,14 +2825,12 @@ def cancel_chat(world_id: int, timeline_id: int, scene_id: int):
     """Ask the running turn to stop.
 
     A flag rather than a dropped connection, because with nothing streamed there is no
-    per-chunk callback to raise from. The set is read on both sides of the model call: before
-    it, which saves the call outright if the press beat it there, and after it returns, which
-    keeps the prose that did arrive and files the turn as cancelled rather than done. Either
-    way what was written stays on the page.
+    per-chunk callback to raise from. The set is read on both sides of every model call — before
+    the staging call, before the reply, and after it. Whatever prose arrived is kept either
+    way, because a stopped turn is a short reply rather than a lost one.
 
     Only a running chat job is flagged. A finished one is no longer in `pending_chat`, so a
-    Stop pressed a moment too late does nothing and cannot leave a stale id in the set to be
-    read by some later job that happens to reuse the number.
+    Stop pressed a moment too late does nothing.
     """
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
@@ -2817,9 +2863,6 @@ def edit_message(
 
     A blank box keeps whatever is already stored rather than writing an empty beat, because an
     empty message renders as a blank bubble with nothing to click.
-
-    Correcting who is in the message is a separate route — this one is the words, that one is
-    the faces.
     """
     text = content.replace("\r\n", "\n").strip()
     with db.session() as conn:
@@ -2847,10 +2890,6 @@ async def set_message_cast(
 
     Ticking nobody is not an error — it writes a bare `[cast]`, which is the correct answer for
     a reply that is pure description.
-
-    Unlike a per-beat select there is no beat count to go stale, so an open tab can always be
-    saved: the line is rewritten from the names regardless of what the prose has become
-    underneath it.
     """
     form = await request.form()
     with db.session() as conn:
@@ -2947,8 +2986,7 @@ async def set_scene_mode(
 
     Only the scene changes; the messages already written keep the speaker they were stamped
     with. The repaint that comes back re-parses each of the player's past beats under *its own*
-    speaker, falling back to the new player only for rows written before the column existed —
-    so switching to Raph no longer rewrites a narrated turn into Raph's.
+    speaker, falling back to the new player only for rows written before the column existed.
 
     The picker is a fetch, so this answers with JSON. A plain form post still works — it gets a
     redirect and a reload instead.
