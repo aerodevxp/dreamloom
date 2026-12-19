@@ -1,2 +1,0 @@
-
-One knock-on worth flagging: `normalize_reply` now writes into every stored assistant turn, so existing transcripts keep their untagged middle paragraphs as they are — only new turns are stamped. If you want the old ones opened too, that is a one-off pass over `message` rather than a template change, and I can write it.
