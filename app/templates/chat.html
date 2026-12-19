@@ -249,15 +249,20 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
     {% set lower_cast = cast|map('lower')|list %}
     {% set custom = playing and ((scene.player or '')|lower) not in lower_cast %}
-    <details class="pov{% if playing %} playing{% endif %}">
-      <summary title="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
-               aria-label="{% if playing %}Playing {{ scene.player }} — change who you play{% else %}Who you play in this scene{% endif %}"
+    {# Narrating and playing are both states, so the trigger says which one is on. A narrated
+       scene hands the whole cast to the AI, which is a different thing from having set nobody
+       and must not look the same. #}
+    {% set narrating = scene.mode != 'character' %}
+    {% set pov_label = ('Playing ' ~ scene.player ~ ' — change who you play') if playing
+         else ('Who you play in this scene' if not narrating else 'Narrating — the AI plays everyone') %}
+    <details class="pov{% if playing %} playing{% elif narrating %} narrating{% endif %}">
+      <summary title="{{ pov_label }}" aria-label="{{ pov_label }}"
                {% if pov_tint %}style="--who: {{ pov_tint }}{% if pov_font %}; --font: {{ pov_font }}{% endif %}"{% elif pov_font %}style="--font: {{ pov_font }}"{% endif %}>🎭</summary>
 
       <div class="pov-pop">
         <div class="pov-cast">
           {% if cast %}
-            <p class="muted tiny">Tap a character to play them straight away. Beats already on the page keep whoever wrote them.</p>
+            <p class="muted tiny">Tap a character to play them straight away — everyone else, including whoever you were just playing, goes to the AI. Or narrate to hand the whole cast over. Beats already on the page keep whoever wrote them.</p>
             <div class="cast-chips">
               {% for name in cast %}
                 {% set on = playing and ((scene.player or '')|lower == name|lower) %}
@@ -276,7 +281,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
           <div class="cast-chips">
             <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
               <input type="hidden" name="mode" value="narrator">
-              <button type="submit" class="chip{% if not playing %} on{% endif %}" data-mode="narrator" aria-pressed="{{ 'true' if not playing else 'false' }}">Narrator</button>
+              <button type="submit" class="chip{% if not playing %} on{% endif %}" data-mode="narrator" aria-pressed="{{ 'true' if not playing else 'false' }}" title="Narrate — hands every character back to the AI">Narrator</button>
             </form>
           </div>
 
@@ -761,14 +766,21 @@ function applyPov(d) {
   let named = false;
 
   povBox.classList.toggle("playing", !!playing);
+  /* Narrating is its own state and the trigger has to show it: "nobody is being played" and
+     "the whole cast has been handed over" are opposite instructions, and they used to look
+     identical from the dock. */
+  povBox.classList.toggle("narrating", d.mode !== "character");
   if (playing && d.tint) povSummary.style.setProperty("--who", d.tint);
   else povSummary.style.removeProperty("--who");
   /* The trigger speaks in the played character's own voice too, so the glyph reads as them. */
   if (playing && d.voice && d.voice[who]) povSummary.style.setProperty("--font", d.voice[who]);
   else povSummary.style.removeProperty("--font");
 
-  const label = playing ? "Playing " + d.player + " — change who you play"
-                        : "Who you play in this scene";
+  const label = playing
+    ? "Playing " + d.player + " — change who you play"
+    : (d.mode === "character"
+      ? "Who you play in this scene"
+      : "Narrating — the AI plays everyone");
   povSummary.title = label;
   povSummary.setAttribute("aria-label", label);
   povState.textContent = playing ? "playing " + d.player : "narrating";
