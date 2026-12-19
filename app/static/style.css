@@ -14,25 +14,19 @@
   --radius: 16px;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   /* The transcript's own face. Lexend was drawn for reading proficiency and Atkinson
-     Hyperlegible for readers who lose their place, so both lead, and both are now fetched —
-     base.html carries the sheet, with `display=swap` so a cold cache paints in the fallback
-     below and swaps rather than holding a blank line. Everything after them is the local
-     ladder that stack used to be: Inter, the Windows humanist sans, Apple's, then the Linux
-     open sets. `system-ui` sits late on purpose: on a machine with none of these it resolves
-     to whatever the distro calls sans-serif, which is usually Liberation Sans or Arial and
-     reads as a default rather than a choice. The swap case is the only time the tail is seen,
-     and it is still a readable one.
-
-     Weights are kept to regular, medium and semibold, which is the whole of what the theme
-     asks for — a webfont request is bytes on every cold load, so nothing is fetched that no
-     rule here names. */
+     Hyperlegible for readers who lose their place, so both lead; after them come the fonts
+     that actually exist on a given machine, best first — Inter, the Windows humanist sans,
+     Apple's, then the Linux open sets. `system-ui` sits late on purpose: on a machine with
+     none of these it resolves to whatever the distro calls sans-serif, which is usually
+     Liberation Sans or Arial and reads as a default rather than a choice. Nothing is
+     fetched — a stack that has to download a font is a stack that reflows under the reader
+     mid-sentence. */
   --font-chat: "Lexend", "Atkinson Hyperlegible", "Inter", "Segoe UI Variable Text",
     "Segoe UI", "Helvetica Neue", "Avenir Next", "Noto Sans", "Cantarell", "Ubuntu",
     "Fira Sans", "DejaVu Sans", "Tahoma", "Verdana", system-ui, sans-serif;
   /* The interface face. Same ordering logic, minus the legibility-first two: this one is
      labels and buttons, so the OS-native humanist leads and nothing tries to be a reading
-     font. Inter is the only entry here that is ever fetched, and only if the OS has nothing
-     before it. */
+     font. */
   --font-ui: "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Inter", "Noto Sans",
     "Cantarell", "Ubuntu", "DejaVu Sans", Tahoma, system-ui, sans-serif;
 }
@@ -1239,7 +1233,8 @@ tr:last-child td { border-bottom: none; }
 
    The fill is pale, which is the one contrast risk: inline colours the model writes are aimed
    at a dark ground. So the ink is forced dark here and each tag it can reach is given its own
-   readable colour back below. */
+   readable colour back below. It is held a little short of opaque, because the section's own
+   face is painted behind the beat and a solid fill would hide it again. */
 .msg-body .q {
   --ink: #191026;
   /* Where this bubble enters from, and the tilt it settles at. Both are per side; the base
@@ -1248,11 +1243,9 @@ tr:last-child td { border-bottom: none; }
   --in-y: 0.4rem;
   --tilt: -0.4deg;
   position: relative;
-  /* The watermark behind the words is painted at `z-index: -1`. On a stacking-context element
-     a negative layer is drawn above the element's own background and below its text, which is
-     the only place it can be both seen and read past — so the bubble is made an isolated
-     context here to hold it there. `translate` and `rotate` would make one anyway, but they
-     are switched off under reduced motion, and the isolation must not go with them. */
+  /* Its own layer, so a bubble dropped onto a section's ghost is still one opaque-ish shape
+     rather than a window onto it. `translate` and `rotate` would make a context anyway, but
+     they are switched off under reduced motion and the isolation must not go with them. */
   isolation: isolate;
   display: inline-block;
   max-width: 100%;
@@ -1260,7 +1253,7 @@ tr:last-child td { border-bottom: none; }
   padding: 0.55rem 0.95rem;
   border: 1.5px solid var(--who, var(--accent));
   border-radius: 16px 16px 16px 5px;
-  background: rgba(247, 242, 232, 0.93);
+  background: rgba(247, 242, 232, 0.86);
   color: var(--ink);
   font-style: normal;
   line-height: 1.55;
@@ -1370,24 +1363,25 @@ tr:last-child td { border-bottom: none; }
   border-top-left-radius: 4px;
   transform: rotate(45deg);
 }
-/* A character actually speaking is the confident bubble: opaque, drawn heavier. It is tinted
-   by whoever the beat named, or by the only name on the message's cast line — so a solo reply
+/* A character actually speaking is the confident bubble: drawn heavier, and held a touch
+   more opaque than the narration bubble because its own ink is at stake. It is tinted by
+   whoever the beat named, or by the only name on the message's cast line — so a solo reply
    looks exactly as it always did, and a two-hander is tinted where the prose said who. */
 .beat.as-char .msg-body .q,
-.beat.as-char .msg-body .q::before { background: #f9f4ec; }
+.beat.as-char .msg-body .q::before { background: rgba(249, 244, 236, 0.91); }
 .beat.as-char .msg-body .q { border-width: 2px; }
 /* Narration carries quotes too, but reports them rather than performing them: a thinner,
-   dashed and slightly see-through bubble keeps someone being quoted at arm's length from
-   someone speaking in front of you. */
+   dashed and more see-through bubble keeps someone being quoted at arm's length from someone
+   speaking in front of you. */
 .beat[data-kind="narrator"] .msg-body .q {
   border-style: dashed;
   border-color: var(--accent);
-  background: rgba(247, 242, 232, 0.78);
+  background: rgba(247, 242, 232, 0.72);
 }
 .beat[data-kind="narrator"] .msg-body .q::before {
   border-color: var(--accent);
   border-style: dashed;
-  background: rgba(247, 242, 232, 0.78);
+  background: rgba(247, 242, 232, 0.72);
 }
 /* A dashed narrator tail only ever paints the two sides that face out of the bubble; the pair
    it must not paint are transparent again, because `border-color` above would otherwise put a
@@ -1413,57 +1407,53 @@ tr:last-child td { border-bottom: none; }
   border-right-color: transparent;
   border-bottom-color: transparent;
 }
-/* The speaker's own face, hung behind the words as a ghost of them.
+/* The speaker's own face, hung behind the whole beat as the air the section is said in.
 
-   The bubble is already tinted by who is speaking, but a tint is only a colour and two people
-   can wear shades close enough to be told apart only by reading the plate. The portrait is the
-   thing that actually reads as them, and it belongs *under* the prose: the words stay the
-   subject, the face is the air they are said in.
+   It is not a bubble's decoration. A tint is only a colour, and two people can wear shades
+   close enough that only the plate tells them apart, so the portrait is the thing that reads
+   as them — but it belongs to the section, at the scale of the character plate above it, with
+   the words set into it rather than onto a stamp in one corner. The first pass dressed one
+   small square per bubble and at 7rem it was a badge nobody could see.
 
-   The first version of this put the picture under the fill at 0.22 and the reader just saw a
-   white pill, so all three of the deciding layers are deliberate here:
+   Three layers do the work, exactly as before and for the same reasons, only much larger:
 
-     - the layer is painted *above* the bubble's fill, not behind it. `isolation` on the bubble
-       makes it a stacking context, so `z-index: -1` lands over the fill and under the text —
-       the only seam where it can be both visible and readable past;
-     - `luminosity` blends the photo down to a monochrome ghost, so a backlit portrait and a
-       dim one weigh the same (multiply would let the pale one vanish entirely);
-     - the opacity plus a radial mask feather it, so it melts into the fill instead of sitting
-       in the bubble as a rounded rectangle of photograph.
+     - `isolation` on the beat makes it a stacking context, so the `z-index: -1` layer lands
+       over the message's own fill and under the prose — the one seam where it can be both
+       seen and read past;
+     - `luminosity` flattens the photo to a monochrome ghost, so a backlit portrait and a dim
+       one weigh the same (multiply would let the pale one vanish);
+     - the opacity plus a radial mask feather it, so it dissolves into the card instead of
+       sitting on it as a rectangle of photograph.
+
+   It is anchored to the head of the beat and sized well past the text, so a one-line aside
+   still carries a face big enough to register and a long run fades out of it rather than being
+   covered by it. `max-width` keeps it inside a narrow column.
 
    `--avatar` is written onto the beat as a `url()` by the template and by the stream script
-   alike, and is simply absent for a beat nobody owns — an unattributed narrator run, a state
-   block, a two-hander whose lines carried no names — in which case this layer paints nothing.
-   There is no `<img>` and so no `onerror` to clean up either: a speaker with no picture has no
-   background to drop, and the route's 404 is a layer that draws nothing rather than a broken
-   tile.
-
-   The box is a clamped square rather than a stretch of the full width: `cover` on a wide, short
-   bubble zooms a face down to a band of forehead, while the square keeps the portrait whole
-   and lets the mask dissolve its edges into the fill. The `max-*` pair keeps it inside even a
-   one-line bubble. */
-.msg-body .q::after {
+   alike, and is simply absent for a beat nobody owns — narration, a state block, a two-hander
+   whose lines carried no names — in which case this layer paints nothing. There is no `<img>`
+   and so no `onerror` to clean up either: a speaker with no picture has no layer to drop, and
+   the route's 404 draws nothing rather than a broken tile. */
+.beat::before {
   content: "";
   position: absolute;
   z-index: -1;
-  right: 0.3rem;
-  top: 50%;
-  translate: 0 -50%;
-  width: 7rem;
-  height: 7rem;
-  max-width: calc(100% - 0.6rem);
-  max-height: calc(100% - 0.6rem);
-  border-radius: 18px;
+  top: -0.7rem;
+  right: -0.45rem;
+  width: 13rem;
+  height: 13rem;
+  max-width: calc(100% + 0.9rem);
+  border-radius: 22px;
   background-image: var(--avatar, none);
   background-size: cover;
   background-position: 50% 16%;
   background-repeat: no-repeat;
-  opacity: 0.42;
+  opacity: 0.28;
   mix-blend-mode: luminosity;
-  filter: saturate(0.9) contrast(1.12);
+  filter: saturate(0.85) contrast(1.12);
   pointer-events: none;
-  -webkit-mask-image: radial-gradient(closest-side, #000 34%, transparent 100%);
-  mask-image: radial-gradient(closest-side, #000 34%, transparent 100%);
+  -webkit-mask-image: radial-gradient(closest-side, #000 24%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 24%, transparent 100%);
 }
 /* Contrast, restored for everything a bubble may carry. */
 .msg-body .q b, .msg-body .q strong { color: #0c0716; }
@@ -1516,43 +1506,6 @@ tr:last-child td { border-bottom: none; }
 .msg-body .act b, .msg-body .act strong { color: #f2ecfb; }
 .msg-body .act em, .msg-body .act i { color: color-mix(in srgb, var(--who, var(--accent)) 70%, #e4d8f5); }
 .msg-body .act small { color: inherit; opacity: 0.85; }
-
-/* The face behind an action, the same ghost as on a bubble and with the same layers doing the
-   same work — but there is no pale fill here to sit on. The aside is directly on the card, so
-   the portrait is smaller, fainter and feathered harder, and it is the *card* the mask
-   dissolves into rather than a cream pill.
-
-   `.act` has to become the containing and stacking element itself for this, because it has
-   neither `position` nor `isolation` of its own. Without the first, `right` and `top` would
-   measure against the message; without the second, the `z-index: -1` layer would drop behind
-   the card and vanish entirely. Both are declared on the element above rather than here, so
-   they hold for the tail and any future layer too. */
-.msg-body .act { position: relative; isolation: isolate; }
-.msg-body .act::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  right: -0.2rem;
-  top: 50%;
-  translate: 0 -50%;
-  width: 5.5rem;
-  height: 5.5rem;
-  max-width: calc(100% - 0.3rem);
-  max-height: calc(100% - 0.3rem);
-  border-radius: 16px;
-  background-image: var(--avatar, none);
-  background-size: cover;
-  background-position: 50% 18%;
-  background-repeat: no-repeat;
-  /* Lower than a bubble's 0.42: an aside's own ink is a mid-tone against the card, not near
-     black on cream, so a ghost at the bubble's weight starts eating it. */
-  opacity: 0.3;
-  mix-blend-mode: luminosity;
-  filter: saturate(0.9) contrast(1.1);
-  pointer-events: none;
-  -webkit-mask-image: radial-gradient(closest-side, #000 28%, transparent 100%);
-  mask-image: radial-gradient(closest-side, #000 28%, transparent 100%);
-}
 
 /* The tag set a beat may carry, styled to sit in the surface rather than shout over it. Kept
    narrow on purpose: these are the shapes that read inside a paragraph, and a model that
@@ -1715,18 +1668,7 @@ tr:last-child td { border-bottom: none; }
 
 /* ---------- roleplay surface ---------- */
 
-/* The document keeps clear of the dock, and the dock is measured rather than assumed.
-
-   It used to be a flat 11rem, which was a guess at the height of a bar that is about 5rem —
-   so the guess, not the bar, decided the gap, and on a phone the leftover was a visible band
-   of nothing between the last beat and the box. The composer can grow now, so the height is
-   not a constant either: `--dock-h` is written by the script from the dock's real offset, and
-   the reserve below is exactly that plus a breath. The 6.4rem here is only the first-paint
-   fallback, before a measurement exists. */
-body.rp {
-  padding-bottom: calc(var(--dock-h, 6.4rem) + 0.5rem);
-  overflow-x: hidden;
-}
+body.rp { padding-bottom: 11rem; overflow-x: hidden; }
 body.rp nav { position: sticky; top: 0; z-index: 60; }
 body.rp footer { display: none; }
 /* Chat pages are chrome-light and often short; hold the canvas open so the field of colour
@@ -1921,114 +1863,14 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   overflow-wrap: anywhere;
 }
 
-/* The tail of the transcript is nearly as thin as the messages above it. Everything the dock
-   already covers with its own fade is spent padding, so the stage keeps only a token gap and
-   the body's reserve above does the rest. */
-.stage { display: grid; gap: 0.9rem; padding-bottom: 0.4rem; }
+.stage { display: grid; gap: 0.9rem; padding-bottom: 1.5rem; }
 .empty { padding: 3rem 0; text-align: center; font-style: italic; }
 
-/* ---------- the hour ---------- */
-
-/* The scene's clock, as light. A wash sits behind the whole transcript and shifts with the
-   time of day, so the room the scene is in is felt before a word of it is read: a warm rose at
-   dawn, a cool teal at midday, a violet haze in between, magenta at dusk, deep indigo at night.
-   It is a fixed field under everything rather than a tint on the cards, so the panels above
-   keep the same contrast they always had — and it is `screen` blended, so it lifts the dark
-   ground instead of covering it. The template decides which one from the scene's own clock;
-   an unreadable clock lands on the neutral haze. */
-.stage::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  mix-blend-mode: screen;
-  animation: wash-in 1.4s ease both;
-}
-@keyframes wash-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-.stage[data-wash="dawn"]::before {
-  background:
-    radial-gradient(60rem 34rem at 70% -8%, rgba(240, 166, 216, 0.15), transparent 72%),
-    linear-gradient(180deg, rgba(255, 189, 146, 0.12), transparent 60%);
-}
-.stage[data-wash="day"]::before {
-  background:
-    radial-gradient(58rem 32rem at 50% -10%, rgba(143, 216, 232, 0.14), transparent 74%),
-    linear-gradient(180deg, rgba(140, 190, 255, 0.09), transparent 55%);
-}
-.stage[data-wash="haze"]::before {
-  background:
-    radial-gradient(60rem 34rem at 50% -10%, rgba(183, 156, 248, 0.10), transparent 76%);
-}
-.stage[data-wash="dusk"]::before {
-  background:
-    radial-gradient(56rem 32rem at 24% -6%, rgba(240, 140, 190, 0.16), transparent 74%),
-    linear-gradient(180deg, rgba(255, 146, 110, 0.10), transparent 58%);
-}
-.stage[data-wash="night"]::before {
-  background:
-    radial-gradient(58rem 34rem at 78% -8%, rgba(96, 132, 224, 0.16), transparent 74%),
-    linear-gradient(180deg, rgba(40, 52, 120, 0.20), transparent 62%);
-}
-
-/* ---------- the reply, as it arrives ---------- */
-
-/* Two layers, and both exist so one new reply does not cost the whole transcript its
-   entrance. `replayed` marks a stage that was swapped in rather than loaded, and settles
-   everything already on it; `fresh` marks the single message that just landed, which keeps its
-   bubbles and gives each beat `--d` from the script — so a reply is handed over line by line
-   instead of all at once. */
-.stage.replayed .msg:not(.fresh) .msg-body .q,
-.stage.replayed .msg:not(.fresh) .msg-body .act,
-.stage.replayed .msg-cast { animation: none; }
-.msg.fresh .msg-body .q { animation-delay: var(--d, 0ms); }
-/* And a ring on the message itself, gone in a couple of seconds, so the eye is told where the
-   turn ended before it has read a word of it. It is drawn as a border rather than a shadow so
-   it cannot be mistaken for the card's own edge. */
-.msg.fresh::after {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  z-index: 1;
-  pointer-events: none;
-  border-radius: inherit;
-  border: 1px solid var(--accent);
-  box-shadow: 0 0 26px rgba(183, 156, 248, 0.25);
-  animation: fresh-ring 2.2s ease-out forwards;
-}
-@keyframes fresh-ring {
-  from { opacity: 0.9; }
-  to { opacity: 0; }
-}
-
-/* A turn on its way, drawn rather than spelled: three dots that hop under the reply that is
-   being written. It sits where the prose will land, so the page does not jump when it does. */
-.dots { display: inline-flex; gap: 0.18rem; align-items: center; margin-right: 0.1rem; }
-.dots i {
-  width: 0.3rem;
-  height: 0.3rem;
-  border-radius: 50%;
-  background: currentColor;
-  animation: dot-hop 1.05s ease-in-out infinite;
-}
-.dots i:nth-child(2) { animation-delay: 0.14s; }
-.dots i:nth-child(3) { animation-delay: 0.28s; }
-@keyframes dot-hop {
-  0%, 100% { opacity: 0.35; translate: 0 0; }
-  40% { opacity: 1; translate: 0 -0.22rem; }
-}
-
-/* The dock is fixed to the bottom and so grows upward when the composer does. Its top padding
-   is the fade that drops messages out of view under it — trimmed from 1.8rem, which was part
-   of the dead band the body padding duplicate made visible. */
 .dock {
   position: fixed;
   inset: auto 0 0 0;
   z-index: 55;
-  padding: 1.4rem 1rem calc(0.9rem + env(safe-area-inset-bottom));
+  padding: 1.8rem 1rem calc(0.9rem + env(safe-area-inset-bottom));
   background: linear-gradient(
     rgba(7, 4, 15, 0) 0,
     rgba(7, 4, 15, 0.85) 40%,
@@ -2037,7 +1879,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 }
 /* One height for every control in the dock — the composer, the send pair and the POV trigger
    all read off it, so the bottom edge of the bar is a single straight line whatever their
-   contents are doing. The composer's minimum, not its maximum: it grows from here. */
+   contents are doing. */
 .dock-inner {
   --dock-control: 2.75rem;
   max-width: 820px;
@@ -2047,22 +1889,15 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   align-items: flex-end;
 }
 .composer { flex: 1; display: flex; gap: 0.5rem; align-items: flex-end; min-width: 0; }
-/* A fixed *minimum* height rather than rows="2", so the box starts one line tall and lines up
-   with the buttons beside it, and longer turns scroll inside it once they pass the cap.
-
-   The cap is a share of the viewport rather than a pixel figure: what is useful is how much
-   of the screen a draft may take, and a fixed number is cramped on a phone and pointless on a
-   desktop. The script raises the box with its content up to this ceiling and then lets it
-   scroll; nothing here animates, because a box that eases under a moving caret reads as lag.
-   The composer is set in the same face the transcript uses, so what is typed arrives looking
-   like what is written back. */
+/* A fixed height rather than rows="2": the box is one line tall so it lines up with the
+   buttons beside it, and longer turns scroll inside it. The composer is set in the same face
+   the transcript uses, so what is typed arrives looking like what is written back. */
 .composer textarea {
   flex: 1;
   resize: none;
   height: var(--dock-control);
   min-height: var(--dock-control);
-  max-height: 30dvh;
-  overflow-y: hidden;
+  max-height: 12rem;
   line-height: 1.4;
   padding: 0.55rem 0.85rem;
   border-radius: 14px;
@@ -2436,10 +2271,22 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   box-shadow: 0 0 24px color-mix(in srgb, var(--who, var(--accent)) 38%, transparent);
 }
 
-/* A beat is a stack only when it names somebody itself — a plate and the prose under it. The
-   rest of the time it is bare prose, already covered by the strip above. The face for a beat
-   lives in that strip rather than here, so a solo reply is one portrait and not two. */
-.beat { display: grid; gap: 0.2rem; font-family: var(--font, var(--font-chat)); }
+/* A beat is the section of a message one speaker owns: the plate, the prose, and the ghost of
+   their face behind both. It is a stack, and it has to be its own containing and stacking
+   element — the ghost is a `z-index: -1` layer, and without `position` its offsets would
+   measure against the message while without `isolation` the layer would drop behind the card
+   and vanish. Both live here so the tail and any later layer inherit them too.
+
+   The face for a beat used to live inside its first bubble. It is a section now, sized like a
+   section, so the plate above the prose and the ghost under it are the two ends of the same
+   statement. */
+.beat {
+  display: grid;
+  gap: 0.2rem;
+  position: relative;
+  isolation: isolate;
+  font-family: var(--font, var(--font-chat));
+}
 .beat + .beat { margin-top: 0.8rem; }
 .beat .who {
   display: inline-flex;
@@ -2508,11 +2355,8 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   }
 
   /* Every dock control shrinks together on a phone; the composer keeps the same height as
-     the buttons beside it rather than towering over them. It still grows with a draft, and
-     the ceiling stays a share of the screen rather than a pixel figure — on a phone that
-     share is what keeps a long turn from eating the transcript. */
+     the buttons beside it rather than towering over them. */
   .dock-inner { --dock-control: 2.6rem; }
-  .composer textarea { max-height: 28dvh; }
 
   /* The site bar keeps only its way out here, plus the gear. Importing is a world-level act
      you leave the scene for, so that link goes; the gear is how a phone reaches settings
@@ -2554,23 +2398,16 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
      so the smaller bubble keeps a proportionally smaller tail rather than a full-size one
      hanging off a shrunken corner. */
   .msg-body .q { padding: 0.45rem 0.72rem; }
-  /* The watermark gives back its share of a narrow bubble too: the square is small enough to
-     leave the prose its column, the clamp still keeps it inside a one-line bubble, and the
-     opacity drops with it so a small ghost does not sit heavier than a large one. */
-  .msg-body .q::after {
-    width: 4.8rem;
-    height: 4.8rem;
-    right: 0.25rem;
-    opacity: 0.36;
-  }
-  /* The aside's ghost shrinks and fades with it for the same reason, and one step further:
-     on a phone an action run is often only a few words wide, so a face at desktop size would
-     cover the words rather than sit behind them. */
-  .msg-body .act::after {
-    width: 3.8rem;
-    height: 3.8rem;
-    right: -0.1rem;
-    opacity: 0.24;
+  /* The section's ghost comes down with the column but stays well past the text: a beat on a
+     phone is often only a few words wide, so a desktop-size face would be the whole section's
+     width in one corner rather than an atmosphere behind it. The opacity drops with the size
+     so a small ghost does not sit heavier than a large one. */
+  .beat::before {
+    width: 9rem;
+    height: 9rem;
+    top: -0.5rem;
+    right: -0.25rem;
+    opacity: 0.23;
   }
   .msg-body .q::before { width: 0.7rem; height: 0.7rem; }
   .beat[data-side="left"] .msg-body .q::before { left: 0.7rem; bottom: -0.46rem; }
@@ -2628,7 +2465,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
 /* Everything above moves. Anyone who has asked their OS to calm things down gets the palette,
    the glass and the type, and nothing that drifts. The blanket duration also flattens the
    motion vocabulary the prompt offers, so a styled beat lands at its end state instead of
-   animating toward it — and a bubble arrives already in place rather than sliding in. */
+   animating toward it. */
 @media (prefers-reduced-motion: reduce) {
   html::before { animation: none; }
   *,
@@ -2640,8 +2477,4 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
     transition-duration: 0.001ms !important;
   }
   .world-card:hover, .world-card:focus-within, button:hover, a.button:hover { transform: none; }
-  .msg-body .q { translate: 0 0; rotate: 0deg; }
-  .stage::before, .dots i, .msg.fresh::after { animation: none; }
-  .msg.fresh::after { opacity: 0; }
-  .dots i { opacity: 0.6; }
 }
