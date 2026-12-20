@@ -274,7 +274,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
        and must not look the same. #}
     {% set narrating = scene.mode != 'character' %}
     {% set pov_label = ('Playing ' ~ scene.player ~ ' — change who you play') if playing
-         else ('Who you play in this scene' if not narrating else 'Narrating — the AI plays everyone') %}
+         else ('Who you play in this scene' if not narrating else 'Guiding — the AI plays everyone') %}
     <details class="pov{% if playing %} playing{% elif narrating %} narrating{% endif %}">
       <summary title="{{ pov_label }}" aria-label="{{ pov_label }}"
                {% if pov_tint %}style="--who: {{ pov_tint }}{% if pov_font %}; --font: {{ pov_font }}{% endif %}"{% elif pov_font %}style="--font: {{ pov_font }}"{% endif %}>🎭</summary>
@@ -282,7 +282,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
       <div class="pov-pop">
         <div class="pov-cast">
           {% if cast %}
-            <p class="muted tiny">Tap a character to play them straight away — everyone else, including whoever you were just playing, goes to the AI. Or narrate to hand the whole cast over. Beats already on the page keep whoever wrote them.</p>
+            <p class="muted tiny">Tap a character to play them straight away — everyone else, including whoever you were just playing, goes to the AI. Or guide to steer the AI's storytelling while it plays every character. Beats already on the page keep whoever wrote them.</p>
             <div class="cast-chips">
               {% for name in cast %}
                 {% set on = playing and ((scene.player or '')|lower == name|lower) %}
@@ -294,14 +294,14 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
               {% endfor %}
             </div>
           {% else %}
-            <p class="muted tiny">Nobody is in this world yet — <a href="/worlds/{{ world.id }}/entities/new?kind=npc">add an NPC</a>, or narrate, or name someone yourself.</p>
+            <p class="muted tiny">Nobody is in this world yet — <a href="/worlds/{{ world.id }}/entities/new?kind=npc">add an NPC</a>, or guide, or name someone yourself.</p>
             <div class="cast-chips"></div>
           {% endif %}
 
           <div class="cast-chips">
             <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
               <input type="hidden" name="mode" value="narrator">
-              <button type="submit" class="chip{% if not playing %} on{% endif %}" data-mode="narrator" aria-pressed="{{ 'true' if not playing else 'false' }}" title="Narrate — hands every character back to the AI">Narrator</button>
+              <button type="submit" class="chip{% if not playing %} on{% endif %}" data-mode="narrator" aria-pressed="{{ 'true' if not playing else 'false' }}" title="Guide — steer the AI's storytelling while it plays every character">Guide</button>
             </form>
           </div>
 
@@ -834,10 +834,10 @@ function applyPov(d) {
     ? "Playing " + d.player + " — change who you play"
     : (d.mode === "character"
       ? "Who you play in this scene"
-      : "Narrating — the AI plays everyone");
+      : "Guiding — the AI plays everyone");
   povSummary.title = label;
   povSummary.setAttribute("aria-label", label);
-  povState.textContent = playing ? "playing " + d.player : "narrating";
+  povState.textContent = playing ? "playing " + d.player : "guiding";
 
   if (povInput) povInput.value = d.player || "";
 
