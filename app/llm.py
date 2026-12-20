@@ -49,6 +49,27 @@ TEXT_MARKS = re.compile(
 FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.I)
 
 
+def _log_llm(label, **fields):
+    """Log a raw LLM call's full inputs/outputs for debugging.
+
+    Every field is dumped in full so the exact payload that reached the model can be read back
+    from the server log. Strings, numbers and booleans go through repr; everything else is
+    JSON-encoded with indent so a multi-message prompt reads as a structured block rather
+    than a single escaped line.
+    """
+    parts = [f"=== LLM {label} ==="]
+    for key, value in fields.items():
+        if isinstance(value, (str, int, float, bool, type(None))):
+            parts.append(f"  {key}: {value!r}")
+        else:
+            try:
+                parts.append(f"  {key}: {json.dumps(value, indent=2, ensure_ascii=False)}")
+            except Exception:
+                parts.append(f"  {key}: <unserializable {type(value).__name__}>")
+    parts.append(f"=== END LLM {label} ===")
+    log.info("\n".join(parts))
+
+
 def refresh():
     global BASE_URL, API_KEY, MODEL, MAX_ROUNDS, CHUNK_SIZE, MAX_CHUNKS
     global RETRIES, BACKOFF, BACKOFF_CAP, IMAGE_BASE_URL, IMAGE_MODEL, IMAGE_SIZE
@@ -504,11 +525,15 @@ def _parse(raw):
 
 
 async def _plain_round(client, messages):
+    _log_llm("plain_round", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages)
     resp = await _post(
         client, f"{BASE_URL}/chat/completions", headers=headers(),
         json={"model": MODEL, "messages": messages},
     )
-    return resp.json()["choices"][0]["message"].get("content") or ""
+    content = resp.json()["choices"][0]["message"].get("content") or ""
+    _log_llm("plain_round-result", content=content)
+    return content
 
 
 async def _stream_once(client, messages, on_delta):
@@ -521,6 +546,8 @@ async def _stream_once(client, messages, on_delta):
         "tool_choice": "auto",
         "stream": True,
     }
+    _log_llm("stream_once", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, tools=TOOLS)
     async with client.stream(
         "POST", f"{BASE_URL}/chat/completions", headers=headers(), json=payload
     ) as resp:
@@ -563,6 +590,7 @@ async def _stream_once(client, messages, on_delta):
     for i, call in enumerate(calls):
         if not call["id"]:
             call["id"] = f"call_{i}"
+    _log_llm("stream_once-result", content=content, tool_calls=calls)
     return content, calls
 
 
@@ -597,8 +625,10 @@ async def _stream_round(client, messages, on_delta):
 
 
 async def generate(messages, lookup, state):
+    _log_llm("generate", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, tools=TOOLS)
     async with httpx.AsyncClient(timeout=300) as client:
-        for _ in range(MAX_ROUNDS):
+        for round_num in range(MAX_ROUNDS):
             resp = await _post(
                 client,
                 f"{BASE_URL}/chat/completions",
@@ -613,18 +643,25 @@ async def generate(messages, lookup, state):
             msg = resp.json()["choices"][0]["message"]
             calls = msg.get("tool_calls") or []
 
+            _log_llm(f"generate-round{round_num}", message=msg, tool_calls=calls)
+
             if not calls:
-                return msg.get("content") or ""
+                content = msg.get("content") or ""
+                _log_llm("generate-final", content=content)
+                return content
 
             messages.append(msg)
             for call in calls:
                 name = call["function"].get("name")
                 raw = call["function"].get("arguments") or "{}"
-                _append_result(
-                    messages, call["id"], _resolve(name, _parse(raw), raw, lookup, state)
-                )
+                result = _resolve(name, _parse(raw), raw, lookup, state)
+                _log_llm(f"generate-round{round_num}-tool", name=name, arguments=raw,
+                         result=result)
+                _append_result(messages, call["id"], result)
 
-        return await _plain_round(client, messages)
+        content = await _plain_round(client, messages)
+        _log_llm("generate-final-fallback", content=content)
+        return content
 
 
 async def stage_beat(instruction, cast, cast_rows, scene):
@@ -677,6 +714,14 @@ async def stage_beat(instruction, cast, cast_rows, scene):
     lines += ["", "The guide's instruction:", (instruction or "").strip()]
     lines += ["", "Write the beat that instruction asks for."]
 
+    user_content = "\n".join(lines)
+    messages = [
+        {"role": "system", "content": STAGE_SYSTEM},
+        {"role": "user", "content": user_content},
+    ]
+    _log_llm("stage_beat", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, instruction=instruction, cast=cast, scene=dict(scene))
+
     async with httpx.AsyncClient(timeout=180) as client:
         resp = await _post(
             client,
@@ -684,13 +729,12 @@ async def stage_beat(instruction, cast, cast_rows, scene):
             headers=headers(),
             json={
                 "model": MODEL,
-                "messages": [
-                    {"role": "system", "content": STAGE_SYSTEM},
-                    {"role": "user", "content": "\n".join(lines)},
-                ],
+                "messages": messages,
             },
         )
-        return (resp.json()["choices"][0]["message"].get("content") or "").strip()
+        content = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+        _log_llm("stage_beat-result", content=content)
+        return content
 
 
 async def retag(messages, draft, cast, problems):
@@ -740,19 +784,28 @@ async def retag(messages, draft, cast, problems):
         }
     )
 
+    _log_llm("retag", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=body, draft=draft, cast=cast, problems=problems)
+
     async with httpx.AsyncClient(timeout=300) as client:
-        return await _plain_round(client, body)
+        content = await _plain_round(client, body)
+        _log_llm("retag-result", content=content)
+        return content
 
 
 async def generate_stream(messages, lookup, state, on_delta):
+    _log_llm("generate_stream", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, tools=TOOLS)
     async with httpx.AsyncClient(timeout=300) as client:
-        for _ in range(MAX_ROUNDS):
+        for round_num in range(MAX_ROUNDS):
             content, calls = await _stream_round(client, messages, on_delta)
+            _log_llm(f"generate_stream-round{round_num}", content=content, tool_calls=calls)
             if not calls:
                 if not content:
                     content = await _plain_round(client, messages)
                     if content:
                         on_delta(content)
+                _log_llm("generate_stream-final", content=content)
                 return content
 
             messages.append({
@@ -766,13 +819,15 @@ async def generate_stream(messages, lookup, state, on_delta):
             for call in calls:
                 name = call["function"].get("name")
                 raw = call["function"].get("arguments") or "{}"
-                _append_result(
-                    messages, call["id"], _resolve(name, _parse(raw), raw, lookup, state)
-                )
+                result = _resolve(name, _parse(raw), raw, lookup, state)
+                _log_llm(f"generate_stream-round{round_num}-tool", name=name,
+                         arguments=raw, result=result)
+                _append_result(messages, call["id"], result)
 
         content = await _plain_round(client, messages)
         if content:
             on_delta(content)
+        _log_llm("generate_stream-final-fallback", content=content)
         return content
 
 
@@ -792,6 +847,13 @@ async def summarize(title, previous, messages):
     if previous.strip():
         prompt += f"\nSummary so far:\n{previous.strip()}\n"
     prompt += f"\nTranscript:\n{lines}"
+    body = [
+        {"role": "system", "content": SUMMARY_SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+    _log_llm("summarize", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=body, title=title, previous=previous)
+
     async with httpx.AsyncClient(timeout=120) as client:
         resp = await _post(
             client,
@@ -799,19 +861,19 @@ async def summarize(title, previous, messages):
             headers=headers(),
             json={
                 "model": MODEL,
-                "messages": [
-                    {"role": "system", "content": SUMMARY_SYSTEM},
-                    {"role": "user", "content": prompt},
-                ],
+                "messages": body,
             },
         )
-        return (resp.json()["choices"][0]["message"].get("content") or "").strip()
+        content = (resp.json()["choices"][0]["message"].get("content") or "").strip()
+        _log_llm("summarize-result", content=content)
+        return content
 
 
 async def _fetch_models(base, key):
     base = (base or "").strip().rstrip("/")
     if not base:
         return "error", [], "No base URL is set."
+    _log_llm("fetch_models", url=f"{base}/models", base=base)
     try:
         async with httpx.AsyncClient(timeout=12) as client:
             resp = await client.get(
@@ -822,6 +884,7 @@ async def _fetch_models(base, key):
                 },
             )
     except httpx.TransportError as exc:
+        _log_llm("fetch_models-error", error=str(exc))
         return "error", [], f"Could not reach {base} ({exc.__class__.__name__})."
 
     if resp.status_code == 200:
@@ -836,13 +899,17 @@ async def _fetch_models(base, key):
             name = str(item.get("id") or item.get("name") or "").strip()
             if name and name not in names:
                 names.append(name)
+        _log_llm("fetch_models-ok", status=200, models=names)
         if not names:
             return "empty", [], f"{base} answered, but listed no models."
         return "ok", names, ""
     if resp.status_code in (401, 403):
+        _log_llm("fetch_models-auth", status=resp.status_code)
         return str(resp.status_code), [], f"{base} rejected the key (HTTP {resp.status_code})."
     if resp.status_code == 404:
+        _log_llm("fetch_models-404", status=404)
         return "404", [], f"{base} has no /models route (HTTP 404)."
+    _log_llm("fetch_models-other", status=resp.status_code, body=resp.text[:160])
     return str(resp.status_code), [], f"{base} answered HTTP {resp.status_code}: {resp.text[:160]}"
 
 
@@ -882,6 +949,7 @@ async def list_models(base="", key="", target="text"):
 async def probe_text() -> tuple:
     if not MODEL:
         return False, "No model name is set."
+    _log_llm("probe_text", base_url=BASE_URL, model=MODEL)
     status, names, note = await _fetch_models(BASE_URL, API_KEY)
     if status == "ok":
         return True, f"Reached {BASE_URL}. It offers: {', '.join(names[:6])}."
@@ -897,9 +965,11 @@ async def probe_image() -> tuple:
         return False, "No image model is set, so generation is off."
     from . import thumbs
 
+    _log_llm("probe_image", image_base_url=IMAGE_BASE_URL, image_model=IMAGE_MODEL)
     try:
         data = await imagine("a plain colour swatch, flat, no text")
     except Exception as exc:
+        _log_llm("probe_image-error", error=str(exc))
         return False, f"{IMAGE_BASE_URL} failed: {str(exc) or exc.__class__.__name__}"
     found = thumbs.sniff(data)
     if found is None:
@@ -918,6 +988,12 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
             "propose groups from these alone."
         )
     prompt = f"Catalogue ({used} entries):\n\n{catalogue}{note}"
+    messages = [
+        {"role": "system", "content": MERGE_SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+    _log_llm("propose_merges", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, catalogue=catalogue, used=used, total=total)
     async with httpx.AsyncClient(timeout=180) as client:
         resp = await _post(
             client,
@@ -925,19 +1001,19 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
             headers=headers(),
             json={
                 "model": MODEL,
-                "messages": [
-                    {"role": "system", "content": MERGE_SYSTEM},
-                    {"role": "user", "content": prompt},
-                ],
+                "messages": messages,
                 "tools": [MERGE_TOOL],
                 "tool_choice": {"type": "function", "function": {"name": "propose_merges"}},
             },
         )
         msg = resp.json()["choices"][0]["message"]
+        _log_llm("propose_merges-raw", message=msg)
         for call in msg.get("tool_calls") or []:
             raw = call["function"].get("arguments") or "{}"
             try:
-                return json.loads(raw)
+                data = json.loads(raw)
+                _log_llm("propose_merges-result", data=data)
+                return data
             except json.JSONDecodeError:
                 continue
     return {}
@@ -955,6 +1031,12 @@ async def split_entity(entity) -> dict:
         f"Kind: {kind}\nName: {entity['name']}\n"
         f"Fields to fill: {', '.join(wanted)}\n\nProse:\n{fields.body_of(entity)}"
     )
+    messages = [
+        {"role": "system", "content": SPLIT_SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+    _log_llm("split_entity", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, entity=dict(entity), wanted=wanted)
     async with httpx.AsyncClient(timeout=180) as client:
         try:
             resp = await _post(
@@ -963,18 +1045,18 @@ async def split_entity(entity) -> dict:
                 headers=headers(),
                 json={
                     "model": MODEL,
-                    "messages": [
-                        {"role": "system", "content": SPLIT_SYSTEM},
-                        {"role": "user", "content": prompt},
-                    ],
+                    "messages": messages,
                     "tools": [SPLIT_TOOL],
                     "tool_choice": {"type": "function", "function": {"name": "split_entity"}},
                 },
             )
             msg = resp.json()["choices"][0]["message"]
+            _log_llm("split_entity-raw", message=msg)
             for call in msg.get("tool_calls") or []:
                 try:
-                    return json.loads(call["function"].get("arguments") or "{}")
+                    data = json.loads(call["function"].get("arguments") or "{}")
+                    _log_llm("split_entity-result", data=data)
+                    return data
                 except json.JSONDecodeError:
                     continue
         except PLAN_ERROR as exc:
@@ -992,9 +1074,10 @@ async def split_entity(entity) -> dict:
                     ],
                 },
             )
-            return _json_object(
-                resp.json()["choices"][0]["message"].get("content") or ""
-            )
+            content = resp.json()["choices"][0]["message"].get("content") or ""
+            data = _json_object(content)
+            _log_llm("split_entity-plain-result", content=content, data=data)
+            return data
         except PLAN_ERROR as exc:
             log.warning("split plain round failed (%s)", exc)
     return {}
@@ -1085,6 +1168,15 @@ async def plan_scene(world, timeline, previous, cast, want, given=None):
         lines += [f"- {note}" for note in notes]
     prompt = "\n".join(lines)
 
+    messages = [
+        {"role": "system", "content": SCENE_SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+    _log_llm("plan_scene", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, world=dict(world), timeline=dict(timeline),
+             previous=dict(previous) if previous else None, cast=cast,
+             want=want, given=given)
+
     async with httpx.AsyncClient(timeout=120) as client:
         try:
             resp = await _post(
@@ -1093,15 +1185,13 @@ async def plan_scene(world, timeline, previous, cast, want, given=None):
                 headers=headers(),
                 json={
                     "model": MODEL,
-                    "messages": [
-                        {"role": "system", "content": SCENE_SYSTEM},
-                        {"role": "user", "content": prompt},
-                    ],
+                    "messages": messages,
                     "tools": [SCENE_TOOL],
                     "tool_choice": {"type": "function", "function": {"name": "save_scene"}},
                 },
             )
             msg = resp.json()["choices"][0]["message"]
+            _log_llm("plan_scene-raw", message=msg)
             for call in msg.get("tool_calls") or []:
                 try:
                     data = json.loads(call["function"].get("arguments") or "{}")
@@ -1109,6 +1199,7 @@ async def plan_scene(world, timeline, previous, cast, want, given=None):
                     continue
                 got = _picked(data, want)
                 if got:
+                    _log_llm("plan_scene-result", data=data, picked=got)
                     return got
             log.warning("scene plan returned no usable save_scene call — trying plain JSON")
         except PLAN_ERROR as exc:
@@ -1128,7 +1219,9 @@ async def plan_scene(world, timeline, previous, cast, want, given=None):
                 },
             )
             content = resp.json()["choices"][0]["message"].get("content") or ""
-            return _picked(_json_object(content), want)
+            data = _picked(_json_object(content), want)
+            _log_llm("plan_scene-plain-result", content=content, picked=data)
+            return data
         except PLAN_ERROR as exc:
             log.warning("scene plan plain round failed (%s) — falling back to stock values", exc)
 
@@ -1180,6 +1273,9 @@ async def imagine(prompt: str, reference: bytes = None) -> bytes:
         payload["response_format"] = "b64_json"
         payload["image"] = "data:image/png;base64," + base64.b64encode(reference).decode("ascii")
 
+    _log_llm("imagine", model=IMAGE_MODEL, url=f"{IMAGE_BASE_URL}/images/generations",
+             prompt=prompt, has_reference=bool(reference), size=IMAGE_SIZE)
+
     async with httpx.AsyncClient(timeout=300) as client:
         resp = await _post(
             client, f"{IMAGE_BASE_URL}/images/generations", headers=headers(), json=payload
@@ -1187,6 +1283,7 @@ async def imagine(prompt: str, reference: bytes = None) -> bytes:
     data = _image_bytes(resp)
     if not data:
         raise ValueError("The image endpoint returned no image.")
+    _log_llm("imagine-result", bytes=len(data))
     return data
 
 
@@ -1282,6 +1379,13 @@ async def draft_image_prompt(target, world, row, cast_rows, typed=""):
 
         lines += ["", "Describe the picture."]
 
+    messages = [
+        {"role": "system", "content": IMAGE_DRAFT_SYSTEM},
+        {"role": "user", "content": "\n".join(lines)},
+    ]
+    _log_llm("draft_image_prompt", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, target=target, typed=typed, row=dict(row))
+
     async with httpx.AsyncClient(timeout=120) as client:
         resp = await _post(
             client,
@@ -1289,16 +1393,14 @@ async def draft_image_prompt(target, world, row, cast_rows, typed=""):
             headers=headers(),
             json={
                 "model": MODEL,
-                "messages": [
-                    {"role": "system", "content": IMAGE_DRAFT_SYSTEM},
-                    {"role": "user", "content": "\n".join(lines)},
-                ],
+                "messages": messages,
             },
         )
         answer = (resp.json()["choices"][0]["message"].get("content") or "").strip()
 
     if typed and len(typed.split()) <= TIGHT_BRIEF_WORDS:
         answer = _tighten(answer)
+    _log_llm("draft_image_prompt-result", answer=answer)
     return answer
 
 
@@ -1398,28 +1500,34 @@ def seed(result, entries):
 
 
 async def _extract_chunk(client, chunk, index, total, hint=""):
+    messages = [
+        {"role": "system", "content": EXTRACT_SYSTEM + hint},
+        {
+            "role": "user",
+            "content": f"Passage {index + 1} of {total}:\n\n{chunk}",
+        },
+    ]
+    _log_llm(f"extract_chunk-{index + 1}-of-{total}", model=MODEL,
+             url=f"{BASE_URL}/chat/completions", messages=messages, chunk=chunk, hint=hint)
     resp = await _post(
         client,
         f"{BASE_URL}/chat/completions",
         headers=headers(),
         json={
             "model": MODEL,
-            "messages": [
-                {"role": "system", "content": EXTRACT_SYSTEM + hint},
-                {
-                    "role": "user",
-                    "content": f"Passage {index + 1} of {total}:\n\n{chunk}",
-                },
-            ],
+            "messages": messages,
             "tools": [EXTRACT_TOOL],
             "tool_choice": {"type": "function", "function": {"name": "save_entries"}},
         },
     )
     msg = resp.json()["choices"][0]["message"]
+    _log_llm(f"extract_chunk-{index + 1}-of-{total}-raw", message=msg)
     for call in msg.get("tool_calls") or []:
         raw = call["function"].get("arguments") or "{}"
         try:
-            return json.loads(raw)
+            data = json.loads(raw)
+            _log_llm(f"extract_chunk-{index + 1}-of-{total}-result", data=data)
+            return data
         except json.JSONDecodeError:
             continue
     return {}
@@ -1445,6 +1553,9 @@ async def extract(text, hint="", entries=None, progress=None):
     if progress:
         progress(0, len(chunks))
 
+    _log_llm("extract-start", total=total, used=used, hint=hint,
+             seeded=len(result["entries"]))
+
     async with httpx.AsyncClient(timeout=300) as client:
         for i, chunk in enumerate(chunks):
             data = await _extract_chunk(client, chunk, i, len(chunks), hint)
@@ -1452,4 +1563,5 @@ async def extract(text, hint="", entries=None, progress=None):
             if progress:
                 progress(i + 1, len(chunks))
 
+    _log_llm("extract-done", result=result)
     return result
