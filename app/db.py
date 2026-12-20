@@ -87,6 +87,17 @@ KIND_ALIASES = {
 
 MODES = ("narrator", "character")
 
+# The kinds of parent-child relationship a family tree entry can carry. Stored as a short
+# key; the label is what the picker shows and what the prompt block reads.
+RELATION_KINDS = [
+    ("parent", "Parent"),
+    ("adoptive", "Adoptive parent"),
+    ("step", "Step-parent"),
+    ("guardian", "Guardian"),
+    ("foster", "Foster parent"),
+    ("other", "Other"),
+]
+
 # Pictures live in different columns. Worlds, arcs and scenes carry a card thumbnail; an
 # entity carries a face. Keeping them apart means an entry's avatar and its card thumb can
 # both exist, and a shared updater only has to know which pair it is touching.
@@ -276,6 +287,17 @@ CREATE TABLE IF NOT EXISTS setting (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS relation (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
+    timeline_id INTEGER REFERENCES timeline(id) ON DELETE CASCADE,
+    parent_id INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+    child_id INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'parent',
+    notes TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -304,6 +326,12 @@ def normalize_font(value):
     """
     key = " ".join(str(value or "").split()).strip().lower()
     return key if key in FONT_STACKS else ""
+
+
+def normalize_relation_kind(value):
+    """A relation kind key, or 'parent' for anything unrecognised."""
+    key = " ".join(str(value or "").split()).strip().lower()
+    return key if key in dict(RELATION_KINDS) else "parent"
 
 
 def rank_importance(value):
@@ -711,6 +739,8 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_message_scene ON message(scene_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_entity_world ON entity(world_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_extra_scope ON preset_extra(scope, owner_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_relation_world ON relation(world_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_relation_timeline ON relation(timeline_id)")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
                      "WHERE status = 'running'")
         conn.execute(
@@ -1547,3 +1577,106 @@ def branch_timeline(conn, world_id, timeline):
     if not scenes(conn, new_id):
         add_scene(conn, new_id, "Scene 1")
     return new_id
+
+
+# ---------- family tree ----------
+
+
+def relations_with_names(conn, world_id, timeline_id=None):
+    """Merged relations with entity names. Timeline overrides world for the same pair.
+
+    World-level relations are loaded first, then timeline-level relations replace any
+    world-level entry that covers the same parent-child pair. The result is one list with
+    no duplicates, ready for the prompt block and the tree builder.
+    """
+    merged = {}
+
+    for r in conn.execute(
+        "SELECT r.*, p.name AS parent_name, c.name AS child_name "
+        "FROM relation r JOIN entity p ON p.id = r.parent_id "
+        "JOIN entity c ON c.id = r.child_id "
+        "WHERE r.world_id = ? AND r.timeline_id IS NULL "
+        "ORDER BY r.id",
+        (world_id,),
+    ).fetchall():
+        merged[(r["parent_id"], r["child_id"])] = dict(r)
+
+    if timeline_id is not None:
+        for r in conn.execute(
+            "SELECT r.*, p.name AS parent_name, c.name AS child_name "
+            "FROM relation r JOIN entity p ON p.id = r.parent_id "
+            "JOIN entity c ON c.id = r.child_id "
+            "WHERE r.world_id = ? AND r.timeline_id = ? "
+            "ORDER BY r.id",
+            (world_id, timeline_id),
+        ).fetchall():
+            merged[(r["parent_id"], r["child_id"])] = dict(r)
+
+    return list(merged.values())
+
+
+def add_relation(conn, world_id, timeline_id, parent_id, child_id, kind="parent", notes=""):
+    """Insert one parent-child relationship. `timeline_id` is None for world-level."""
+    cur = conn.execute(
+        "INSERT INTO relation (world_id, timeline_id, parent_id, child_id, kind, notes) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            world_id,
+            timeline_id,
+            parent_id,
+            child_id,
+            normalize_relation_kind(kind),
+            (notes or "").strip()[:500],
+        ),
+    )
+    return cur.lastrowid
+
+
+def delete_relation(conn, relation_id, world_id):
+    """Remove one relationship, scoped to the world for safety."""
+    conn.execute(
+        "DELETE FROM relation WHERE id = ? AND world_id = ?", (relation_id, world_id)
+    )
+
+
+def relation_count(conn, world_id):
+    return conn.execute(
+        "SELECT COUNT(*) FROM relation WHERE world_id = ?", (world_id,)
+    ).fetchone()[0]
+
+
+def timeline_relation_count(conn, world_id, timeline_id):
+    return conn.execute(
+        "SELECT COUNT(*) FROM relation WHERE world_id = ? AND timeline_id = ?",
+        (world_id, timeline_id),
+    ).fetchone()[0]
+
+
+def build_family_tree(relations):
+    """Build a nested tree from a flat list of relations with names.
+
+    Roots are parents who are never children. Each node carries its name and a list of
+    children, built recursively. A visited set per branch prevents infinite loops if
+    someone accidentally creates a cycle.
+    """
+    children_map = {}
+    all_children = set()
+
+    for r in relations:
+        parent = r["parent_name"]
+        child = r["child_name"]
+        children_map.setdefault(parent, []).append(child)
+        all_children.add(child)
+
+    def build_node(name, visited):
+        if name in visited:
+            return {"name": name, "children": []}
+        visited = visited | {name}
+        kids = children_map.get(name, [])
+        return {
+            "name": name,
+            "children": [build_node(c, visited) for c in kids],
+        }
+
+    roots = sorted(n for n in children_map if n not in all_children)
+    return [build_node(root, set()) for root in roots]

@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}Family tree · {% if timeline %}{{ timeline.title }} · {% endif %}{{ world.name }}{% endblock %}
+{% block head %}
+<style>
+.family-tree, .family-tree ul { list-style: none; padding: 0; margin: 0; }
+.family-tree ul { padding-left: 1.5rem; position: relative; }
+.family-tree ul::before {
+  content: ""; position: absolute; left: 0.5rem; top: 0; bottom: 0.8rem;
+  width: 1px; background: var(--line);
+}
+.family-tree > li { padding-top: 0.3rem; }
+.family-tree li { position: relative; padding: 0.2rem 0; }
+.family-tree ul > li::before {
+  content: ""; position: absolute; left: -1rem; top: 0.7rem;
+  width: 0.8rem; height: 1px; background: var(--line);
+}
+.tree-node {
+  display: inline-block; padding: 0.2rem 0.6rem; border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
+  font-size: 0.9rem; color: var(--text);
+}
+.tree-node.root { border-color: var(--accent); color: var(--accent); }
+.tree-empty { padding: 2rem 0; text-align: center; font-style: italic; color: var(--muted); }
+.relation-list { list-style: none; padding: 0; margin: 0; }
+.relation-list li {
+  display: flex; gap: 0.5rem; align-items: center; padding: 0.45rem 0;
+  border-bottom: 1px solid var(--line); flex-wrap: wrap;
+}
+.relation-list li:last-child { border-bottom: none; }
+.relation-arrow { color: var(--muted); font-size: 0.85rem; }
+.relation-kind-tag {
+  font-size: 0.72rem; color: var(--accent-2);
+  background: rgba(240, 166, 216, 0.09); border: 1px solid rgba(240, 166, 216, 0.22);
+  border-radius: 999px; padding: 0.1rem 0.5rem;
+}
+.relation-scope {
+  font-size: 0.68rem; color: var(--accent-3);
+  text-transform: uppercase; letter-spacing: 0.08em;
+}
+.relation-notes { font-size: 0.78rem; color: var(--muted); font-style: italic; }
+.relation-list form { margin-left: auto; }
+</style>
+{% endblock %}
+{% block body %}
+{% macro render_node(node, is_root=false) %}
+<li>
+  <span class="tree-node{% if is_root %} root{% endif %}">{{ node.name }}</span>
+  {% if node.children %}
+  <ul>
+    {% for child in node.children %}
+    {{ render_node(child) }}
+    {% endfor %}
+  </ul>
+  {% endif %}
+</li>
+{% endmacro %}
+
+<p class="crumbs">
+  <a href="/worlds/{{ world.id }}">← {{ world.name }}</a>
+  {% if timeline %} · <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>{% endif %}
+</p>
+<h1>Family tree</h1>
+
+{% if timeline %}
+<p class="muted">
+  These relationships apply to <strong>{{ timeline.title }}</strong>. World-level relationships are
+  included, and any timeline-level ones override them where the same parent-child pair appears.
+  The model sees the merged set on every turn, stated as canon.
+</p>
+{% else %}
+<p class="muted">
+  These relationships apply to every timeline in <strong>{{ world.name }}</strong>. A timeline can
+  add its own or override these from its own family tree page. The model sees these on every turn,
+  stated as canon — never contradict them, never invent new ones.
+</p>
+{% endif %}
+
+<section class="card">
+  <h2>Tree</h2>
+  {% if tree %}
+  <ul class="family-tree">
+    {% for node in tree %}
+    {{ render_node(node, is_root=true) }}
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="tree-empty">No relationships defined yet. Add one below.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Add a relationship</h2>
+  {% if entities|length < 2 %}
+    <p class="muted">Need at least two entities to define a relationship. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add an NPC</a> first.</p>
+  {% else %}
+  <form method="post" action="{{ form_action }}" class="grid">
+    <label>Parent
+      <select name="parent_id" required>
+        {% for e in entities %}
+        <option value="{{ e.id }}">{{ e.name }} ({{ e.kind }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Child
+      <select name="child_id" required>
+        {% for e in entities %}
+        <option value="{{ e.id }}">{{ e.name }} ({{ e.kind }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Kind
+      <select name="kind">
+        {% for key, label in relation_kinds %}
+        <option value="{{ key }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Notes (optional)<input name="notes" placeholder="e.g. estranged, deceased, etc."></label>
+    <button>Add relationship</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>All relationships ({{ relations|length }})</h2>
+  {% if relations %}
+  <ul class="relation-list">
+    {% for r in relations %}
+    <li>
+      <strong>{{ r.parent_name }}</strong>
+      <span class="relation-arrow">→</span>
+      <strong>{{ r.child_name }}</strong>
+      <span class="relation-kind-tag">{{ r.kind_label }}</span>
+      <span class="relation-scope">{% if r.timeline_id %}timeline{% else %}world{% endif %}</span>
+      {% if r.notes %}<span class="relation-notes">{{ r.notes }}</span>{% endif %}
+      <form method="post" action="{{ form_action }}/{{ r.id }}/delete"
+            onsubmit="return confirm('Delete this relationship?')">
+        <button class="link">delete</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No relationships yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

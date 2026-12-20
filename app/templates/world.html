@@ -67,6 +67,12 @@
 {% endif %}
 
 <section class="card">
+  <h2>Family tree</h2>
+  <p class="muted tiny">Define parent-child relationships between entities. The model sees them as canon on every turn, so it never gets confused about who is related to whom. A timeline can add its own or override these.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/relations">Family tree{% if relation_count %} ({{ relation_count }}){% endif %}</a></p>
+</section>
+
+<section class="card">
   <h2>Add entity</h2>
   <p class="muted tiny">Each kind gets its own editor. <strong>npc</strong> is the cast — the only kind offered in the scene picker — and it is the one with a <code>look</code>, which is what thumbnails read.</p>
   <div class="kind-picks">

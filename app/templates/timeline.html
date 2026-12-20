@@ -81,6 +81,12 @@
 </section>
 
 <section class="card">
+  <h2>Family tree</h2>
+  <p class="muted tiny">Override or add to the world's family tree for this timeline. The model sees the merged set as canon on every turn.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/relations">Timeline family tree{% if relation_count %} ({{ relation_count }}){% endif %}</a></p>
+</section>
+
+<section class="card">
   <h2>Prompt for this timeline</h2>
   <p class="muted tiny">
     {% if timeline.preset_id and preset %}Using <strong>{{ preset.name }}</strong> for the whole arc.

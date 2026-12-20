@@ -1435,6 +1435,11 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
     abandoned can never quietly eat a note the reader has not acknowledged — and the note
     itself stays visible at the top of the transcript for as long as it is in the prompt.
 
+    Family relationships are loaded here and passed to the assembler, which pins them as canon
+    right after the cast block. The model gets confused about who is related to whom when they
+    are only implied by the prose, so they are stated on every turn: never contradict, never
+    invent, never forget.
+
     The flag is popped in a `finally` rather than at each read, so a turn that ends in an
     exception cannot leave the scene looking permanently stopped.
     """
@@ -1449,6 +1454,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             cast = db.cast(conn, world_id)
             cast_rows = db.cast_entities(conn, world_id)
             entries = db.ranked_entities(conn, world_id)
+            relations = db.relations_with_names(conn, world_id, timeline_id)
             preset, _scope = presets.resolve(conn, world, timeline, scene)
             sections = presets.sections(conn, preset["id"]) if preset else presets.builtin_sections()
             extras = presets.effective_extras(conn, world_id, timeline_id, scene_id)
@@ -1462,7 +1468,7 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             messages = assemble(
                 world, timeline, scenes, scene, sections, history, cast,
                 turns_since_state=since_state, extras=extras, cast_rows=cast_rows,
-                entries=entries,
+                entries=entries, relations=relations,
             )
             message_id = db.add_message(conn, scene_id, "assistant")
 
@@ -2322,7 +2328,7 @@ async def add_entity(
     name = name.strip()
 
     with db.session() as conn:
-        world = world_or_404(conn, world_id)
+        world_or_404(conn, world_id)
         if not name:
             return page(
                 request,
@@ -2479,6 +2485,101 @@ async def split_apply(
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}?saved=1", status_code=303)
 
 
+# ---------- family tree ----------
+
+
+@app.get("/worlds/{world_id}/relations")
+def relations_page(request: Request, world_id: int):
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        entities = db.entities(conn, world_id)
+        relations = db.relations_with_names(conn, world_id)
+        tree = db.build_family_tree(relations)
+    for r in relations:
+        r["kind_label"] = dict(db.RELATION_KINDS).get(r.get("kind", "parent"), r.get("kind", "parent"))
+    return page(
+        request,
+        "relations.html",
+        world=world,
+        timeline=None,
+        entities=entities,
+        relations=relations,
+        tree=tree,
+        relation_kinds=db.RELATION_KINDS,
+        form_action=f"/worlds/{world_id}/relations",
+    )
+
+
+@app.post("/worlds/{world_id}/relations")
+def add_relation(
+    world_id: int,
+    parent_id: int = Form(...),
+    child_id: int = Form(...),
+    kind: str = Form("parent"),
+    notes: str = Form(""),
+):
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        db.add_relation(conn, world_id, None, parent_id, child_id, kind, notes)
+    return RedirectResponse(f"/worlds/{world_id}/relations", status_code=303)
+
+
+@app.post("/worlds/{world_id}/relations/{relation_id}/delete")
+def delete_relation(world_id: int, relation_id: int):
+    with db.session() as conn:
+        db.delete_relation(conn, relation_id, world_id)
+    return RedirectResponse(f"/worlds/{world_id}/relations", status_code=303)
+
+
+@app.get("/worlds/{world_id}/timelines/{timeline_id}/relations")
+def timeline_relations_page(request: Request, world_id: int, timeline_id: int):
+    with db.session() as conn:
+        world = world_or_404(conn, world_id)
+        timeline = timeline_or_404(conn, world_id, timeline_id)
+        entities = db.entities(conn, world_id)
+        relations = db.relations_with_names(conn, world_id, timeline_id)
+        tree = db.build_family_tree(relations)
+    for r in relations:
+        r["kind_label"] = dict(db.RELATION_KINDS).get(r.get("kind", "parent"), r.get("kind", "parent"))
+    return page(
+        request,
+        "relations.html",
+        world=world,
+        timeline=timeline,
+        entities=entities,
+        relations=relations,
+        tree=tree,
+        relation_kinds=db.RELATION_KINDS,
+        form_action=f"/worlds/{world_id}/timelines/{timeline_id}/relations",
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/relations")
+def add_timeline_relation(
+    world_id: int,
+    timeline_id: int,
+    parent_id: int = Form(...),
+    child_id: int = Form(...),
+    kind: str = Form("parent"),
+    notes: str = Form(""),
+):
+    with db.session() as conn:
+        timeline_or_404(conn, world_id, timeline_id)
+        db.add_relation(conn, world_id, timeline_id, parent_id, child_id, kind, notes)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/relations", status_code=303
+    )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/relations/{relation_id}/delete")
+def delete_timeline_relation(world_id: int, timeline_id: int, relation_id: int):
+    with db.session() as conn:
+        db.delete_relation(conn, relation_id, world_id)
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/relations", status_code=303
+    )
+
+
 # ---------- world detail ----------
 
 
@@ -2516,6 +2617,7 @@ def world_detail(
         ]
         extras = presets.extras(conn, "world", world_id)
         draft = open_draft(conn, world_id)
+        relation_count = db.relation_count(conn, world_id)
         if cleanup:
             record = db.get_job(conn, cleanup)
             if record and record["world_id"] == world_id and record["kind"] == "cleanup":
@@ -2555,6 +2657,7 @@ def world_detail(
         presets=available,
         extras=extras,
         draft=draft,
+        relation_count=relation_count,
     )
 
 
@@ -2801,6 +2904,7 @@ def timeline_view(
             p for p in presets.all_of(conn) if not p["world_id"] or p["world_id"] == world_id
         ]
         extras = presets.extras(conn, "timeline", timeline_id)
+        relation_count = db.timeline_relation_count(conn, world_id, timeline_id)
     label_timeline(timeline)
     for s in scenes:
         label_scene(s)
@@ -2820,6 +2924,7 @@ def timeline_view(
         preset_source=preset_source,
         presets=available,
         extras=extras,
+        relation_count=relation_count,
     )
 
 

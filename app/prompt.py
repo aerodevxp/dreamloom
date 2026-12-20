@@ -32,6 +32,18 @@ MODE_LABELS = {"guide": "guiding", "character": "character"}
 # casefolded, and never against a mode.
 NARRATING = "narrating"
 
+# How a relation kind key reads in the prompt block. The key is what is stored; the label is
+# what the model sees. "parent" is the default and the most common; the rest cover the
+# relationships a family tree usually carries without the model having to guess at the kind.
+RELATION_LABELS = {
+    "parent": "parent",
+    "adoptive": "adoptive parent",
+    "step": "step-parent",
+    "guardian": "guardian",
+    "foster": "foster parent",
+    "other": "parental figure",
+}
+
 # Who owns which voice.
 #
 # Two rules, and only one of them is absolute: a line the player has already written is theirs
@@ -655,6 +667,33 @@ def cast_block(cast_rows):
     return "The cast:\n\n" + "\n\n".join(blocks)
 
 
+def relations_block(relations):
+    """Family relationships as a canon block for the prompt.
+
+    The model gets confused about who is related to whom when relationships are only implied
+    by the prose — it will contradict them, forget them, or invent new ones mid-scene. Stating
+    them explicitly as canon on every turn is what keeps a family tree stable across a long
+    conversation. The block is short on purpose: it is a list of facts, not a discussion of
+    them, and it sits right after the cast block so the names are already in view.
+    """
+    if not relations:
+        return ""
+    lines = [
+        "Family relationships — canon. These are fixed and must be respected. Never "
+        "contradict them, never invent new ones, and never have a character forget them:\n"
+    ]
+    for r in relations:
+        parent = r.get("parent_name") or "?"
+        child = r.get("child_name") or "?"
+        kind = RELATION_LABELS.get(r.get("kind", "parent"), "parent")
+        notes = (r.get("notes") or "").strip()
+        line = f"- {parent} is the {kind} of {child}"
+        if notes:
+            line += f" ({notes})"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 ENTRY_INTRO = (
     "World entries. These are the facts this scene must obey. `[always]` entries outrank the "
     "transcript: if a turn of prose ever disagrees with one, the entry is right and the prose "
@@ -930,7 +969,7 @@ def fit_history(history, budget):
 
 
 def assemble(world, timeline, scenes, current, sections, history, cast=(),
-             turns_since_state=0, extras=(), cast_rows=(), entries=()):
+             turns_since_state=0, extras=(), cast_rows=(), entries=(), relations=()):
     """Build the message list against a character budget.
 
     The order is deliberate: the preset is the contract and is never trimmed, the world's
@@ -967,6 +1006,10 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     Every player turn is labelled with the name it was typed as before any of that, by
     `label_turns` — so the model reads a switch of voice in the transcript itself rather than
     inferring the whole scene from the current setting.
+
+    Family relationships (`relations`) are stated as canon right after the cast block. The
+    model gets confused about who is related to whom when they are only implied by the prose,
+    so they are pinned here on every turn: never contradict, never invent, never forget.
     """
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
@@ -999,6 +1042,9 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     cast_text = cast_block(cast_rows)
     if cast_text:
         extra_parts.append(cast_text)
+    rel_text = relations_block(relations)
+    if rel_text:
+        extra_parts.append(rel_text)
     speaker = speaker_directive(cast, current or {}, free_turn)
     if speaker:
         extra_parts.append(speaker)
