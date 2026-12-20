@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Memories · {{ timeline.title }} · {{ world.name }}{% endblock %}
+{% block body %}
+<p class="crumbs">
+  <a href="/worlds/{{ world.id }}">← {{ world.name }}</a> ·
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>
+</p>
+<h1>Memories</h1>
+
+<p class="muted">
+  What characters remember from this arc. Each memory is one character's personal recollection
+  of something that happened in an earlier scene. Memories are generated automatically as the
+  story progresses — once a scene reaches 10 AI messages, and every 5 messages after that —
+  and can be edited or removed by hand.
+</p>
+<p class="muted tiny">
+  A memory's importance is relative to its subject: if that character is not in the current
+  scene, the memory is not shown to the model unless there is spare budget. Memories from
+  before a branch point are carried into the new timeline; memories from the branch scene
+  itself stay behind.
+</p>
+
+{% if memories %}
+<section class="card">
+  <h2>{{ memories|length }} memor{{ 'y' if memories|length == 1 else 'ies' }}</h2>
+  <ul class="list">
+  {% for m in memories %}
+    <li>
+      <details class="memory-entry">
+        <summary>
+          <span class="memory-subject">{{ m.subject }}</span>
+          <span class="memory-importance" data-level="{{ m.importance }}">{{ m.importance }}</span>
+          {% if m.scene_title %}
+            <span class="memory-since">since "{{ m.scene_title }}"{% if m.scene_when %} · {{ m.scene_when }}{% endif %}</span>
+          {% endif %}
+        </summary>
+        <p class="memory-text">{{ m.content }}</p>
+        <div class="memory-form">
+          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/memories/{{ m.id }}" data-autosave>
+            <label>Subject<input name="subject" value="{{ m.subject }}" autocomplete="off"></label>
+            <label>Importance
+              <select name="importance">
+                {% for level in importances %}
+                  <option value="{{ level }}"{% if level == m.importance %} selected{% endif %}>{{ level }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label>Content<textarea name="content" rows="3">{{ m.content }}</textarea></label>
+            <div class="inline">
+              <button class="ghost">Save</button>
+            </div>
+          </form>
+          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/memories/{{ m.id }}/delete"
+                onsubmit="return confirm('Delete this memory?')">
+            <button class="link">delete</button>
+          </form>
+        </div>
+      </details>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% else %}
+<section class="card">
+  <p class="muted">No memories recorded yet. Memories are generated automatically as scenes progress.</p>
+</section>
+{% endif %}
+{% endblock %}
