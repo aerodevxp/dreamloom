@@ -19,18 +19,23 @@ STATE_EVERY = 3
 # the reply arrives on the strength of one message.
 HISTORY_FLOOR = 0.3
 
-MODE_LABELS = {"narrator": "narrator", "character": "character"}
+MODE_LABELS = {"guide": "guiding", "character": "character"}
 
 # The sentinel `scene.player_from` holds when the player walked out of character rather than
 # out of another character. It cannot be an empty string, because empty already means "no
 # switch is pending", so a nameless placeholder carries the one case the note could otherwise
-# not tell apart: narration → a character.
+# not tell apart: guiding → a character.
+#
+# Kept at the literal `narrating` even though the mode is now spelled `guide`. The value is
+# already sitting in `scene.player_from` on every stored switch, and it is only ever compared,
+# never shown as a mode — so a rename here would cost a migration and buy nothing. Compare it
+# casefolded, and never against a mode.
 NARRATING = "narrating"
 
 # Who owns which voice.
 #
 # Two rules, and only one of them is absolute: a line the player has already written is theirs
-# and is never written again. Everything else is negotiable. The narrator is the player for the
+# and is never written again. Everything else is negotiable. The guide is the player for the
 # whole world, so every character is the model's to play — the ones in the scene, the ones in
 # the entries, and the ones the player has spoken for before. A character the player used to
 # play is not retired when they stop playing them: they are ordinary cast again.
@@ -43,8 +48,8 @@ NARRATING = "narrating"
 # box, a retry — {who} is plainly the model's, because otherwise nobody moves and the scene
 # stalls.
 MODE_DIRECTIVES = {
-    "narrator": (
-        "Point of view: the player is the narrator and speaks for the world. Every character "
+    "guide": (
+        "Point of view: the player is the guide and speaks for the world. Every character "
         "is yours to play — anyone in the scene, anyone in the entries, anyone the player has "
         "spoken for before or is speaking for now. Their lines are theirs and stand; "
         "everything else is yours to move, answer and push against."
@@ -59,16 +64,20 @@ MODE_DIRECTIVES = {
     ),
 }
 
+# A mode value as it was stored before the rename. Accepted on the way in so every old row, form
+# post and hand-written link keeps working; `db.init_db` rewrites the rows themselves.
+MODE_ALIASES = {"narrator": "guide"}
+
 # How a player turn is labelled on its way to the model. The label travels with the turn that
-# was stamped with it, so a scene that starts as narration and later switches to a character
+# was stamped with it, so a scene that starts as guiding and later switches to a character
 # reads to the model as a switch rather than as the whole transcript having been that character
 # all along. The rule under it matters as much as the label: without it the model tries to
 # *perform* the prefix, or treats a changed label as a new entrant.
 TURN_LABELS = (
-    "The player's own turns arrive labelled with the name they were speaking for — `Narrator:` "
-    "when they were narrating, or a character's name when they were playing them. The label "
+    "The player's own turns arrive labelled with the name they were speaking for — `Guide:` "
+    "when they were guiding, or a character's name when they were playing them. The label "
     "belongs to that one turn: a different label on a later turn means the player switched "
-    "voice, not that somebody new walked in, and a `Narrator:` turn is the player describing "
+    "voice, not that somebody new walked in, and a `Guide:` turn is the player describing "
     "the world rather than any character acting. Never repeat the label in the prose."
 )
 
@@ -164,7 +173,8 @@ def refresh():
 
 def normalize_mode(mode):
     mode = (mode or "").strip().lower()
-    return mode if mode in MODE_DIRECTIVES else "narrator"
+    mode = MODE_ALIASES.get(mode, mode)
+    return mode if mode in MODE_DIRECTIVES else "guide"
 
 
 def is_short(text):
@@ -215,7 +225,7 @@ DIRECTION_NOTE = (
 def needs_staging(scene, history, cast):
     """Whether the player's turn is direction that has to be written before it is answered.
 
-    Narrow on purpose, and every clause of that narrowness earned. Narrator mode, because a
+    Narrow on purpose, and every clause of that narrowness earned. Guide mode, because a
     character-mode turn is already spoken as somebody. The player's own turn, because that is
     the only row that can be direction. No quote marks, because a turn with speech in it is
     already a written beat. And at least one cast name, because scenery — "the lamp gutters" —
@@ -229,7 +239,7 @@ def needs_staging(scene, history, cast):
     turn would not be the player's words any more and the name and the quotes would be read
     out of the label as readily as out of the prose.
     """
-    if normalize_mode((scene or {}).get("mode")) != "narrator":
+    if normalize_mode((scene or {}).get("mode")) != "guide":
         return False
     if not history:
         return False
@@ -388,14 +398,17 @@ def label_turns(history, fallback=""):
 
     Assistant turns are left alone: they carry their own `[cast: ...]` line and any beat tags in
     the prose, and prefixing them would double it. A turn with no speaker and no fallback is
-    labelled `Narrator:`, which is exactly what a narrating player is.
+    labelled `Guide:`, which is exactly what a guiding player is.
+
+    The label is built here rather than stored, so the rewrite from `Narrator:` to `Guide:`
+    covers every old row at once and needed no data migration.
     """
     out = []
     for m in history:
         if (m.get("role") or "") != "user":
             out.append({"role": m.get("role") or "assistant", "content": m.get("content") or ""})
             continue
-        who = (m.get("speaker") or fallback or "").strip() or "Narrator"
+        who = (m.get("speaker") or fallback or "").strip() or "Guide"
         out.append({"role": "user", "content": f"{who}: {m.get('content') or ''}"})
     return out
 
@@ -404,7 +417,7 @@ def switch_directive(scene):
     """The note that tells the model the player changed hands mid-scene.
 
     Driven by `scene.player_from` — the name the player has just stopped speaking for (or the
-    `NARRATING` sentinel when they were narrating). It is written by the point-of-view switch
+    `NARRATING` sentinel when they were guiding). It is written by the point-of-view switch
     when the pick actually changes.
 
     It is sticky, not one-shot. A note that vanished after a single turn was gone the moment a
@@ -413,7 +426,7 @@ def switch_directive(scene):
     switch, and the transcript shows exactly the text that goes into the prompt.
 
     All three directions are spelled out rather than left as an empty slot: "instead of
-    narrating" and "is no longer playing X" are both true statements about the two ways in and
+    guiding" and "is no longer playing X" are both true statements about the two ways in and
     out of character mode, and neither could be reached by interpolating a name.
 
     The outgoing clause is the half that matters. A note that only said who the player is now
@@ -436,7 +449,7 @@ def switch_directive(scene):
 
     if left_narration:
         return (
-            f"[USER is no longer narrating and will now be playing {now}. Their lines and "
+            f"[USER is no longer guiding and will now be playing {now}. Their lines and "
             "actions are theirs from here — do not answer for them.]"
         )
     if now:
@@ -445,7 +458,7 @@ def switch_directive(scene):
             "within this context, please generate their actions and dialogue as well.]"
         )
     return (
-        f"[USER is no longer playing {came} and will now narrate. If {came} is still relevant "
+        f"[USER is no longer playing {came} and will now guide. If {came} is still relevant "
         "within this context, please generate their actions and dialogue as well.]"
     )
 
@@ -453,7 +466,7 @@ def switch_directive(scene):
 def point_of_view(scene, free_turn=True):
     """Whose voices are open this turn.
 
-    Narration opens all of them: the player is the world's narrator, so holding any character
+    Guiding opens all of them: the player is the world's guide, so holding any character
     back would just leave the model describing a room until someone else moves. Character mode
     leans on `{who}` being the player's, without closing them off — a scene where the played
     character may never be moved by the model is a scene that stalls the moment the player
@@ -738,7 +751,7 @@ def speaker_directive(cast, scene, free_turn=True):
         "only get described. It is one line: list them, do not explain them.\n\n"
         f"Names you may use, exactly as written: {', '.join(names)}.\n\n"
         "Beat tags are optional and worth it where a line could be misread. A beat may open "
-        "with [char:Name] for a line that character speaks or performs, [narrator] for "
+        "with [char:Name] for a line that character speaks or performs, [guide] for "
         "description, and [asleep:Name] for a beat about someone asleep. Naming them in the "
         "prose as well is good — “Get back,” Raph said — and where you do, the tag above the "
         "quote must be the same name the prose uses.\n"
@@ -779,7 +792,7 @@ def sleep_directive():
     return (
         "Sleep is a state, and it is always stated. Whenever anyone in this scene is asleep — "
         "at the open, after a rest, or sent under by the prose — say so plainly and name them, "
-        "and keep saying it for as long as it is true. Open with a `[narrator]` beat that names "
+        "and keep saying it for as long as it is true. Open with a `[guide]` beat that names "
         "who is asleep and where: \"Wren is asleep in the chair by the window, chin on her "
         "chest.\" While a sleeper is in view, give them their own `[asleep:Name]` beat, and put "
         "them on the cast line.\n"

@@ -7,10 +7,11 @@ Two layers, and only the first is asked of the model:
      description with nobody named in it. The line is one decision per message rather than one
      per line, which is why it survives where per-beat tagging did not: listing a name who is
      only mentioned is harmless, while gluing a name to the wrong mouth is not.
-  2. Per-beat tags, optional. `[char:Name]`, `[narrator]` and `[asleep:Name]` still work and
-     still win for the beat they open, but nothing is required to be tagged. A tool name
-     (`[set_state]`) opens a block that is kept whole rather than split into speech. Anything
-     else in brackets (`[1]`, `[REDACTED]`) stays literal text.
+  2. Per-beat tags, optional. `[char:Name]`, `[guide]` and `[asleep:Name]` still work and still
+     win for the beat they open, but nothing is required to be tagged. The older `[narrator]`
+     spelling is still read, because every reply stored before the mode was renamed carries it.
+     A tool name (`[set_state]`) opens a block that is kept whole rather than split into speech.
+     Anything else in brackets (`[1]`, `[REDACTED]`) stays literal text.
 
 Untagged prose is split structurally and never guessed at. Paragraphs become beats and quoted
 speech — or a dialogue-dash line — is lifted into its own beat, so a reply with no beat tags
@@ -34,9 +35,9 @@ inside a beat stays inside it — and anything outside the allowlist is escaped 
 dropped, tag with its text kept.
 
 Entities are decoded on the way in (`_decode`). A model reaching for an arrow or a quote mark
-writes HTML as often as it writes the character, and left alone `--&gt;` reached the renderer
+writes HTML as often as it writes the character, and left alone `-->` reached the renderer
 as text, was escaped a second time, and the reader was shown the literal entity. Decoding first
-also means a `&quot;` pair counts as speech and an `&lt;b&gt;` arrives as a real tag. Only the
+also means a `"` pair counts as speech and an `&lt;b>` arrives as a real tag. Only the
 parsed copy is decoded; the stored message is left exactly as it was written.
 
 Splitting on quote marks has one trap that is worth naming here because it is invisible until
@@ -103,12 +104,12 @@ EMPHASIS = re.compile(r"\*{1,3}")
 def _decode(text):
     """Turn HTML entities in the prose back into the characters they stand for.
 
-    A model typing `--&gt;` or `&quot;` is writing HTML, not the arrow or the quote. Left alone
+    A model typing `-->` or `"` is writing HTML, not the arrow or the quote. Left alone
     the entity survived to the renderer as *text*, was escaped a second time on the way out, and
-    the reader was shown the literal `--&gt;` — which is exactly what unformatted HTML looks
+    the reader was shown the literal `-->` — which is exactly what unformatted HTML looks
     like when nothing catches it.
 
-    It runs before the split, so a `&quot;` pair is seen as speech and an `&lt;b&gt;` arrives as
+    It runs before the split, so a `"` pair is seen as speech and an `<b&gt;` arrives as
     a real tag rather than as angle brackets in the prose. Only the parsed copy is decoded: the
     stored message keeps the bytes it was written with, so a later pass sees the same input this
     one did.
@@ -527,6 +528,11 @@ def kind_of(inner: str, cast_map: dict):
 
     Returns ("narrator", "") / ("char", name) / ("state", "") / ("cast", "") / None.
 
+    `[guide]` and the older `[narrator]` both give ("narrator", ""). The mode was renamed and
+    the tag with it, but the *speaker kind* keeps its old name here because the stylesheet is
+    keyed on it (`data-kind="narrator"`) — renaming the value would touch every stored reply's
+    rendering for no visible gain. Old prose in the database keeps parsing either way.
+
     `[asleep:Name]` attributes the beat to that character like `[char:Name]` does. It is a
     separate spelling because a sleeper is still in the scene but is not speaking or deciding,
     and the model needs a tag that says so without a fake line of dialogue.
@@ -539,7 +545,7 @@ def kind_of(inner: str, cast_map: dict):
     line of a message is consumed by `take_cast` long before this is asked about the prose.
     """
     low = inner.strip().lower()
-    if low == "narrator":
+    if low in ("guide", "narrator"):
         return ("narrator", "")
     if low == "cast" or low.startswith("cast:"):
         return ("cast", "")
@@ -743,11 +749,14 @@ def parse(text, cast=(), fallback=""):
     never takes part in the split, so a `<p>` inside a beat stays inside it. Only the runs of
     prose that come back are sanitised for the renderer.
 
-    `speaker` is "narrator", "char" or "state". A state beat comes from a tool block and is
-    taken whole — its quoted values are not speech, so nothing in it is cut out as a bubble. A
-    char beat is one the model tagged, and its unquoted prose is that character's action rather
-    than speech; an untagged quote is a narrator beat like any other, and its words are the
-    cast line's business.
+    `speaker` is "narrator", "char" or "state" — "narrator" being the internal name for a beat
+    opened by `[guide]`, or by the older `[narrator]` spelling. A state beat comes from a tool
+    block and is taken whole — its quoted values are not speech, so nothing in it is cut out as
+    a bubble. A `[guide]` or `[narrator]` beat is skipped when it holds no text at all.
+
+    A char beat is one the model tagged, and its unquoted prose is that character's action rather
+    than speech; an untagged quote is a narrator beat like any other, and its words are the cast
+    line's business.
     """
     text = _decode((text or "").replace("\r\n", "\n"))
     names, found, text = take_cast(text)
@@ -891,7 +900,7 @@ def unattributed(text, cast=()):
 def _retag(text, cast_map, build):
     """Rewrite the recognised tags of the names in `cast_map`, leaving everything else alone.
 
-    State, narrator and cast tags are skipped: a tool block is not a person, `[narrator]` is
+    State, narrator and cast tags are skipped: a tool block is not a person, `[guide]` is
     already the right word, and the cast line is rewritten as a line rather than as a tag.
     """
     out = []
@@ -949,7 +958,7 @@ def retire_speaker(text, name):
     if not text or not name:
         return text
 
-    text = _retag(text, {name.lower(): name}, lambda inner: "[narrator]")
+    text = _retag(text, {name.lower(): name}, lambda inner: "[guide]")
     names, found, body = take_cast(text)
     if found:
         text = set_cast(body, [n for n in names if n.lower() != name.lower()])

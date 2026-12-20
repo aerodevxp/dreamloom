@@ -61,7 +61,7 @@ SCOPES = {"world": "world", "timeline": "timeline", "scene": "scene"}
 
 BUILTIN = [
     ("Role",
-     "You are the narrator and world engine of {{world_name}}. "
+     "You are the guide and world engine of {{world_name}}. "
      "You run the world, not the player's character. Write in present tense, "
      "second person for the player, and stay consistent with established canon."),
     ("World", "{{world_description}}"),
