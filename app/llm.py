@@ -328,7 +328,14 @@ SCENE_SYSTEM = (
     "scene's clock. `when` and `opened_at` are one moment at two grains and must carry the "
     "same date and year; `when` is the coarser of the two. The agenda is the scene's pressure, "
     "not a recap. The title is two to five concrete words. The brief is one sentence naming "
-    "what the scene is for. Do not invent proper nouns the world does not already own."
+    "what the scene is for. Do not invent proper nouns the world does not already own.\n"
+    "The previous scene's state is context for consistency, not a template to copy. The new "
+    "scene is a new setup: invent a fresh location, a fresh opening moment, and a fresh "
+    "agenda. Do not repeat the previous scene's beats, do not reopen its location unless the "
+    "brief asks for it, and do not restate its agenda as this scene's. Stay consistent with "
+    "what already happened — do not contradict it — but move forward rather than echoing it. "
+    "A scene that copies the last scene's setup is not a new scene; it is the same scene "
+    "printed twice."
 )
 
 # Writing out a guide's instruction.
@@ -1126,7 +1133,7 @@ async def plan_scene(world, timeline, previous, cast, want, given=None):
     if previous:
         lines += [
             "",
-            "The scene it follows:",
+            "The scene it follows — for consistency only, not to copy:",
             f"Title: {previous['title']}",
             f"When: {previous['when_at'] or '—'}",
             f"Opened: {previous.get('opened_at') or '—'}",
@@ -1135,6 +1142,11 @@ async def plan_scene(world, timeline, previous, cast, want, given=None):
             f"Agenda: {previous.get('agenda') or '—'}",
             f"What happens: {previous.get('brief') or '—'}",
             f"How it went: {previous.get('summary') or '—'}",
+            "",
+            "This is what already happened. Do not contradict it, but do not repeat it "
+            "either: the new scene opens somewhere new (unless the brief says otherwise), "
+            "with its own opening moment and its own agenda. The previous scene's beats "
+            "are done — move on.",
         ]
     if cast:
         lines += ["", "Cast: " + ", ".join(cast)]
@@ -1161,6 +1173,10 @@ async def plan_scene(world, timeline, previous, cast, want, given=None):
             "`opened_at` opens on that timeframe's own day — the same date, with a weekday "
             "and a clock time — never a day before or after it."
         )
+    notes.append(
+        "Do not copy the previous scene's location, agenda, or opening. The new scene is a "
+        "new setup: invent fresh ones unless the brief fixes them."
+    )
 
     lines += ["", "Fill in only these fields: " + ", ".join(want)]
     if notes:
