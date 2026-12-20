@@ -26,6 +26,7 @@
   flex-wrap: wrap;
 }
 .tree-toolbar .muted { font-size: 0.78rem; }
+.tree-toolbar form { margin: 0; }
 .tree-canvas {
   position: relative;
   min-width: 100%;
@@ -185,6 +186,17 @@
 </p>
 <h1>Family tree</h1>
 
+{% if generated %}
+<p class="ok">Generated {{ generated }} relationship{{ '' if generated == 1 else 's' }}.</p>
+{% endif %}
+{% if error %}
+<p class="error">
+  {% if error == 'no_cast' %}Need at least two characters to propose relationships.
+  {% elif error == 'non_npc' %}Only characters can be in the family tree.
+  {% else %}{{ error }}{% endif %}
+</p>
+{% endif %}
+
 {% if timeline %}
 <p class="muted">
   These relationships apply to <strong>{{ timeline.title }}</strong>. World-level relationships are
@@ -201,12 +213,15 @@
 
 <section class="card">
   <h2>Tree</h2>
-  <p class="muted tiny">Drag cards to position them. Drag the ⊕ handle from one card onto another to create a parent → child relationship. Click a connection line to delete it. Positions save automatically.</p>
+  <p class="muted tiny">Only characters appear in the family tree. Drag cards to position them. Drag the ⊕ handle from one card onto another to create a parent → child relationship. Click a connection line to delete it. Positions save automatically.</p>
 
   <div class="tree-canvas-wrap" id="tree-canvas-wrap">
     <div class="tree-toolbar">
       <button type="button" class="ghost" id="tree-arrange">Auto-arrange</button>
       <button type="button" class="ghost" id="tree-fit">Fit to view</button>
+      <form method="post" action="{{ form_action }}/generate">
+        <button class="ghost" id="tree-gen">Auto-generate</button>
+      </form>
       <span class="muted">Drag a card's ⊕ onto another card to connect them</span>
     </div>
     <div class="tree-canvas" id="tree-canvas"
@@ -221,6 +236,15 @@
     </div>
   </div>
 </section>
+
+{% if pending %}
+<section class="card pending">
+  <h2>Reading the cast…</h2>
+  <p class="muted">The model is reading each character's description and looking for family relationships. This runs on the server — closing the page loses nothing, and the tree updates the moment it lands.</p>
+  <div class="bar"><div class="bar-fill pulse"></div></div>
+  <p class="muted tiny">Job #{{ pending.id }}</p>
+</section>
+{% endif %}
 
 <div class="connect-backdrop" id="connect-backdrop" hidden></div>
 <div class="connect-modal" id="connect-modal" hidden>
@@ -244,21 +268,21 @@
 <section class="card">
   <h2>Add a relationship</h2>
   {% if entities|length < 2 %}
-    <p class="muted">Need at least two entities to define a relationship. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add an NPC</a> first.</p>
+    <p class="muted">Need at least two characters to define a relationship. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add a character</a> first.</p>
   {% else %}
   <p class="muted tiny">Prefer the canvas above? You can also add a relationship the old way:</p>
   <form method="post" action="{{ form_action }}" class="grid">
     <label>Parent
       <select name="parent_id" required>
         {% for e in entities %}
-        <option value="{{ e.id }}">{{ e.name }} ({{ e.kind }})</option>
+        <option value="{{ e.id }}">{{ e.name }}</option>
         {% endfor %}
       </select>
     </label>
     <label>Child
       <select name="child_id" required>
         {% for e in entities %}
-        <option value="{{ e.id }}">{{ e.name }} ({{ e.kind }})</option>
+        <option value="{{ e.id }}">{{ e.name }}</option>
         {% endfor %}
       </select>
     </label>
@@ -295,7 +319,7 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">No relationships yet. Drag from a card's ⊕ handle onto another card above, or use the form.</p>
+  <p class="muted">No relationships yet. Use Auto-generate above, drag from a card's ⊕ handle onto another card, or use the form.</p>
   {% endif %}
 </section>
 
@@ -314,4 +338,21 @@ document.getElementById("connect-backdrop").addEventListener("click", function (
   observer.observe(modal, { attributes: true, attributeFilter: ["hidden"] });
 })();
 </script>
+{% if pending %}
+<script>
+const genJob = {{ pending.id }};
+const genTimer = setInterval(checkGen, 1200);
+async function checkGen() {
+  try {
+    const r = await fetch("/jobs/" + genJob + "/status", { cache: "no-store" });
+    const d = await r.json();
+    if (d.status === "running") return;
+    clearInterval(genTimer);
+    location.replace("{{ form_action }}?job=" + genJob);
+  } catch (e) {
+    console.warn("[dreamloom] relation generation poll failed", e);
+  }
+}
+</script>
+{% endif %}
 {% endblock %}

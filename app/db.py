@@ -1486,7 +1486,7 @@ def rewind(conn, scene_id, message_id, keep=False):
     """Drop a scene's tail, either from the message or from just after it.
 
     `keep` is what the "retry from here" button sends: the beat it was pressed on survives and
-    only the turns behind it go, so retrying can never eat the message being reacted to.
+    only the turns behind it go, so retrying can never eat the message being reacted to
     "Cut to here" leaves it off and takes the clicked beat with the rest.
     """
     comparison = ">" if keep else ">="
@@ -1594,11 +1594,11 @@ def branch_timeline(conn, world_id, timeline):
 
 
 def relations_with_names(conn, world_id, timeline_id=None):
-    """Merged relations with entity names. Timeline overrides world for the same pair.
+    """Merged relations with entity names, NPCs only.
 
-    World-level relations are loaded first, then timeline-level relations replace any
-    world-level entry that covers the same parent-child pair. The result is one list with
-    no duplicates, ready for the prompt block and the tree builder.
+    Only relationships between characters (NPCs) are returned — the family tree is for
+    people, not places or items. Timeline overrides world for the same pair. The result is
+    one list with no duplicates, ready for the prompt block and the tree builder.
     """
     merged = {}
 
@@ -1607,6 +1607,7 @@ def relations_with_names(conn, world_id, timeline_id=None):
         "FROM relation r JOIN entity p ON p.id = r.parent_id "
         "JOIN entity c ON c.id = r.child_id "
         "WHERE r.world_id = ? AND r.timeline_id IS NULL "
+        "AND p.kind = 'npc' AND c.kind = 'npc' "
         "ORDER BY r.id",
         (world_id,),
     ).fetchall():
@@ -1618,6 +1619,7 @@ def relations_with_names(conn, world_id, timeline_id=None):
             "FROM relation r JOIN entity p ON p.id = r.parent_id "
             "JOIN entity c ON c.id = r.child_id "
             "WHERE r.world_id = ? AND r.timeline_id = ? "
+            "AND p.kind = 'npc' AND c.kind = 'npc' "
             "ORDER BY r.id",
             (world_id, timeline_id),
         ).fetchall():
@@ -1651,14 +1653,25 @@ def delete_relation(conn, relation_id, world_id):
 
 
 def relation_count(conn, world_id):
+    """Count of NPC-to-NPC relationships at world level."""
     return conn.execute(
-        "SELECT COUNT(*) FROM relation WHERE world_id = ?", (world_id,)
+        "SELECT COUNT(*) FROM relation r "
+        "JOIN entity p ON p.id = r.parent_id "
+        "JOIN entity c ON c.id = r.child_id "
+        "WHERE r.world_id = ? AND r.timeline_id IS NULL "
+        "AND p.kind = 'npc' AND c.kind = 'npc'",
+        (world_id,),
     ).fetchone()[0]
 
 
 def timeline_relation_count(conn, world_id, timeline_id):
+    """Count of NPC-to-NPC relationships at timeline level."""
     return conn.execute(
-        "SELECT COUNT(*) FROM relation WHERE world_id = ? AND timeline_id = ?",
+        "SELECT COUNT(*) FROM relation r "
+        "JOIN entity p ON p.id = r.parent_id "
+        "JOIN entity c ON c.id = r.child_id "
+        "WHERE r.world_id = ? AND r.timeline_id = ? "
+        "AND p.kind = 'npc' AND c.kind = 'npc'",
         (world_id, timeline_id),
     ).fetchone()[0]
 

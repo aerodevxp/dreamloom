@@ -254,6 +254,37 @@ SPLIT_TOOL = {
     },
 }
 
+RELATIONS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "save_relations",
+        "description": "Report parent-child family relationships between characters in the cast.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "relations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "parent": {"type": "string", "description": "Name of the parent character."},
+                            "child": {"type": "string", "description": "Name of the child character."},
+                            "kind": {
+                                "type": "string",
+                                "enum": ["parent", "adoptive", "step", "guardian", "foster", "other"],
+                                "description": "The kind of parental relationship.",
+                            },
+                            "notes": {"type": "string", "description": "Optional notes, e.g. estranged, deceased."},
+                        },
+                        "required": ["parent", "child"],
+                    },
+                }
+            },
+            "required": ["relations"],
+        },
+    },
+}
+
 _FIELD_GUIDE = "\n".join(
     f"- {kind}: {', '.join(fields.keys(kind))}"
     for kind in fields.FIELD_SPEC
@@ -450,6 +481,29 @@ IMAGE_DRAFT_SYSTEM = (
     "Length: one tight paragraph. Forty to ninety words when you are building the frame from "
     "an entry; as little as a sentence when the player gave you a phrase. Stop once it is "
     "described."
+)
+
+# Inferring family relationships from character descriptions.
+#
+# The family tree is for characters only, and the model is the one thing that can read a
+# description that says "Elara's father, the old king" and know that the king is the parent
+# of Elara. So it gets the cast — name, look, personality, and any family references in the
+# body — and is asked to report every parent-child pair it can find. It is told to be
+# conservative: only relate characters who are both in the cast, and only when the
+# relationship is stated or clearly implied. A guess is worse than nothing here, because a
+# wrong relationship pinned as canon is one the model then has to contradict.
+RELATIONS_SYSTEM = (
+    "You are building a family tree for a cast of characters. You get each character's name "
+    "and description. Identify parent-child relationships that are stated or clearly implied "
+    "by the descriptions — biological parents, adoptive parents, step-parents, guardians, "
+    "foster parents.\n"
+    "Call save_relations with each relationship you find. Use the character's exact name as "
+    "written. Only relate characters who are both in the cast you are given — never invent a "
+    "person who is not listed. If no family relationships are evident, return an empty list.\n"
+    "Be conservative: a character who mentions another by name is not necessarily related to "
+    "them. Only report a relationship when the description says or clearly implies one — "
+    "\"her father\", \"his adoptive son\", \"raised by her aunt\". When the kind is not "
+    "stated, use \"parent\"."
 )
 
 JSON_NOTE = (
@@ -1020,6 +1074,50 @@ async def propose_merges(catalogue: str, used: int, total: int) -> dict:
             try:
                 data = json.loads(raw)
                 _log_llm("propose_merges-result", data=data)
+                return data
+            except json.JSONDecodeError:
+                continue
+    return {}
+
+
+async def propose_relations(cast) -> dict:
+    """Ask the model to infer parent-child relationships from the cast's descriptions.
+
+    The cast rows carry `look`, `personality` and `content`, and the body of a character's
+    entry often names their relatives — "Elara's father, the old king" — which is the only
+    thing that can turn a flat list of NPCs into a family tree. The model is told to be
+    conservative and to only relate characters who are both in the cast.
+    """
+    lines = []
+    for c in cast:
+        body = fields.render(c, fields.prompt_keys(c["kind"]))
+        lines.append(f"{c['name']}: {body}" if body else c["name"])
+    prompt = "Cast:\n\n" + "\n\n".join(lines)
+    messages = [
+        {"role": "system", "content": RELATIONS_SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+    _log_llm("propose_relations", model=MODEL, url=f"{BASE_URL}/chat/completions",
+             messages=messages, cast_count=len(cast))
+    async with httpx.AsyncClient(timeout=180) as client:
+        resp = await _post(
+            client,
+            f"{BASE_URL}/chat/completions",
+            headers=headers(),
+            json={
+                "model": MODEL,
+                "messages": messages,
+                "tools": [RELATIONS_TOOL],
+                "tool_choice": {"type": "function", "function": {"name": "save_relations"}},
+            },
+        )
+        msg = resp.json()["choices"][0]["message"]
+        _log_llm("propose_relations-raw", message=msg)
+        for call in msg.get("tool_calls") or []:
+            raw = call["function"].get("arguments") or "{}"
+            try:
+                data = json.loads(raw)
+                _log_llm("propose_relations-result", data=data)
                 return data
             except json.JSONDecodeError:
                 continue

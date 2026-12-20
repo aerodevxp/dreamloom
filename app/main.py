@@ -1244,6 +1244,57 @@ async def run_proposal(job_id, world_id):
         db.fail_job(job_id, reason(exc))
 
 
+async def run_relation_proposal(job_id, world_id, timeline_id=None):
+    """Ask the model to infer family relationships from the cast's descriptions.
+
+    The cast's descriptions often name relatives — "Elara's father, the old king" — and the
+    model is the one thing that can read that and know the king is the parent of Elara. It
+    gets the full NPC rows, proposes relationships by name, and the names are resolved back
+    to entity ids here before anything is written. Duplicates are skipped, so re-running
+    auto-generation on a tree that already has some relationships only adds the missing ones.
+    """
+    try:
+        with db.session() as conn:
+            cast = db.cast_entities(conn, world_id)
+        if len(cast) < 2:
+            db.fail_job(job_id, "Need at least two characters to propose relationships.")
+            return
+        data = await llm.propose_relations(cast)
+        relations = data.get("relations") if isinstance(data, dict) else None
+        if not relations:
+            db.finish_job(job_id, {"relations": 0})
+            return
+        name_to_id = {c["name"].lower(): c["id"] for c in cast}
+        added = 0
+        with db.session() as conn:
+            for rel in relations:
+                parent_name = (rel.get("parent") or "").strip()
+                child_name = (rel.get("child") or "").strip()
+                parent_id = name_to_id.get(parent_name.lower())
+                child_id = name_to_id.get(child_name.lower())
+                if not parent_id or not child_id or parent_id == child_id:
+                    continue
+                existing = conn.execute(
+                    "SELECT id FROM relation WHERE world_id = ? AND "
+                    "COALESCE(timeline_id, -1) = COALESCE(?, -1) AND "
+                    "parent_id = ? AND child_id = ?",
+                    (world_id, timeline_id, parent_id, child_id),
+                ).fetchone()
+                if existing:
+                    continue
+                db.add_relation(
+                    conn, world_id, timeline_id, parent_id, child_id,
+                    rel.get("kind", "parent"), rel.get("notes", ""),
+                )
+                added += 1
+        db.finish_job(job_id, {"relations": added})
+        log.info("relation proposal job %s added %d relationship(s) (world=%s)",
+                 job_id, added, world_id)
+    except Exception as exc:
+        log.exception("relation proposal job %s failed (world=%s)", job_id, world_id)
+        db.fail_job(job_id, reason(exc))
+
+
 async def run_split(job_id, entity_id):
     try:
         with db.session() as conn:
@@ -2044,6 +2095,11 @@ async def import_commit(request: Request, world_id: int, job_id: int = Form(0)):
 
     The originating job is marked committed in the same transaction as the writes, so the
     world's import page stops offering it the moment the rows exist.
+
+    After the entries are written and the cleanup is queued, a family-tree generation job is
+    spawned too: the cast's descriptions often name relatives, and the model is the one thing
+    that can read "Elara's father, the old king" and know the king is the parent of Elara. The
+    tree is built from the cast alone, so it runs as soon as the entries exist.
     """
     try:
         count = int(request.query_params.get("count", 0))
@@ -2105,6 +2161,17 @@ async def import_commit(request: Request, world_id: int, job_id: int = Form(0)):
     except Exception:
         log.exception("could not queue cleanup for world %s", world_id)
         return RedirectResponse(f"/worlds/{world_id}", status_code=303)
+
+    # Auto-generate the family tree from the cast. The descriptions often name relatives, and
+    # the model is the one thing that can read them. Runs in the background alongside the
+    # cleanup; duplicates are skipped, so a cleanup that merges entities does not cost the
+    # tree anything it already wrote.
+    try:
+        with db.session() as conn:
+            rel_id = db.create_job(conn, world_id, "relations", 1)
+        spawn(run_relation_proposal(rel_id, world_id))
+    except Exception:
+        log.exception("could not queue relation generation for world %s", world_id)
 
     return RedirectResponse(f"/worlds/{world_id}/cleanup/{clean_id}", status_code=303)
 
@@ -2489,13 +2556,28 @@ async def split_apply(
 
 
 @app.get("/worlds/{world_id}/relations")
-def relations_page(request: Request, world_id: int):
+def relations_page(request: Request, world_id: int, job: int = 0, generated: int = 0,
+                   error: str = ""):
+    pending = None
     with db.session() as conn:
         world = world_or_404(conn, world_id)
-        entities = db.entities(conn, world_id)
+        entities = db.cast_entities(conn, world_id)
         relations = db.relations_with_names(conn, world_id)
         tree = db.build_family_tree(relations)
         positions = db.node_positions(conn, world_id)
+        if job:
+            record = db.get_job(conn, job)
+            if record and record["world_id"] == world_id and record["kind"] == "relations":
+                if record["status"] == "running":
+                    pending = record
+                elif record["status"] == "error":
+                    error = record["message"] or "The generation failed."
+                elif record["status"] == "done":
+                    try:
+                        answered = json.loads(record["payload"] or "{}")
+                        generated = int(answered.get("relations") or 0)
+                    except json.JSONDecodeError:
+                        pass
     for r in relations:
         r["kind_label"] = dict(db.RELATION_KINDS).get(r.get("kind", "parent"), r.get("kind", "parent"))
     return page(
@@ -2509,6 +2591,9 @@ def relations_page(request: Request, world_id: int):
         positions=positions,
         relation_kinds=db.RELATION_KINDS,
         form_action=f"/worlds/{world_id}/relations",
+        pending=pending,
+        generated=generated,
+        error=error,
     )
 
 
@@ -2522,6 +2607,10 @@ def add_relation(
 ):
     with db.session() as conn:
         world_or_404(conn, world_id)
+        parent = entity_or_404(conn, world_id, parent_id)
+        child = entity_or_404(conn, world_id, child_id)
+        if parent["kind"] != "npc" or child["kind"] != "npc":
+            return RedirectResponse(f"/worlds/{world_id}/relations?error=non_npc", status_code=303)
         db.add_relation(conn, world_id, None, parent_id, child_id, kind, notes)
     return RedirectResponse(f"/worlds/{world_id}/relations", status_code=303)
 
@@ -2531,6 +2620,11 @@ async def add_relation_api(world_id: int, request: Request):
     data = await request.json()
     with db.session() as conn:
         world_or_404(conn, world_id)
+        parent = entity_or_404(conn, world_id, data["parent_id"])
+        child = entity_or_404(conn, world_id, data["child_id"])
+        if parent["kind"] != "npc" or child["kind"] != "npc":
+            return JSONResponse({"ok": False, "error": "Only characters can be in the family tree."},
+                                status_code=400)
         relation_id = db.add_relation(
             conn, world_id, None,
             data["parent_id"], data["child_id"],
@@ -2563,15 +2657,43 @@ async def save_positions(world_id: int, request: Request):
     return JSONResponse({"ok": True})
 
 
+@app.post("/worlds/{world_id}/relations/generate")
+def generate_relations(world_id: int):
+    """Ask the model to infer family relationships from the cast's descriptions."""
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        cast = db.cast_entities(conn, world_id)
+        if len(cast) < 2:
+            return RedirectResponse(f"/worlds/{world_id}/relations?error=no_cast", status_code=303)
+        job_id = db.create_job(conn, world_id, "relations", 1)
+    spawn(run_relation_proposal(job_id, world_id))
+    return RedirectResponse(f"/worlds/{world_id}/relations?job={job_id}", status_code=303)
+
+
 @app.get("/worlds/{world_id}/timelines/{timeline_id}/relations")
-def timeline_relations_page(request: Request, world_id: int, timeline_id: int):
+def timeline_relations_page(request: Request, world_id: int, timeline_id: int, job: int = 0,
+                             generated: int = 0, error: str = ""):
+    pending = None
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
-        entities = db.entities(conn, world_id)
+        entities = db.cast_entities(conn, world_id)
         relations = db.relations_with_names(conn, world_id, timeline_id)
         tree = db.build_family_tree(relations)
         positions = db.node_positions(conn, world_id, timeline_id)
+        if job:
+            record = db.get_job(conn, job)
+            if record and record["world_id"] == world_id and record["kind"] == "relations":
+                if record["status"] == "running":
+                    pending = record
+                elif record["status"] == "error":
+                    error = record["message"] or "The generation failed."
+                elif record["status"] == "done":
+                    try:
+                        answered = json.loads(record["payload"] or "{}")
+                        generated = int(answered.get("relations") or 0)
+                    except json.JSONDecodeError:
+                        pass
     for r in relations:
         r["kind_label"] = dict(db.RELATION_KINDS).get(r.get("kind", "parent"), r.get("kind", "parent"))
     return page(
@@ -2585,6 +2707,9 @@ def timeline_relations_page(request: Request, world_id: int, timeline_id: int):
         positions=positions,
         relation_kinds=db.RELATION_KINDS,
         form_action=f"/worlds/{world_id}/timelines/{timeline_id}/relations",
+        pending=pending,
+        generated=generated,
+        error=error,
     )
 
 
@@ -2599,6 +2724,13 @@ def add_timeline_relation(
 ):
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
+        parent = entity_or_404(conn, world_id, parent_id)
+        child = entity_or_404(conn, world_id, child_id)
+        if parent["kind"] != "npc" or child["kind"] != "npc":
+            return RedirectResponse(
+                f"/worlds/{world_id}/timelines/{timeline_id}/relations?error=non_npc",
+                status_code=303,
+            )
         db.add_relation(conn, world_id, timeline_id, parent_id, child_id, kind, notes)
     return RedirectResponse(
         f"/worlds/{world_id}/timelines/{timeline_id}/relations", status_code=303
@@ -2610,6 +2742,11 @@ async def add_timeline_relation_api(world_id: int, timeline_id: int, request: Re
     data = await request.json()
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
+        parent = entity_or_404(conn, world_id, data["parent_id"])
+        child = entity_or_404(conn, world_id, data["child_id"])
+        if parent["kind"] != "npc" or child["kind"] != "npc":
+            return JSONResponse({"ok": False, "error": "Only characters can be in the family tree."},
+                                status_code=400)
         relation_id = db.add_relation(
             conn, world_id, timeline_id,
             data["parent_id"], data["child_id"],
@@ -2642,6 +2779,24 @@ async def save_timeline_positions(world_id: int, timeline_id: int, request: Requ
         for pos in data.get("positions", []):
             db.save_node_position(conn, world_id, timeline_id, pos["entity_id"], pos["x"], pos["y"])
     return JSONResponse({"ok": True})
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/relations/generate")
+def generate_timeline_relations(world_id: int, timeline_id: int):
+    """Ask the model to infer family relationships for this timeline's cast."""
+    with db.session() as conn:
+        timeline_or_404(conn, world_id, timeline_id)
+        cast = db.cast_entities(conn, world_id)
+        if len(cast) < 2:
+            return RedirectResponse(
+                f"/worlds/{world_id}/timelines/{timeline_id}/relations?error=no_cast",
+                status_code=303,
+            )
+        job_id = db.create_job(conn, world_id, "relations", 1, timeline_id=timeline_id)
+    spawn(run_relation_proposal(job_id, world_id, timeline_id))
+    return RedirectResponse(
+        f"/worlds/{world_id}/timelines/{timeline_id}/relations?job={job_id}", status_code=303
+    )
 
 
 # ---------- world detail ----------
