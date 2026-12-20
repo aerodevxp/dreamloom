@@ -259,9 +259,11 @@ SUMMARY_SYSTEM = (
     "You keep the running notes of a roleplay. Summarise the scene in 2 to 4 sentences of "
     "plain prose: who is present, where, when, and what changed or was decided. Fold in the "
     "previous summary if one is given. No dialogue, no second person, no commentary. Every "
-    "player turn arrives labelled with the name they were speaking for — `Narrator:` or a "
-    "character's name — and the label is not spoken aloud; read it as attribution for that "
-    "turn only, and never carry it into the summary."
+    "player turn arrives labelled: `Guide:` while they were steering, or a character's name "
+    "while they were playing them. The label is not spoken aloud; read it as attribution for "
+    "that turn only, and never carry it into the summary. A `Guide:` turn is an instruction "
+    "about what should happen rather than prose — summarise what it caused, not the wording of "
+    "the request."
 )
 
 MERGE_SYSTEM = (
@@ -308,6 +310,39 @@ SCENE_SYSTEM = (
     "what the scene is for. Do not invent proper nouns the world does not already own."
 )
 
+# Writing out a guide's instruction.
+#
+# A guide turn is not prose. It says what should happen next — "Raph tries to say it is not a
+# competition", "let the storm break now" — and handed straight to the reply call, the model
+# *answers the instruction* instead of performing it: the room reacts to an attempt nobody
+# wrote, the storm is announced as about to break, and the thing asked for never happens.
+#
+# So the instruction is written out first, in its own small call, and the reply is then
+# generated from a beat that is actually on the page. This prompt's whole job is that handover:
+# perform it, do not answer it, do not restate it, and stop somewhere the reply can pick up.
+#
+# It is deliberately short. The staging call is not the turn — the reply is — and a staging
+# call that writes a whole scene leaves the reply with nothing to add.
+#
+# The cast line is asked for here for the same reason it is asked for anywhere: the beat goes
+# on the page when it merges, and a beat with no line on it loses its faces. `main.run_chat`
+# derives one from the prose if this call forgets, so it is the good path rather than the only
+# one.
+STAGE_SYSTEM = (
+    "You are writing one beat of an ongoing roleplay. The player is the guide: their turn is "
+    "an instruction about what should happen next, not prose, and this beat is that "
+    "instruction carried out.\n"
+    "Write only the beat. Do not answer it, do not comment on it, do not restate or quote it "
+    "back — the reply that follows picks up from where this stops, so stop on the moment the "
+    "beat has landed rather than on a resolution or a question.\n"
+    "Name the people involved in the prose, so it is clear who acts and who speaks. One "
+    "movement only: what happens, who moves, what is said. Two or three short paragraphs at "
+    "most. If the instruction names nobody, play whoever the situation is about.\n"
+    "Open with a [cast: ...] line naming everyone who speaks in the beat or is physically "
+    "present in it, and nobody else. A beat with nobody in it opens with the bare word [cast]. "
+    "Write in present tense and keep it consistent with the place and the moment you are given."
+)
+
 # The repair brief, and it is now a very small job: one line, at the top, naming people.
 #
 # It used to be a whole re-issue of the reply with a tag forced onto every quote, which is why
@@ -331,7 +366,6 @@ REPAIR_RULES = (
     "plainly being answered. Do not add anyone who neither speaks nor appears.\n"
     "Answer with the whole reply and nothing else — no preamble, no fence, no commentary."
 )
-
 
 # A typed note this short is a subject, not a scene. Its draft is capped in code at
 # TIGHT_PROMPT_WORDS, because asking politely is not enough: a five-word brief came back as
@@ -593,6 +627,72 @@ async def generate(messages, lookup, state):
         return await _plain_round(client, messages)
 
 
+async def stage_beat(instruction, cast, cast_rows, scene):
+    """Write out the beat a guide's instruction asks for, before the reply answers it.
+
+    The instruction is not prose — it is a note about what should happen — and a reply call
+    given it directly answers the *note*: the room reacts to an attempt nobody wrote, the storm
+    is described as about to break, and the thing asked for never arrives. So the beat is
+    written here first, in its own small call, and the reply is then generated from a beat that
+    is genuinely on the page. `main.merge_staged` joins the two under one cast line and the
+    turn's direction note is swapped for the continuation note, so the reply's job is "carry on
+    from this" rather than "do this".
+
+    It is a separate call and not another sentence in the reply's prompt on purpose. Prompt
+    wording alone was tried at three positions and was skipped every time; a model reads an
+    instruction as something to be acknowledged, and only a beat already written stops it doing
+    that.
+
+    `cast_rows` carries look and personality for the people in the scene, so the beat can
+    describe them rather than only naming them. `cast` is the list of names the beat is allowed
+    to use. `scene` supplies the place and the moment; a beat that contradicts them lands in
+    the same message as the reply that follows it.
+
+    No tools and no state call. The reply owns those, and a state write from here would be
+    followed by a second one for the same turn.
+    """
+    lines = []
+    if (scene.get("location") or "").strip():
+        lines.append(f"Where: {scene['location'].strip()}")
+    if (scene.get("time") or "").strip():
+        lines.append(f"When: {scene['time'].strip()}")
+    if (scene.get("brief") or "").strip():
+        lines.append(f"What this scene is for: {scene['brief'].strip()}")
+    if (scene.get("agenda") or "").strip():
+        lines.append(f"What is meant to happen: {scene['agenda'].strip()}")
+
+    names = [c.strip() for c in cast or () if c and c.strip()]
+    if names:
+        lines.append("Who is here: " + ", ".join(names))
+
+    described = []
+    for row in cast_rows or ():
+        body = fields.render(row, fields.prompt_keys(row["kind"])).strip()
+        if body:
+            described.append(f"{row['name']}: {body[:200]}")
+    if described:
+        lines += ["", "For describing them — do not print this as a list:"]
+        lines += [f"- {item}" for item in described]
+
+    lines += ["", "The guide's instruction:", (instruction or "").strip()]
+    lines += ["", "Write the beat that instruction asks for."]
+
+    async with httpx.AsyncClient(timeout=180) as client:
+        resp = await _post(
+            client,
+            f"{BASE_URL}/chat/completions",
+            headers=headers(),
+            json={
+                "model": MODEL,
+                "messages": [
+                    {"role": "system", "content": STAGE_SYSTEM},
+                    {"role": "user", "content": "\n".join(lines)},
+                ],
+            },
+        )
+        return (resp.json()["choices"][0]["message"].get("content") or "").strip()
+
+
 async def retag(messages, draft, cast, problems):
     """Send a finished reply back for the cast line it is missing, and nothing else.
 
@@ -681,7 +781,8 @@ async def summarize(title, previous, messages):
 
     Each turn is named by its speaker where one is recorded, so a summariser is not left
     guessing which of two voices in a transcript is the player's and which is the character
-    they were playing. An assistant turn has no speaker of its own and falls back to its role.
+    they were playing. A guide turn is stamped with nobody, so it falls back to its role —
+    which is what `SUMMARY_SYSTEM` is told to read as an instruction rather than speech.
     """
     lines = "\n\n".join(
         f"{(m.get('speaker') or m.get('role') or '')}: {m.get('content') or ''}"
