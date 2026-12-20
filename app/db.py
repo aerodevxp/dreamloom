@@ -298,6 +298,15 @@ CREATE TABLE IF NOT EXISTS relation (
     notes TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS relation_position (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    world_id INTEGER NOT NULL REFERENCES world(id) ON DELETE CASCADE,
+    timeline_id INTEGER REFERENCES timeline(id) ON DELETE CASCADE,
+    entity_id INTEGER NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+    x REAL NOT NULL DEFAULT 0,
+    y REAL NOT NULL DEFAULT 0
+);
 """
 
 
@@ -741,6 +750,8 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_extra_scope ON preset_extra(scope, owner_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_relation_world ON relation(world_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_relation_timeline ON relation(timeline_id)")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_relation_position "
+                     "ON relation_position(world_id, COALESCE(timeline_id, -1), entity_id)")
         conn.execute("UPDATE job SET status = 'error', message = 'Interrupted by a restart.' "
                      "WHERE status = 'running'")
         conn.execute(
@@ -1680,3 +1691,34 @@ def build_family_tree(relations):
 
     roots = sorted(n for n in children_map if n not in all_children)
     return [build_node(root, set()) for root in roots]
+
+
+def node_positions(conn, world_id, timeline_id=None):
+    """Saved positions of tree nodes for a scope (world or timeline)."""
+    if timeline_id is None:
+        found = conn.execute(
+            "SELECT entity_id, x, y FROM relation_position "
+            "WHERE world_id = ? AND timeline_id IS NULL",
+            (world_id,),
+        ).fetchall()
+    else:
+        found = conn.execute(
+            "SELECT entity_id, x, y FROM relation_position "
+            "WHERE world_id = ? AND timeline_id = ?",
+            (world_id, timeline_id),
+        ).fetchall()
+    return {r["entity_id"]: {"x": r["x"], "y": r["y"]} for r in found}
+
+
+def save_node_position(conn, world_id, timeline_id, entity_id, x, y):
+    """Save or update a node's position. Replaces any existing position for the same scope."""
+    conn.execute(
+        "DELETE FROM relation_position WHERE world_id = ? AND "
+        "COALESCE(timeline_id, -1) = COALESCE(?, -1) AND entity_id = ?",
+        (world_id, timeline_id, entity_id),
+    )
+    conn.execute(
+        "INSERT INTO relation_position (world_id, timeline_id, entity_id, x, y) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (world_id, timeline_id, entity_id, x, y),
+    )

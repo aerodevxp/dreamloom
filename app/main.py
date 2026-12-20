@@ -2495,6 +2495,7 @@ def relations_page(request: Request, world_id: int):
         entities = db.entities(conn, world_id)
         relations = db.relations_with_names(conn, world_id)
         tree = db.build_family_tree(relations)
+        positions = db.node_positions(conn, world_id)
     for r in relations:
         r["kind_label"] = dict(db.RELATION_KINDS).get(r.get("kind", "parent"), r.get("kind", "parent"))
     return page(
@@ -2505,6 +2506,7 @@ def relations_page(request: Request, world_id: int):
         entities=entities,
         relations=relations,
         tree=tree,
+        positions=positions,
         relation_kinds=db.RELATION_KINDS,
         form_action=f"/worlds/{world_id}/relations",
     )
@@ -2524,11 +2526,41 @@ def add_relation(
     return RedirectResponse(f"/worlds/{world_id}/relations", status_code=303)
 
 
+@app.post("/worlds/{world_id}/relations/api")
+async def add_relation_api(world_id: int, request: Request):
+    data = await request.json()
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        relation_id = db.add_relation(
+            conn, world_id, None,
+            data["parent_id"], data["child_id"],
+            data.get("kind", "parent"), data.get("notes", ""),
+        )
+    return JSONResponse({"ok": True, "id": relation_id})
+
+
 @app.post("/worlds/{world_id}/relations/{relation_id}/delete")
 def delete_relation(world_id: int, relation_id: int):
     with db.session() as conn:
         db.delete_relation(conn, relation_id, world_id)
     return RedirectResponse(f"/worlds/{world_id}/relations", status_code=303)
+
+
+@app.post("/worlds/{world_id}/relations/{relation_id}/delete/api")
+def delete_relation_api(world_id: int, relation_id: int):
+    with db.session() as conn:
+        db.delete_relation(conn, relation_id, world_id)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/worlds/{world_id}/relations/positions")
+async def save_positions(world_id: int, request: Request):
+    data = await request.json()
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+        for pos in data.get("positions", []):
+            db.save_node_position(conn, world_id, None, pos["entity_id"], pos["x"], pos["y"])
+    return JSONResponse({"ok": True})
 
 
 @app.get("/worlds/{world_id}/timelines/{timeline_id}/relations")
@@ -2539,6 +2571,7 @@ def timeline_relations_page(request: Request, world_id: int, timeline_id: int):
         entities = db.entities(conn, world_id)
         relations = db.relations_with_names(conn, world_id, timeline_id)
         tree = db.build_family_tree(relations)
+        positions = db.node_positions(conn, world_id, timeline_id)
     for r in relations:
         r["kind_label"] = dict(db.RELATION_KINDS).get(r.get("kind", "parent"), r.get("kind", "parent"))
     return page(
@@ -2549,6 +2582,7 @@ def timeline_relations_page(request: Request, world_id: int, timeline_id: int):
         entities=entities,
         relations=relations,
         tree=tree,
+        positions=positions,
         relation_kinds=db.RELATION_KINDS,
         form_action=f"/worlds/{world_id}/timelines/{timeline_id}/relations",
     )
@@ -2571,6 +2605,19 @@ def add_timeline_relation(
     )
 
 
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/relations/api")
+async def add_timeline_relation_api(world_id: int, timeline_id: int, request: Request):
+    data = await request.json()
+    with db.session() as conn:
+        timeline_or_404(conn, world_id, timeline_id)
+        relation_id = db.add_relation(
+            conn, world_id, timeline_id,
+            data["parent_id"], data["child_id"],
+            data.get("kind", "parent"), data.get("notes", ""),
+        )
+    return JSONResponse({"ok": True, "id": relation_id})
+
+
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/relations/{relation_id}/delete")
 def delete_timeline_relation(world_id: int, timeline_id: int, relation_id: int):
     with db.session() as conn:
@@ -2578,6 +2625,23 @@ def delete_timeline_relation(world_id: int, timeline_id: int, relation_id: int):
     return RedirectResponse(
         f"/worlds/{world_id}/timelines/{timeline_id}/relations", status_code=303
     )
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/relations/{relation_id}/delete/api")
+def delete_timeline_relation_api(world_id: int, timeline_id: int, relation_id: int):
+    with db.session() as conn:
+        db.delete_relation(conn, relation_id, world_id)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/relations/positions")
+async def save_timeline_positions(world_id: int, timeline_id: int, request: Request):
+    data = await request.json()
+    with db.session() as conn:
+        timeline_or_404(conn, world_id, timeline_id)
+        for pos in data.get("positions", []):
+            db.save_node_position(conn, world_id, timeline_id, pos["entity_id"], pos["x"], pos["y"])
+    return JSONResponse({"ok": True})
 
 
 # ---------- world detail ----------

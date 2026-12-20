@@ -2,25 +2,162 @@
 {% block title %}Family tree · {% if timeline %}{{ timeline.title }} · {% endif %}{{ world.name }}{% endblock %}
 {% block head %}
 <style>
-.family-tree, .family-tree ul { list-style: none; padding: 0; margin: 0; }
-.family-tree ul { padding-left: 1.5rem; position: relative; }
-.family-tree ul::before {
-  content: ""; position: absolute; left: 0.5rem; top: 0; bottom: 0.8rem;
-  width: 1px; background: var(--line);
+.tree-canvas-wrap {
+  position: relative;
+  overflow: auto;
+  max-height: 72vh;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(6, 3, 12, 0.35);
+  margin-bottom: 1rem;
 }
-.family-tree > li { padding-top: 0.3rem; }
-.family-tree li { position: relative; padding: 0.2rem 0; }
-.family-tree ul > li::before {
-  content: ""; position: absolute; left: -1rem; top: 0.7rem;
-  width: 0.8rem; height: 1px; background: var(--line);
+.tree-toolbar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.5rem 0.7rem;
+  border-bottom: 1px solid var(--line);
+  background: rgba(10, 6, 19, 0.6);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  flex-wrap: wrap;
 }
-.tree-node {
-  display: inline-block; padding: 0.2rem 0.6rem; border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
-  font-size: 0.9rem; color: var(--text);
+.tree-toolbar .muted { font-size: 0.78rem; }
+.tree-canvas {
+  position: relative;
+  min-width: 100%;
+  min-height: 400px;
 }
-.tree-node.root { border-color: var(--accent); color: var(--accent); }
-.tree-empty { padding: 2rem 0; text-align: center; font-style: italic; color: var(--muted); }
+.tree-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.tree-connection-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.tree-connection {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  pointer-events: none;
+  opacity: 0.7;
+}
+.tree-arrow {
+  fill: var(--accent);
+  pointer-events: none;
+  opacity: 0.7;
+}
+.tree-label {
+  fill: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+}
+.tree-temp-line {
+  stroke: var(--accent-2);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  pointer-events: none;
+}
+.tree-node-card {
+  position: absolute;
+  width: 150px;
+  min-height: 56px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.45rem 0.5rem 0.45rem 2rem;
+  cursor: grab;
+  user-select: none;
+  z-index: 2;
+  touch-action: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.tree-node-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.tree-node-card.dragging {
+  cursor: grabbing;
+  z-index: 10;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  border-color: var(--accent);
+}
+.tree-node-card .node-name {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-node-card .node-kind {
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.tree-node-card .node-connect-handle {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.4rem;
+  width: 1.3rem;
+  height: 1.3rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
+  font-size: 0.85rem;
+  color: var(--muted);
+  cursor: crosshair;
+  touch-action: none;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.tree-node-card .node-connect-handle:hover {
+  background: var(--accent);
+  color: #14091f;
+  border-color: var(--accent);
+}
+.connect-modal {
+  position: fixed;
+  z-index: 100;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(21, 15, 34, 0.97);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  padding: 1.2rem;
+  min-width: 20rem;
+  max-width: calc(100vw - 2rem);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+.connect-modal h3 { margin: 0 0 0.8rem; font-size: 1rem; }
+.connect-modal .actions { margin-top: 0.8rem; }
+.connect-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  background: rgba(4, 2, 10, 0.6);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
 .relation-list { list-style: none; padding: 0; margin: 0; }
 .relation-list li {
   display: flex; gap: 0.5rem; align-items: center; padding: 0.45rem 0;
@@ -42,19 +179,6 @@
 </style>
 {% endblock %}
 {% block body %}
-{% macro render_node(node, is_root=false) %}
-<li>
-  <span class="tree-node{% if is_root %} root{% endif %}">{{ node.name }}</span>
-  {% if node.children %}
-  <ul>
-    {% for child in node.children %}
-    {{ render_node(child) }}
-    {% endfor %}
-  </ul>
-  {% endif %}
-</li>
-{% endmacro %}
-
 <p class="crumbs">
   <a href="/worlds/{{ world.id }}">← {{ world.name }}</a>
   {% if timeline %} · <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>{% endif %}
@@ -77,22 +201,52 @@
 
 <section class="card">
   <h2>Tree</h2>
-  {% if tree %}
-  <ul class="family-tree">
-    {% for node in tree %}
-    {{ render_node(node, is_root=true) }}
-    {% endfor %}
-  </ul>
-  {% else %}
-  <p class="tree-empty">No relationships defined yet. Add one below.</p>
-  {% endif %}
+  <p class="muted tiny">Drag cards to position them. Drag the ⊕ handle from one card onto another to create a parent → child relationship. Click a connection line to delete it. Positions save automatically.</p>
+
+  <div class="tree-canvas-wrap" id="tree-canvas-wrap">
+    <div class="tree-toolbar">
+      <button type="button" class="ghost" id="tree-arrange">Auto-arrange</button>
+      <button type="button" class="ghost" id="tree-fit">Fit to view</button>
+      <span class="muted">Drag a card's ⊕ onto another card to connect them</span>
+    </div>
+    <div class="tree-canvas" id="tree-canvas"
+         data-entities='{{ entities|tojson }}'
+         data-relations='{{ relations|tojson }}'
+         data-positions='{{ positions|tojson }}'
+         data-kinds='{{ relation_kinds|tojson }}'
+         data-save-url="{{ form_action }}/positions"
+         data-create-url="{{ form_action }}/api"
+         data-delete-base="{{ form_action }}">
+      <svg class="tree-svg" id="tree-svg"></svg>
+    </div>
+  </div>
 </section>
+
+<div class="connect-backdrop" id="connect-backdrop" hidden></div>
+<div class="connect-modal" id="connect-modal" hidden>
+  <h3>Connect <span id="connect-from-name"></span> → <span id="connect-to-name"></span></h3>
+  <div class="grid">
+    <label>Relationship kind
+      <select id="connect-kind">
+        {% for key, label in relation_kinds %}
+        <option value="{{ key }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Notes (optional)<input id="connect-notes" placeholder="e.g. estranged, deceased, etc."></label>
+  </div>
+  <div class="actions">
+    <button id="connect-confirm">Create relationship</button>
+    <button type="button" class="ghost" id="connect-cancel">Cancel</button>
+  </div>
+</div>
 
 <section class="card">
   <h2>Add a relationship</h2>
   {% if entities|length < 2 %}
     <p class="muted">Need at least two entities to define a relationship. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add an NPC</a> first.</p>
   {% else %}
+  <p class="muted tiny">Prefer the canvas above? You can also add a relationship the old way:</p>
   <form method="post" action="{{ form_action }}" class="grid">
     <label>Parent
       <select name="parent_id" required>
@@ -122,9 +276,9 @@
 </section>
 
 <section class="card">
-  <h2>All relationships ({{ relations|length }})</h2>
+  <h2>All relationships (<span id="relation-count">{{ relations|length }}</span>)</h2>
   {% if relations %}
-  <ul class="relation-list">
+  <ul class="relation-list" id="relation-list">
     {% for r in relations %}
     <li>
       <strong>{{ r.parent_name }}</strong>
@@ -141,7 +295,23 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">No relationships yet.</p>
+  <p class="muted">No relationships yet. Drag from a card's ⊕ handle onto another card above, or use the form.</p>
   {% endif %}
 </section>
+
+<script src="/static/relations.js" defer></script>
+<script>
+document.getElementById("connect-backdrop").addEventListener("click", function () {
+  document.getElementById("connect-modal").hidden = true;
+  this.hidden = true;
+});
+(function () {
+  const modal = document.getElementById("connect-modal");
+  const backdrop = document.getElementById("connect-backdrop");
+  const observer = new MutationObserver(function () {
+    backdrop.hidden = !modal.hidden;
+  });
+  observer.observe(modal, { attributes: true, attributeFilter: ["hidden"] });
+})();
+</script>
 {% endblock %}
