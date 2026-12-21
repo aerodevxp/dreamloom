@@ -65,6 +65,7 @@ SPEC = {
     "IMPORT_MAX_CHUNKS": ("60", INT, "Passages an import may send before it truncates."),
     "APP_USER": ("admin", STR, "Basic auth user name."),
     "APP_PASSWORD": ("changeme", SECRET, "Basic auth password."),
+    "FONT_SCALE": ("1.0", STR, "Global text size multiplier, applied on every page."),
 }
 
 GROUPS = [
@@ -97,6 +98,11 @@ GROUPS = [
         ],
     ),
     (
+    (
+        "Display",
+        "Global text size. The multiplier feeds the --font-scale variable in base.html.",
+        ["FONT_SCALE"],
+    ),
         "Access",
         "Basic auth. Changing the password challenges the redirect that follows — that prompt is "
         "the new pair being requested, and the old one stops working at once.",
@@ -166,6 +172,11 @@ def decimal(key, low, high):
 
 def is_overridden(key):
     return key in _rows()
+
+
+def font_scale():
+    """value() as a float for the UI zoom knob, clamped to a sane range."""
+    return decimal("FONT_SCALE", 0.75, 1.5)
 
 
 def source(key):
