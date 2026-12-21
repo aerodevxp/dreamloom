@@ -15,9 +15,10 @@
 
   const NODE_W = 150;
   const NODE_H = 64;
-  const GAP_X = 200;
+  const GAP_X = 180;
   const GAP_Y = 130;
-  const PAD = 80;
+  const PAD = 60;
+  const COLS = 2;
 
   let nodes = [];
   let dragging = null;
@@ -41,10 +42,9 @@
   }
 
   function autoPosition(idx) {
-    const cols = Math.max(4, Math.ceil(Math.sqrt(ENTITIES.length + 1)));
     return {
-      x: PAD + (idx % cols) * GAP_X,
-      y: PAD + Math.floor(idx / cols) * GAP_Y,
+      x: PAD + (idx % COLS) * GAP_X,
+      y: PAD + Math.floor(idx / COLS) * GAP_Y,
     };
   }
 
@@ -60,6 +60,7 @@
     setupConnect();
     setupToolbar();
     setupModal();
+    fitView();
   }
 
   function createNodeElement(node) {
@@ -335,8 +336,10 @@
     for (const level of Object.keys(levelGroups)) {
       const y = PAD + parseInt(level) * GAP_Y;
       const group = levelGroups[level];
+      const totalW = (group.length - 1) * GAP_X;
+      const startX = PAD + Math.max(0, (wrap.clientWidth - totalW - NODE_W) / (2 * viewScale));
       group.forEach(function (node, i) {
-        node.x = PAD + i * GAP_X;
+        node.x = startX + i * GAP_X;
         node.y = y;
         node.el.style.left = node.x + "px";
         node.el.style.top = node.y + "px";
@@ -358,13 +361,18 @@
       maxY = Math.max(maxY, node.y + NODE_H);
     }
     updateCanvasSize();
-    const contentW = maxX + PAD;
+    const contentW = maxX - minX + PAD * 2;
+    const contentH = maxY - minY + PAD * 2;
     const availW = wrap.clientWidth - 4;
-    const scale = contentW > availW ? availW / contentW : 1;
+    const availH = wrap.clientHeight - 4;
+    const scaleW = contentW > availW ? availW / contentW : 1;
+    const scaleH = contentH > availH ? availH / contentH : 1;
+    let scale = Math.min(scaleW, scaleH);
+    if (scale > 1) scale = 1;
     viewScale = scale;
     canvas.style.zoom = scale;
-    wrap.scrollLeft = Math.max(0, (minX - 20) * scale);
-    wrap.scrollTop = Math.max(0, (minY - 20) * scale);
+    wrap.scrollLeft = Math.max(0, (minX - PAD / 2) * scale);
+    wrap.scrollTop = Math.max(0, (minY - PAD / 2) * scale);
   }
 
   function updateRelationList() {
