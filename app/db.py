@@ -87,14 +87,24 @@ KIND_ALIASES = {
 
 MODES = ("narrator", "character")
 
-# The kinds of parent-child relationship a family tree entry can carry. Stored as a short
-# key; the label is what the picker shows and what the prompt block reads.
+# The kinds of relationship a map entry can carry. Stored as a short key; the label is what
+# the picker shows and what the prompt block reads. Family comes first because it is the
+# original shape and still the most common, then personal — partners, friends, rivals — then
+# mentorship, then a catch-all.
 RELATION_KINDS = [
     ("parent", "Parent"),
     ("adoptive", "Adoptive parent"),
     ("step", "Step-parent"),
     ("guardian", "Guardian"),
     ("foster", "Foster parent"),
+    ("spouse", "Spouse"),
+    ("partner", "Partner (romantic)"),
+    ("friend", "Friend"),
+    ("rival", "Rival"),
+    ("enemy", "Enemy"),
+    ("ally", "Ally"),
+    ("mentor", "Mentor"),
+    ("apprentice", "Apprentice"),
     ("other", "Other"),
 ]
 
@@ -1590,15 +1600,15 @@ def branch_timeline(conn, world_id, timeline):
     return new_id
 
 
-# ---------- family tree ----------
+# ---------- relationships ----------
 
 
 def relations_with_names(conn, world_id, timeline_id=None):
     """Merged relations with entity names, NPCs only.
 
-    Only relationships between characters (NPCs) are returned — the family tree is for
-    people, not places or items. Timeline overrides world for the same pair. The result is
-    one list with no duplicates, ready for the prompt block and the tree builder.
+    Only relationships between characters (NPCs) are returned — the map is for people, not
+    places or items. Timeline overrides world for the same pair. The result is one list with
+    no duplicates, ready for the prompt block and the tree builder.
     """
     merged = {}
 
@@ -1629,7 +1639,12 @@ def relations_with_names(conn, world_id, timeline_id=None):
 
 
 def add_relation(conn, world_id, timeline_id, parent_id, child_id, kind="parent", notes=""):
-    """Insert one parent-child relationship. `timeline_id` is None for world-level."""
+    """Insert one relationship. `timeline_id` is None for world-level.
+
+    `parent_id` and `child_id` are the two parties. The names are historical — the relationship
+    may be anything from parent-child to friendship to enmity — but the pair is ordered so a
+    directed edge (mentor → apprentice, for instance) is still expressible.
+    """
     cur = conn.execute(
         "INSERT INTO relation (world_id, timeline_id, parent_id, child_id, kind, notes) "
         "VALUES (?, ?, ?, ?, ?, ?)",

@@ -25,6 +25,7 @@
   let tempLine = null;
   let saveTimer = 0;
   let pendingSaves = {};
+  let viewScale = 1;
 
   function escapeHtml(text) {
     const d = document.createElement("div");
@@ -154,8 +155,8 @@
 
     canvas.addEventListener("pointermove", function (e) {
       if (!dragging) return;
-      const dx = e.clientX - dragging.startX;
-      const dy = e.clientY - dragging.startY;
+      const dx = (e.clientX - dragging.startX) / viewScale;
+      const dy = (e.clientY - dragging.startY) / viewScale;
       dragging.node.x = dragging.origX + dx;
       dragging.node.y = dragging.origY + dy;
       dragging.node.el.style.left = dragging.node.x + "px";
@@ -194,8 +195,8 @@
     canvas.addEventListener("pointermove", function (e) {
       if (!connecting) return;
       const rect = canvas.getBoundingClientRect();
-      tempLine.setAttribute("x2", e.clientX - rect.left);
-      tempLine.setAttribute("y2", e.clientY - rect.top);
+      tempLine.setAttribute("x2", (e.clientX - rect.left) / viewScale);
+      tempLine.setAttribute("y2", (e.clientY - rect.top) / viewScale);
     });
 
     canvas.addEventListener("pointerup", function (e) {
@@ -357,8 +358,13 @@
       maxY = Math.max(maxY, node.y + NODE_H);
     }
     updateCanvasSize();
-    wrap.scrollLeft = Math.max(0, minX - 40);
-    wrap.scrollTop = Math.max(0, minY - 40);
+    const contentW = maxX + PAD;
+    const availW = wrap.clientWidth - 4;
+    const scale = contentW > availW ? availW / contentW : 1;
+    viewScale = scale;
+    canvas.style.zoom = scale;
+    wrap.scrollLeft = Math.max(0, (minX - 20) * scale);
+    wrap.scrollTop = Math.max(0, (minY - 20) * scale);
   }
 
   function updateRelationList() {

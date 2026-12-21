@@ -33,15 +33,22 @@ MODE_LABELS = {"guide": "guiding", "character": "character"}
 NARRATING = "narrating"
 
 # How a relation kind key reads in the prompt block. The key is what is stored; the label is
-# what the model sees. "parent" is the default and the most common; the rest cover the
-# relationships a family tree usually carries without the model having to guess at the kind.
+# what the model sees. Family first, then personal, then mentorship, then the catch-all.
 RELATION_LABELS = {
     "parent": "parent",
     "adoptive": "adoptive parent",
     "step": "step-parent",
     "guardian": "guardian",
     "foster": "foster parent",
-    "other": "parental figure",
+    "spouse": "spouse",
+    "partner": "partner",
+    "friend": "friend",
+    "rival": "rival",
+    "enemy": "enemy",
+    "ally": "ally",
+    "mentor": "mentor",
+    "apprentice": "apprentice",
+    "other": "relation",
 }
 
 # Who owns which voice.
@@ -364,7 +371,7 @@ def suggest_brief():
 
 def context(world, timeline, scene):
     return {
-        "world_name": world["name"],
+        "world_names": world["name"],
         "world_description": world["description"],
         "world_tone": world["tone"],
         "world_rules": world["rules"],
@@ -668,18 +675,24 @@ def cast_block(cast_rows):
 
 
 def relations_block(relations):
-    """Family relationships as a canon block for the prompt.
+    """Relationships between characters as a canon block for the prompt.
 
-    The model gets confused about who is related to whom when relationships are only implied
-    by the prose — it will contradict them, forget them, or invent new ones mid-scene. Stating
-    them explicitly as canon on every turn is what keeps a family tree stable across a long
-    conversation. The block is short on purpose: it is a list of facts, not a discussion of
-    them, and it sits right after the cast block so the names are already in view.
+    The model gets confused about who is related to whom — or who hates whom, or who owes
+    whom — when those relationships are only implied by the prose. It will contradict them,
+    forget them, or invent new ones mid-scene. Stating them explicitly as canon on every turn
+    is what keeps a relationship map stable across a long conversation. The block is short on
+    purpose: it is a list of facts, not a discussion of them, and it sits right after the cast
+    block so the names are already in view.
+
+    The two parties are stored as `parent` and `child` for historical reasons, but the
+    relationship may be anything — family, friendship, enmity, mentorship. The label carries
+    the kind; the line reads "X is the {kind} of Y" for every kind, which is right for a
+    parent, a friend, an enemy, a mentor, and everything else.
     """
     if not relations:
         return ""
     lines = [
-        "Family relationships — canon. These are fixed and must be respected. Never "
+        "Relationships — canon. These are fixed and must be respected. Never "
         "contradict them, never invent new ones, and never have a character forget them:\n"
     ]
     for r in relations:
@@ -1007,9 +1020,10 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     `label_turns` — so the model reads a switch of voice in the transcript itself rather than
     inferring the whole scene from the current setting.
 
-    Family relationships (`relations`) are stated as canon right after the cast block. The
-    model gets confused about who is related to whom when they are only implied by the prose,
-    so they are pinned here on every turn: never contradict, never invent, never forget.
+    Relationships (`relations`) are stated as canon right after the cast block. The model gets
+    confused about who is related to whom — or who hates whom, or who mentors whom — when they
+    are only implied by the prose, so they are pinned here on every turn: never contradict,
+    never invent, never forget.
     """
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})

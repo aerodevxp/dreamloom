@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Family tree · {% if timeline %}{{ timeline.title }} · {% endif %}{{ world.name }}{% endblock %}
+{% block title %}Relationships · {% if timeline %}{{ timeline.title }} · {% endif %}{{ world.name }}{% endblock %}
 {% block head %}
 <style>
 .tree-canvas-wrap {
@@ -184,7 +184,7 @@
   <a href="/worlds/{{ world.id }}">← {{ world.name }}</a>
   {% if timeline %} · <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a>{% endif %}
 </p>
-<h1>Family tree</h1>
+<h1>Relationships</h1>
 
 {% if generated %}
 <p class="ok">Generated {{ generated }} relationship{{ '' if generated == 1 else 's' }}.</p>
@@ -192,7 +192,7 @@
 {% if error %}
 <p class="error">
   {% if error == 'no_cast' %}Need at least two characters to propose relationships.
-  {% elif error == 'non_npc' %}Only characters can be in the family tree.
+  {% elif error == 'non_npc' %}Only characters can be in the relationship map.
   {% else %}{{ error }}{% endif %}
 </p>
 {% endif %}
@@ -200,20 +200,20 @@
 {% if timeline %}
 <p class="muted">
   These relationships apply to <strong>{{ timeline.title }}</strong>. World-level relationships are
-  included, and any timeline-level ones override them where the same parent-child pair appears.
+  included, and any timeline-level ones override them where the same pair appears.
   The model sees the merged set on every turn, stated as canon.
 </p>
 {% else %}
 <p class="muted">
   These relationships apply to every timeline in <strong>{{ world.name }}</strong>. A timeline can
-  add its own or override these from its own family tree page. The model sees these on every turn,
+  add its own or override these from its own relationships page. The model sees these on every turn,
   stated as canon — never contradict them, never invent new ones.
 </p>
 {% endif %}
 
 <section class="card">
-  <h2>Tree</h2>
-  <p class="muted tiny">Only characters appear in the family tree. Drag cards to position them. Drag the ⊕ handle from one card onto another to create a parent → child relationship. Click a connection line to delete it. Positions save automatically.</p>
+  <h2>Map</h2>
+  <p class="muted tiny">Only characters appear here. Drag cards to position them. Drag the ⊕ handle from one card onto another to create a relationship — family, friendship, rivalry, enmity, anything. Click a connection line to delete it. Positions save automatically. Use Fit to view to squeeze the whole map into the visible width on a phone.</p>
 
   <div class="tree-canvas-wrap" id="tree-canvas-wrap">
     <div class="tree-toolbar">
@@ -240,7 +240,7 @@
 {% if pending %}
 <section class="card pending">
   <h2>Reading the cast…</h2>
-  <p class="muted">The model is reading each character's description and looking for family relationships. This runs on the server — closing the page loses nothing, and the tree updates the moment it lands.</p>
+  <p class="muted">The model is reading each character's description and looking for relationships — family, friends, rivals, enemies, mentors. This runs on the server — closing the page loses nothing, and the map updates the moment it lands.</p>
   <div class="bar"><div class="bar-fill pulse"></div></div>
   <p class="muted tiny">Job #{{ pending.id }}</p>
 </section>
@@ -257,7 +257,7 @@
         {% endfor %}
       </select>
     </label>
-    <label>Notes (optional)<input id="connect-notes" placeholder="e.g. estranged, deceased, etc."></label>
+    <label>Notes (optional)<input id="connect-notes" placeholder="e.g. estranged, deceased, old flame, etc."></label>
   </div>
   <div class="actions">
     <button id="connect-confirm">Create relationship</button>
@@ -272,14 +272,14 @@
   {% else %}
   <p class="muted tiny">Prefer the canvas above? You can also add a relationship the old way:</p>
   <form method="post" action="{{ form_action }}" class="grid">
-    <label>Parent
+    <label>From
       <select name="parent_id" required>
         {% for e in entities %}
         <option value="{{ e.id }}">{{ e.name }}</option>
         {% endfor %}
       </select>
     </label>
-    <label>Child
+    <label>To
       <select name="child_id" required>
         {% for e in entities %}
         <option value="{{ e.id }}">{{ e.name }}</option>
@@ -293,7 +293,7 @@
         {% endfor %}
       </select>
     </label>
-    <label>Notes (optional)<input name="notes" placeholder="e.g. estranged, deceased, etc."></label>
+    <label>Notes (optional)<input name="notes" placeholder="e.g. estranged, old flame, sworn enemy, etc."></label>
     <button>Add relationship</button>
   </form>
   {% endif %}
