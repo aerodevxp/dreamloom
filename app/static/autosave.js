@@ -50,12 +50,6 @@
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
       note(form, "Saved.");
-      /* A form may opt into a reload after saving — the settings page does, so
-         server-rendered state (override styling, derived fields) follows the save. */
-      if (form.dataset.refresh) {
-        window.location.reload();
-        return;
-      }
       /* A form may mirror its value into the page — the scene title does, so the heading
          follows the field instead of waiting for a reload. */
       const mirror = form.dataset.mirror;
