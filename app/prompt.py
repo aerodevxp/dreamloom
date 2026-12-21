@@ -1024,7 +1024,17 @@ def assemble(world, timeline, scenes, current, sections, history, cast=(),
     confused about who is related to whom — or who hates whom, or who mentors whom — when they
     are only implied by the prose, so they are pinned here on every turn: never contradict,
     never invent, never forget.
+
+    The cast is filtered by the scene's `present` field when it is set, so the prompt only
+    carries the characters who are actually in the scene. An empty `present` leaves the full
+    cast in place — backward-compatible with scenes created before the character picker.
     """
+    present = ((current or {}).get("present") or "").strip()
+    if present:
+        present_names = {n.strip().lower() for n in present.split(",") if n.strip()}
+        cast = tuple(n for n in cast if (n or "").strip().lower() in present_names)
+        cast_rows = [r for r in cast_rows if (r.get("name") or "").strip().lower() in present_names]
+
     before, after = story_blocks(scenes, current["id"] if current else 0)
     ctx = context(world, timeline, current or {"title": ""})
     ctx["story_before"] = before
