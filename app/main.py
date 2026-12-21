@@ -36,9 +36,6 @@ log = logging.getLogger("uvicorn.error")
 REALM = "Dreamloom"
 
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
-# The picker posts channels, and that is the shape normally seen here. Hex is still read because
-# the palette, the automatic colour and every row stored before the picker changed are hex — a
-# shade already on a row is never rewritten just to match a new control.
 RGB = re.compile(r"rgb\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})\s*\)", re.I)
 
 _realm_serial = 0
@@ -48,17 +45,9 @@ LOGOUT_WINDOW = 60.0
 _loop = None
 _tasks = set()
 
-# Jobs flagged for Stop, and the monotonic moment they were flagged. A dict rather than a set
-# because the flag can outlive the turn it names: the route writes it and the worker pops it in
-# a `finally`, but a cancel that lands a hair after that pop would otherwise leave the id
-# behind for the life of the process. Job ids are never reused, so a stale one is only a leak —
-# `_prune_cancel` clears anything older than a turn can possibly run.
 _cancel = {}
 
-# How often a running call is asked whether it has been stopped. Short enough that Stop feels
-# immediate, long enough that the check is not a spin.
 CANCEL_POLL = 0.1
-
 CANCEL_TTL = 3600.0
 
 MAX_FILES = 200
@@ -72,7 +61,6 @@ def reason(exc):
 
 
 def _prune_cancel():
-    """Drop flags older than any turn could still be running."""
     if not _cancel:
         return
     cutoff = time.monotonic() - CANCEL_TTL
@@ -82,21 +70,6 @@ def _prune_cancel():
 
 
 async def _race(job_id, call, partial=None):
-    """Await one model call, and stop it the moment the job is flagged for Stop.
-
-    Returns `(value, stopped)`. `partial` is read after an abort so prose the call had already
-    produced is kept rather than thrown away; a call with nothing to keep passes none.
-
-    The inner task is cancelled, not merely abandoned. A cancelled `httpx` request tears its
-    connection down, and that is what actually stops the model — leaving the task to run on and
-    ignoring its answer only freed the *page*, while the turn went on holding a connection and
-    the scene's one chat slot (`db.pending_chat`) until the 300-second timeout expired. Because
-    that slot is what every later send re-attaches to, a cancel that "did not take" was never
-    just slow: it wedged the scene until the model gave up.
-
-    A server that ignores the closed socket and generates on is not a problem: the wait has
-    already ended, so it costs nothing but its own electricity from here.
-    """
     task = asyncio.ensure_future(call)
     try:
         while True:
@@ -110,8 +83,6 @@ async def _race(job_id, call, partial=None):
                 except asyncio.CancelledError:
                     pass
                 except Exception:
-                    # A half-read response routinely raises once its socket closes. The stop is
-                    # what matters here, so the abort is allowed to end in noise.
                     log.exception("chat job %s: aborted call raised", job_id)
                 return (partial() if partial else ""), True
     except asyncio.CancelledError:
@@ -121,22 +92,10 @@ async def _race(job_id, call, partial=None):
 
 
 def day_of_when(text):
-    """The day a handwritten timeframe names, kept whole.
-
-    `db.day_of` truncates at the first comma because it feeds a stamp that is already half
-    built; a typed timeframe is often "the festival, 12 May", where both halves belong to the
-    day and neither should be dropped when a stamp is re-anchored onto it.
-    """
     return " ".join((text or "").split())[:80] or "today"
 
 
 def back_to(back, world_id, default):
-    """Where a small edit returns to: the caller's own URL, when it points inside this world.
-
-    Renaming and removing extras can both be started from several places — a list, an arc, a
-    scene, an assembly page — and only the caller knows which. Anything that does not start
-    inside this world falls back rather than redirecting off-site.
-    """
     return back if back.startswith(f"/worlds/{world_id}") else default
 
 
@@ -321,6 +280,14 @@ app.add_middleware(NoCache)
 
 
 def page(request, name, **ctx):
+    """Render a template with the values every page needs.
+
+    `font_scale` is read here rather than in each route so the `--font-scale` CSS variable
+    in `base.html` is always live — a setting saved on one page takes effect on the next
+    load of any other, without a restart and without each route having to know about it.
+    `setdefault` keeps a caller's own value if they ever pass one explicitly.
+    """
+    ctx.setdefault("font_scale", settings.font_scale())
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -423,17 +390,6 @@ def _channel(value, base=10):
 
 
 def parse_color(value):
-    """Normalise a submitted colour to `rgb(r, g, b)`, or None for "no opinion".
-
-    The picker posts three channels, so that is the shape normally seen here. A `#rrggbb` is
-    still accepted and converted, because the automatic colour, the palette and every row
-    written before the picker changed are hex, and a stored shade is not rewritten just to suit
-    a new control.
-
-    Anything else returns None, which the db layer already reads as *leave it alone* on update
-    and *pick one for me* on insert — so a browser that submits nothing, or a hand-edited junk
-    value, can never blank a colour.
-    """
     text = (value or "").strip()
     match = HEX.fullmatch(text)
     if match:
@@ -446,23 +402,12 @@ def parse_color(value):
 
 
 def resolve_color(conn, world_id, value, auto):
-    """The colour to store for an entry.
-
-    `auto` takes the next free shade off the palette. Anything the picker submits is normalised
-    by `parse_color` first, so one column holds one shape whatever the browser sends.
-    """
     if auto:
         return db.next_color(conn, world_id)
     return parse_color(value)
 
 
 def cast_font_css(conn, world_id, player=""):
-    """Lowercased name → CSS family, only for the people who chose a voice.
-
-    The key is what is stored; the family is looked up here, so the template and the streaming
-    script both receive something `font-family` will accept and neither has to know the table.
-    A character without a choice is absent and falls through to the transcript's default.
-    """
     return {
         name: db.FONT_STACKS[key]
         for name, key in db.cast_fonts(conn, world_id, player).items()
@@ -471,20 +416,6 @@ def cast_font_css(conn, world_id, player=""):
 
 
 def merge_staged(staged, reply, cast):
-    """Join a staged opening beat onto the reply that answers it.
-
-    A narrated turn is staged in its own call before the reply is generated, so that what gets
-    answered is a beat actually on the page rather than a summary of one. Two pieces of prose
-    come back from that and they are one message: the beat, then the reaction to it.
-
-    Each carries its own cast line, so the second one would print as a literal `[cast: …]`
-    mid-message if the two were simply concatenated — `speech.take_cast` only ever consumes the
-    leading one. They are merged instead: the union of both lines, first spelling winning,
-    written once at the top by `speech.set_cast`.
-
-    Either half may be missing. A staging call that failed leaves only the reply, and a reply
-    that produced nothing leaves only the beat — neither loses what did arrive.
-    """
     staged = (staged or "").strip()
     reply = (reply or "").strip()
     if not staged:
@@ -543,17 +474,6 @@ def running_import(conn, world_id):
 
 
 def open_draft(conn, world_id):
-    """The newest finished extraction nobody has committed yet.
-
-    The preview lives at a job id, so it survives a refresh on its own — but only if you can
-    still get to it. Without this, walking back to the world (or the nav) stranded the reviewed
-    rows at a URL you had to remember.
-
-    Newest-first alone is not enough: commit one preview, extract and abandon a second, then
-    extract a third and the pointer is on the third while the second is still open. So every
-    candidate is checked and a committed one is skipped rather than returned. A job drops out
-    the moment `import_commit` marks it, so a stale preview never shadows a fresh one.
-    """
     for job in db.done_drafts(conn, world_id):
         try:
             payload = json.loads(job["payload"] or "{}")
@@ -566,8 +486,6 @@ def open_draft(conn, world_id):
 
 
 def make_lookup(world_id):
-    """Lookup callable that opens its own connection and returns only public fields."""
-
     def lookup(query: str):
         like = f"%{query.strip()}%"
         with db.session() as conn:
@@ -597,18 +515,61 @@ def make_state(scene_id):
     return apply
 
 
+async def generate_scene_intro(world_id, timeline_id, scene_id):
+    """Generate and save a brief AI-written intro for a scene.
+
+    The intro is a short paragraph that sets the scene and gives context for how we got here,
+    so the player is not thrown into a generated scene with no idea what led up to it. It is
+    written once, when the scene is created, and is editable from the scene's settings drawer.
+
+    Failure is swallowed: the scene stands without an intro, and the drawer's box is there for
+    a player who wants to write one by hand.
+    """
+    try:
+        with db.session() as conn:
+            world = world_or_404(conn, world_id)
+            timeline = timeline_or_404(conn, world_id, timeline_id)
+            scene = scene_or_404(conn, timeline_id, scene_id)
+
+        intro_prompt = (
+            f"Write a brief scene intro (2-3 sentences) for a roleplay story.\n\n"
+            f"World: {world['name']}\n"
+            f"World description: {(world.get('description') or '')[:500]}\n"
+            f"Timeline: {timeline['title']}\n"
+            f"Scene title: {scene['title']}\n"
+            f"When: {scene.get('when_at') or 'unspecified'}\n"
+            f"Location: {scene.get('location') or 'unspecified'}\n"
+            f"Brief: {scene.get('brief') or 'unspecified'}\n\n"
+            f"Write only the intro prose — set the scene, give context for how we arrived here, "
+            f"and hint at what might unfold. No labels, no prefixes, no quotes around it."
+        )
+
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a creative writing assistant for a roleplay game. Write brief, "
+                    "evocative scene intros that give context without revealing too much. "
+                    "2-3 sentences maximum. Write only the intro prose."
+                ),
+            },
+            {"role": "user", "content": intro_prompt},
+        ]
+
+        intro = await llm.generate(messages, lambda q: "", lambda a: "")
+        intro = (intro or "").strip()
+        if intro:
+            with db.session() as conn:
+                db.set_scene_intro(conn, scene_id, intro)
+            log.info("generated intro for scene %s (%d chars)", scene_id, len(intro))
+    except Exception:
+        log.exception("intro generation failed for scene %s", scene_id)
+
+
 # ---------- thumbnails ----------
 
 
 def _thumb_row(conn, target, ids, row_id=None):
-    """The row a picture target names.
-
-    `ids` is (world, timeline, scene), already validated by the route that handed it over.
-    `row_id` is the row actually being written and is always the authoritative one for a scene
-    or an entity. From a route the two agree, so entity and scene callers pass their id; a
-    background job only carries the row id and no timeline, so it reads back by id alone rather
-    than through an ids tuple it cannot fill.
-    """
     if target == "world":
         return world_or_404(conn, ids[0])
     if target == "timeline":
@@ -629,24 +590,6 @@ def _with(url, key, value):
 
 
 async def _image_prompt(world, target, row, cast_rows, looks, typed):
-    """The prompt an image model is actually given, from whatever the form supplied.
-
-    A prompt the player typed is the picture, and drafting only ever expands it. The drafter
-    is handed that text and nothing else — not the world's name, not its description, not the
-    tone, not the cast — because anything else is something it could pad the frame with, and
-    the thing they asked for is already in their own words. Whatever they chose to name is
-    named there too.
-
-    Only a genuinely finished description goes through untouched: at that length a draft could
-    only paraphrase, and paraphrasing is how a detail gets lost. An empty box invents a picture
-    this place could hold rather than a caption for the entry. Every drafting branch can fail,
-    so the fallback chain runs drafted → typed → a suggestion built from the entry's typed
-    fields: a dead text endpoint still draws something rather than failing the job.
-
-    `looks` is passed in rather than read here: the caller already holds an open session for
-    the row and the cast, and opening a second one for four strings would be silly. It is only
-    used on the empty-box path — a typed prompt already says who is in it.
-    """
     typed = (typed or "").strip()
     if typed and prompt.is_full(typed):
         return typed
@@ -662,19 +605,6 @@ async def _image_prompt(world, target, row, cast_rows, looks, typed):
 
 
 async def _avatar_prompt(world, entity, cast_rows, typed):
-    """The prompt for a character portrait.
-
-    Same shape as `_image_prompt`, and the same rule about typing: what was written is the
-    picture and the drafter gets only that. The one thing that survives unconditionally is the
-    `look` line, and only while the note is still a stub — "her, angry" describes no face, so
-    the entry's own appearance has to go with it verbatim, even when drafting fails and the raw
-    text stands in. Past the stub the note is presumably saying what she looks like already, so
-    appending `look` would only be a second opinion.
-
-    The tail carries no labels. "Appearance:" and "Accent colour: #a78bfa" are a heading and a
-    hex code — neither is visible — so the look is appended bare and the colour is dropped.
-    What is left is description and one line of framing.
-    """
     typed = (typed or "").strip()
     if typed and prompt.is_full(typed):
         return f"{typed}\n\nHead and shoulders, square frame, no text."
@@ -698,13 +628,6 @@ async def _avatar_prompt(world, entity, cast_rows, typed):
 
 
 async def make_thumb(world_id, target, row_id, prompt_text=""):
-    """Draw and store one picture for any target.
-
-    An avatar is drafted from a different brief than a card thumbnail, so the prompt branches
-    before anything is sent — but the storage, the reference image and the job plumbing are
-    shared. The world's own thumb is offered as a style reference for arcs, scenes and
-    portraits alike, and never for the world itself.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         row = _thumb_row(conn, target, (world_id, row_id, row_id), row_id)
@@ -809,14 +732,6 @@ def serve_thumb(name: str):
 
 @app.get("/avatars/{world_id}")
 def serve_avatar(world_id: int, name: str = ""):
-    """A character's face, resolved by name at request time.
-
-    Name rather than entity id because that is what a rendered beat already holds: the chat
-    template and the streaming script both have a speaker name and the world id, and neither
-    can be relied on to carry an avatar filename. Resolving here means replacing a picture
-    shows up on the next load with no context change anywhere — so this route is revalidated
-    rather than cached immutably like `/thumbs`.
-    """
     with db.session() as conn:
         world_or_404(conn, world_id)
         found = db.avatar_for(conn, world_id, name)
@@ -1072,11 +987,6 @@ def preset_create(name: str = Form("")):
 
 @app.get("/presets/{preset_id}")
 def preset_edit(request: Request, preset_id: int, saved: int = 0, error: str = ""):
-    """The editor. One preset at a time, ordered, with its scope assignments underneath.
-
-    Ordering is done with move buttons rather than drag alone: a drag needs JS for the only
-    thing the page is for, and buttons work from the keyboard.
-    """
     with db.session() as conn:
         preset = preset_or_404(conn, preset_id)
         found = presets.all_of(conn)
@@ -1089,7 +999,6 @@ def preset_edit(request: Request, preset_id: int, saved: int = 0, error: str = "
 
 @app.post("/presets/{preset_id}")
 async def preset_save(request: Request, preset_id: int):
-    """Save section text, titles, enabled flags, drops and order in one transaction."""
     form = await request.form()
     with db.session() as conn:
         preset_or_404(conn, preset_id)
@@ -1105,11 +1014,6 @@ async def preset_save(request: Request, preset_id: int):
 
 @app.post("/presets/{preset_id}/add")
 async def preset_add_section(request: Request, preset_id: int):
-    """Add a blank section, saving what is on the page first.
-
-    The button shares the form, so a plain POST here would drop every edit made before it was
-    clicked. Saving first makes it additive instead of destructive.
-    """
     form = await request.form()
     with db.session() as conn:
         preset_or_404(conn, preset_id)
@@ -1245,14 +1149,6 @@ async def run_proposal(job_id, world_id):
 
 
 async def run_relation_proposal(job_id, world_id, timeline_id=None):
-    """Ask the model to infer family relationships from the cast's descriptions.
-
-    The cast's descriptions often name relatives — "Elara's father, the old king" — and the
-    model is the one thing that can read that and know the king is the parent of Elara. It
-    gets the full NPC rows, proposes relationships by name, and the names are resolved back
-    to entity ids here before anything is written. Duplicates are skipped, so re-running
-    auto-generation on a tree that already has some relationships only adds the missing ones.
-    """
     try:
         with db.session() as conn:
             cast = db.cast_entities(conn, world_id)
@@ -1315,7 +1211,7 @@ async def run_split(job_id, entity_id):
         db.fail_job(job_id, reason(exc))
 
 
-async def run_scene(job_id, world_id, timeline_id, title, when, brief):
+async def run_scene(job_id, world_id, timeline_id, title, when, brief, present):
     """Plan and open a scene inside whatever the form already settled.
 
     Every field the form already carried is passed to the model as fixed, and the fields it is
@@ -1328,6 +1224,14 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
     `when` can be in any year the prose likes, and `db.add_scene` resolves a year disagreement
     by overwriting the *timeframe* with the opening stamp's day — so a typed timeframe is
     re-anchored onto the stamp first and the disagreement never arises.
+
+    After the scene is created, a brief AI-written intro is generated in the background so the
+    player has context for how they arrived here when the scene opens.
+
+    `present` is the comma-joined list of NPC names the player ticked on the scene creation
+    form. It is passed straight through to `db.add_scene`, which stores it and lets the prompt
+    assembler filter the cast to only those characters. An empty string means "everyone is
+    available" and is the backward-compatible default.
     """
     typed_when = (when or "").strip()
     typed_brief = (brief or "").strip()
@@ -1356,9 +1260,6 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
         opened = (plan.get("opened_at") or "").strip()[:120]
         agenda = (plan.get("agenda") or "").strip()[:200]
 
-        # A brief the player typed already says what the scene is for, so it stands in for an
-        # agenda the model declined to give — and an agenda taken from their own words is not
-        # invented spoiler, so it is not blurred.
         from_model = bool(agenda)
         if not agenda and typed_brief:
             agenda = typed_brief
@@ -1371,7 +1272,6 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
             if not opened:
                 opened = opened_on(when)
             elif db.day_of(opened).lower() != day_of_when(when).lower():
-                # The clock time stays the model's; the day belongs to the handwriting.
                 opened = db.move_day(opened, day_of_when(when))
         elif not opened:
             opened = suggest_opened(previous["opened_at"] if previous else when)
@@ -1388,6 +1288,7 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
                 time=opened,
                 agenda=agenda or None,
                 agenda_ai=(1 if from_model else 0) if agenda else None,
+                present=present,
             )
             db.set_state(
                 conn, scene["id"], scene["location"], scene["time"], scene["agenda"],
@@ -1396,6 +1297,8 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
         db.set_job_scene(job_id, scene["id"])
         db.finish_job(job_id, {"scene_id": scene["id"], "timeline_id": timeline_id})
         log.info("scene job %s created scene %s on timeline %s", job_id, scene["id"], timeline_id)
+
+        spawn(generate_scene_intro(world_id, timeline_id, scene["id"]))
     except Exception as exc:
         log.exception("scene job %s failed (world=%s timeline=%s)",
                       job_id, world_id, timeline_id)
@@ -1403,17 +1306,6 @@ async def run_scene(job_id, world_id, timeline_id, title, when, brief):
 
 
 async def repair_speakers(messages, reply, cast, job_id):
-    """Send a reply back for the cast line it is missing, and try again if any problem remains.
-
-    The line is normally derived in code (`speech.normalize_reply`, called after this), so this
-    only fires for the case code cannot answer: a reply with speech in it that names nobody at
-    all in its prose. The people are only in the model's head, and the model is the one thing
-    that can still say who they were — its own reply in front of it, asked one easy question.
-
-    Failure at any point is swallowed: the draft as it stands is still a valid reply. A Stop
-    pressed during the repair takes effect at once and the draft stands, because a repair is
-    never worth holding a stopped turn open for.
-    """
     for attempt in range(1, llm.retag_passes() + 1):
         problems = speech.unattributed(reply, cast)
         if not problems:
@@ -1442,58 +1334,6 @@ async def repair_speakers(messages, reply, cast, job_id):
 
 
 async def run_chat(job_id, world_id, timeline_id, scene_id):
-    """Ask for the whole reply in one call, and write it only once it has finished.
-
-    Nothing is streamed to the page. The turn is held as a placeholder and the whole reply
-    lands in one piece, so the reader never watches a half-written paragraph grow. The job's
-    message row is created empty up front so the page has something to hold the placeholder in;
-    it is filled once, here, at the end.
-
-    **Stop is a cancellation, not a dropped page.** The flag is read before the staging call,
-    before the reply and after it, and every model call is raced against it by `_race` — so a
-    Stop pressed mid-call cancels the request itself rather than waiting for it to finish on its
-    own. The model call streams internally even though the page does not, because that is what
-    leaves prose behind to keep: the delta buffer *is* the reply if the call is aborted. A
-    stopped turn is therefore a short reply rather than a lost one, and only an empty one is
-    dropped.
-
-    **A narrated beat is performed first.** A player turn in narrator mode that names somebody
-    and says nothing in quotes is direction — "Raph tries to say it is not a competition" — and
-    the reply used to open on the room reacting to an attempt that was never written. Prompt
-    wording alone was tried three times at three positions and was skipped every time. So
-    `prompt.needs_staging` gates it and `llm.stage_beat` writes the beat in its own small call;
-    the result is appended as an assistant turn and the reply is generated *from* it. The two
-    halves are then joined under one cast line by `merge_staged`, so what is stored is the beat
-    and the answer to it as a single message.
-
-    The trigger is narrow on purpose: narrator mode, the player's turn, no quote marks, at
-    least one cast name. Scenery ("the lamp gutters") names nobody and keeps its single call.
-    Staging failure is absorbed — the reply runs without it and the direction note that
-    `assemble` stamps on the turn carries the same instruction as prose.
-
-    Attribution gets a second pass before the reply is stored, but only for the case code
-    cannot reach: a reply with speech in it and nobody named.
-
-    The preset is resolved here, inside the job, so a selector change between the POST and the
-    turn is honoured. The world's entries are loaded ranked by importance and handed to the
-    assembler, which spends the context budget on them before it spends a character on history.
-
-    History is read with each player turn's own `speaker` so the assembler can label it. The
-    scene's current player is only a fallback for rows written before the column existed.
-
-    A point-of-view switch note (`scene.player_from`) is *not* spent here. It rides every turn
-    until it is dismissed by hand on the chat page, so a turn that was stopped, retried or
-    abandoned can never quietly eat a note the reader has not acknowledged — and the note
-    itself stays visible at the top of the transcript for as long as it is in the prompt.
-
-    Family relationships are loaded here and passed to the assembler, which pins them as canon
-    right after the cast block. The model gets confused about who is related to whom when they
-    are only implied by the prose, so they are stated on every turn: never contradict, never
-    invent, never forget.
-
-    The flag is popped in a `finally` rather than at each read, so a turn that ends in an
-    exception cannot leave the scene looking permanently stopped.
-    """
     message_id = None
 
     try:
@@ -1553,8 +1393,6 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
             if staged:
                 staged = speech.normalize_reply(staged, cast)
                 messages.append({"role": "assistant", "content": staged})
-                # The turn now leads into a written beat rather than an unwritten one, so its
-                # note is swapped for the continuation note instead of stacking a second one.
                 messages[-2] = {
                     "role": "user",
                     "content": prompt.without_direction(messages[-2].get("content") or "").rstrip()
@@ -1571,8 +1409,6 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
                     partial=lambda: "".join(buffer),
                 )
             except Exception:
-                # Prose that had already arrived is worth more than the error is, so it is kept
-                # and the turn is filed as stopped instead of failed.
                 if not buffer:
                     raise
                 log.exception("chat job %s: the reply call failed, keeping %d chars",
@@ -1620,9 +1456,6 @@ async def run_chat(job_id, world_id, timeline_id, scene_id):
         db.fail_job(job_id, reason(exc))
         return
     finally:
-        # Popped here rather than at each read: a cancel that arrives while the turn is unwinding
-        # would otherwise leave the flag behind, and a turn that raises would never reach a
-        # discard at all.
         _cancel.pop(job_id, None)
 
     db.finish_job(job_id, {"scene_id": scene_id, "message_id": message_id})
@@ -1641,12 +1474,6 @@ def start_chat(world_id, timeline_id, scene_id):
 
 
 def resume_chat(world_id, timeline_id, scene_id):
-    """Start a turn, or hand back the one already running.
-
-    Two sends in a row are one turn: the second would only be a second assistant message
-    answering half a transcript, so it re-attaches to the job that is already running and the
-    page follows that instead.
-    """
     job_id = start_chat(world_id, timeline_id, scene_id)
     if job_id is None:
         with db.session() as conn:
@@ -1779,16 +1606,6 @@ def import_form(request: Request):
 
 
 def _merge(payloads):
-    """Fold several built cards into the one payload a world insert needs.
-
-    Descriptions, tones and rules are joined without repeats — two cards usually share a
-    sentence or a rule, and repeating it just pads the world. Every seed entry is carried
-    through in order, so the pre-filled preview still holds all of them.
-
-    A card with no name of its own becomes `Imported card`; two of those would otherwise land
-    as identically named rows, so each one is numbered. Real names are left alone even when two
-    cards share one, because that collision is for the crunch page to resolve, not this fold.
-    """
     def gather(key):
         seen = []
         for p in payloads:
@@ -1826,18 +1643,6 @@ async def import_world(
     text: str = Form(""),
     files: list[UploadFile] = File(None),
 ):
-    """One world from one text, one card, or a batch of cards.
-
-    A batch is merged into a single world: the cards' fields are folded together, their text
-    becomes one extraction source, and their pre-filled entries ride along to the same preview.
-    Plain text in the batch is appended as extra source rather than rejected, so a lore file can
-    travel with the cards it describes. A batch with no card at all falls through to the plain
-    text import unchanged.
-
-    Both caps are checked before anything is built: the file count first, then the combined
-    byte size, because twenty files under the per-card 4 MB ceiling can still be a large
-    payload to hold in memory at once.
-    """
     picked = [f for f in (files or []) if f is not None and f.filename]
     if len(picked) > MAX_CARDS:
         return page(
@@ -1942,11 +1747,6 @@ async def import_world(
 
 @app.get("/worlds/{world_id}/import")
 def import_page(request: Request, world_id: int):
-    """The source editor, plus a pointer back to any finished preview.
-
-    The preview is a separate URL that survives a refresh; this card is what makes it findable
-    again after you have wandered off, without taking the editor away from you.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         job = running_import(conn, world_id)
@@ -2059,11 +1859,6 @@ async def job_stream(job_id: int, cursor: int = 0):
 
 @app.get("/worlds/{world_id}/import/draft/{job_id}")
 def draft_page(request: Request, world_id: int, job_id: int):
-    """The reviewed preview. Stable at its job id, so a refresh or a bookmark lands here again.
-
-    A committed job still renders — the rows are worth re-reading — but the page says so, since
-    committing twice writes a second copy of every entry.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         job = job_or_404(conn, job_id)
@@ -2088,19 +1883,6 @@ def draft_page(request: Request, world_id: int, job_id: int):
 
 @app.post("/worlds/{world_id}/import/commit")
 async def import_commit(request: Request, world_id: int, job_id: int = Form(0)):
-    """Write the reviewed entries, then hand cleanup to a job.
-
-    Each row posts a `kind_N` and the typed columns for that row's kind. Only the kind's own
-    columns are read, so a location cannot gain a personality from a stray form key.
-
-    The originating job is marked committed in the same transaction as the writes, so the
-    world's import page stops offering it the moment the rows exist.
-
-    After the entries are written and the cleanup is queued, a family-tree generation job is
-    spawned too: the cast's descriptions often name relatives, and the model is the one thing
-    that can read "Elara's father, the old king" and know the king is the parent of Elara. The
-    tree is built from the cast alone, so it runs as soon as the entries exist.
-    """
     try:
         count = int(request.query_params.get("count", 0))
     except ValueError:
@@ -2162,10 +1944,6 @@ async def import_commit(request: Request, world_id: int, job_id: int = Form(0)):
         log.exception("could not queue cleanup for world %s", world_id)
         return RedirectResponse(f"/worlds/{world_id}", status_code=303)
 
-    # Auto-generate the family tree from the cast. The descriptions often name relatives, and
-    # the model is the one thing that can read them. Runs in the background alongside the
-    # cleanup; duplicates are skipped, so a cleanup that merges entities does not cost the
-    # tree anything it already wrote.
     try:
         with db.session() as conn:
             rel_id = db.create_job(conn, world_id, "relations", 1)
@@ -2288,8 +2066,6 @@ async def crunch_commit(request: Request, world_id: int):
             if keep not in ids:
                 keep = ids[0]
 
-            # Importance rides the merge: a group holding anything pinned stays pinned, so
-            # tidying a world can never quietly demote the facts it depends on.
             held = conn.execute(
                 f"SELECT importance FROM entity WHERE id IN ({','.join('?' * len(ids))})",
                 ids,
@@ -2442,14 +2218,6 @@ async def update_entity(
     auto_color: str = Form(""),
     font: str = Form(""),
 ):
-    """Save an entry. The kind may change, so the row is rewritten against the *new* kind's
-    columns and anything the old kind had that the new one does not is left in place.
-
-    A rename is carried into the transcript here, inside the same transaction. Every stored
-    `[char:Old]`, every `[asleep:Old]`, every cast line holding them, every player turn stamped
-    `Old` and every scene still playing them resolve by name, and none of them used to follow
-    the row. The case-only comparison means recasing a name still counts as a rename.
-    """
     kind = db.normalize_kind(kind)
     form = await request.form()
     values = fields.values_from(kind, form)
@@ -2477,12 +2245,6 @@ async def update_entity(
 
 @app.post("/worlds/{world_id}/entities/{entity_id}/delete")
 def delete_entity(world_id: int, entity_id: int):
-    """Drop the row and retire their tags.
-
-    The prose is not the row's to take with it: a deleted character still said what they said.
-    So their beats become `[narrator]` — the words stay, the name goes — they come off every
-    cast line, and any scene still playing them goes back to narrating.
-    """
     with db.session() as conn:
         entity = entity_or_404(conn, world_id, entity_id)
         conn.execute("DELETE FROM entity WHERE id = ? AND world_id = ?", (entity_id, world_id))
@@ -2495,7 +2257,6 @@ def delete_entity(world_id: int, entity_id: int):
 
 @app.post("/worlds/{world_id}/entities/{entity_id}/split")
 def split_entity(world_id: int, entity_id: int):
-    """Queue the split of a body into typed fields. Never writes the entity itself."""
     with db.session() as conn:
         entity_or_404(conn, world_id, entity_id)
         running = db.pending_split(conn, entity_id)
@@ -2513,7 +2274,6 @@ def split_entity(world_id: int, entity_id: int):
 
 @app.get("/worlds/{world_id}/entities/{entity_id}/split/{job_id}")
 def split_review(request: Request, world_id: int, entity_id: int, job_id: int):
-    """The proposed split, prefilled and editable. Nothing applies until it is submitted."""
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         entity = entity_or_404(conn, world_id, entity_id)
@@ -2536,11 +2296,6 @@ def split_review(request: Request, world_id: int, entity_id: int, job_id: int):
 async def split_apply(
     request: Request, world_id: int, entity_id: int, job_id: int, keywords: str = Form("")
 ):
-    """Apply one reviewed proposal.
-
-    The job id is in the path rather than being implied, so the form can only ever write a
-    proposal that was actually shown — a stale tab cannot apply a split it never rendered.
-    """
     form = await request.form()
     with db.session() as conn:
         world_or_404(conn, world_id)
@@ -2659,7 +2414,6 @@ async def save_positions(world_id: int, request: Request):
 
 @app.post("/worlds/{world_id}/relations/generate")
 def generate_relations(world_id: int):
-    """Ask the model to infer family relationships from the cast's descriptions."""
     with db.session() as conn:
         world_or_404(conn, world_id)
         cast = db.cast_entities(conn, world_id)
@@ -2783,7 +2537,6 @@ async def save_timeline_positions(world_id: int, timeline_id: int, request: Requ
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/relations/generate")
 def generate_timeline_relations(world_id: int, timeline_id: int):
-    """Ask the model to infer family relationships for this timeline's cast."""
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
         cast = db.cast_entities(conn, world_id)
@@ -2899,12 +2652,6 @@ def update_world(
 
 @app.get("/worlds/{world_id}/prompt")
 def prompt_page(request: Request, world_id: int, saved: int = 0):
-    """How this world's prompt is assembled, and the one thing that replaces it wholesale.
-
-    Read-only for the preset itself — its sections are edited on the preset — because the parts
-    that belong to this page are the local ones: which preset is in force, what is appended
-    above the contract, and the raw override that stands in for all of it.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         preset, preset_source = presets.resolve(conn, world)
@@ -2930,8 +2677,6 @@ def prompt_page(request: Request, world_id: int, saved: int = 0):
 def save_prompt(
     world_id: int, use_raw_prompt: str = Form(""), raw_prompt: str = Form("")
 ):
-    """Store the raw override. An unticked box clears the flag but keeps the text, so the typed
-    prompt is still there if the world ever goes back to it."""
     with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute(
@@ -2943,7 +2688,6 @@ def save_prompt(
 
 @app.post("/worlds/{world_id}/preset")
 def assign_world_preset(world_id: int, preset_id: str = Form("")):
-    """Point the world at a preset, or back at the app default with an empty value."""
     with db.session() as conn:
         world_or_404(conn, world_id)
         presets.assign(conn, "world", world_id, int(preset_id) if preset_id.isdigit() else None)
@@ -2960,11 +2704,6 @@ def add_world_extra(world_id: int, title: str = Form(""), content: str = Form(""
 
 @app.post("/worlds/{world_id}/extras/{extra_id}/delete")
 def drop_extra(world_id: int, extra_id: int, back: str = Form("")):
-    """Remove one local extra and return where the caller came from.
-
-    `back` is the caller's own URL rather than a scope/id pair: an extra can be dropped from the
-    world page, an arc, a scene or the assembly page, and only the caller knows which.
-    """
     with db.session() as conn:
         world_or_404(conn, world_id)
         conn.execute("DELETE FROM preset_extra WHERE id = ?", (extra_id,))
@@ -2993,11 +2732,6 @@ def create_timeline(world_id: int, title: str = Form("")):
 def rename_timeline(
     world_id: int, timeline_id: int, title: str = Form(""), back: str = Form("")
 ):
-    """Rename an arc.
-
-    A blank or unusable title falls back to the same `Timeline N` that `label_timeline` would
-    have shown, so clearing the box can never leave a row with nothing to print.
-    """
     with db.session() as conn:
         timeline_or_404(conn, world_id, timeline_id)
         fixed = db.clean_title(title, f"Timeline {timeline_id}")
@@ -3152,27 +2886,6 @@ def timeline_view(
 
 @app.get("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}")
 def scene_page(request: Request, world_id: int, timeline_id: int, scene_id: int):
-    """The scene itself: its transcript, its state, and everything needed to steer it.
-
-    The whole page comes off the row on every load, `pending` included — so a turn that is
-    still running re-attaches to its own message after a refresh instead of starting a second
-    reply, and a turn that failed shows the error it failed with.
-
-    `thumb_action` and `thumb_ai` are handed over rather than set in the template: the drawer
-    includes `_thumb.html`, which reads both, and a `{% set %}` inside the include could not
-    put them there.
-
-    `fonts` is name → font family for whoever in this world has chosen a voice, already
-    resolved from the stored key to the stylesheet's own stack.
-
-    `switch_note` is the pending point-of-view note, rendered from the same function the
-    assembler uses, so the strip above the transcript says exactly what the next turn will
-    send. It is empty for an ordinary scene, and it stands until it is dismissed by hand.
-
-    Every user message carries its own `speaker`, so the transcript is read from the rows.
-    `scene.player` is still passed implicitly by the template as a fallback for rows written
-    before the column existed.
-    """
     with db.session() as conn:
         world = world_or_404(conn, world_id)
         timeline = timeline_or_404(conn, world_id, timeline_id)
@@ -3227,16 +2940,6 @@ def post_message(
     content: str = Form(""),
     action: str = Form("send"),
 ):
-    """Take the player's turn, and by default answer it.
-
-    Who the turn was typed as is stamped onto the row here, from the scene as it stands at this
-    moment — so later switching the point of view leaves this message attributed to whoever
-    wrote it. Empty in narrator mode, which is narration.
-
-    An empty box with Send is a request for a reply on its own, so the two are decided apart:
-    `content` writes a message only when there is one, and `action` decides whether a turn
-    follows. "Add without generating" saves and stops.
-    """
     text = content.strip()
     with db.session() as conn:
         scene = scene_or_404(conn, timeline_id, scene_id)
@@ -3255,25 +2958,6 @@ def post_message(
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/cancel")
 def cancel_chat(world_id: int, timeline_id: int, scene_id: int, request: Request):
-    """Ask the running turn to stop.
-
-    A flag, not a dropped connection: nothing on the page holds the request open, so there is
-    no socket to close. The worker reads it before and after every model call and `_race`
-    cancels the call in flight, which is what makes Stop take effect at once instead of at the
-    end of a 300-second timeout.
-
-    The job row is deliberately left as `running` here rather than being stamped `cancelled`
-    immediately. The worker still has to write the prose it kept and then close the row itself
-    with `db.cancel_job`; marking it done first would let the page settle and re-fetch before
-    that prose existed, so the kept reply would flash away and need a reload to come back.
-
-    Only a running chat job is flagged. A finished one is no longer in `pending_chat`, so a Stop
-    pressed a moment too late does nothing — and `ok: false` in the answer is how the page
-    knows to settle immediately rather than sit on a turn that has already closed.
-
-    Answering JSON on `Accept` mirrors the point-of-view picker: the chat page fetches this so
-    its own stream survives, and a plain POST still redirects for a browser without it.
-    """
     _prune_cancel()
 
     with db.session() as conn:
@@ -3300,17 +2984,6 @@ def edit_message(
     message_id: int,
     content: str = Form(""),
 ):
-    """Rewrite one message in place.
-
-    Only the text changes — the row keeps its id, its role, its place and its speaker, so
-    nothing else in the transcript shifts and an edited line does not silently change hands. An
-    assistant reply is normalised on the way in for the same reason `run_chat` normalises one on
-    the way out: an edit that strips the cast line should not leave a reply with no answer to
-    who is in it.
-
-    A blank box keeps whatever is already stored rather than writing an empty beat, because an
-    empty message renders as a blank bubble with nothing to click.
-    """
     text = content.replace("\r\n", "\n").strip()
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
@@ -3328,16 +3001,6 @@ def edit_message(
 async def set_message_cast(
     request: Request, world_id: int, timeline_id: int, scene_id: int, message_id: int
 ):
-    """Rewrite who is in a message.
-
-    The page offers a tick box per cast member, so the fix for a thin or wrong cast line is a
-    click rather than hand-typing `[cast: ...]` into the message body. The names are checked
-    against the world's own cast (plus the turn's frozen speaker) before being written, so a
-    checkbox post cannot introduce somebody the world does not have.
-
-    Ticking nobody is not an error — it writes a bare `[cast]`, which is the correct answer for
-    a reply that is pure description.
-    """
     form = await request.form()
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
@@ -3353,12 +3016,6 @@ async def set_message_cast(
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/messages/{message_id}/delete")
 def delete_message(world_id: int, timeline_id: int, scene_id: int, message_id: int):
-    """Drop one message and leave the rest of the transcript exactly where it is.
-
-    This is the narrow counterpart to *cut to here*, which takes the tail with it. Only the
-    scene's own summary is cleared, because it was written about a transcript that has just
-    changed under it and the next finished turn writes a fresh one.
-    """
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
         message_or_404(conn, scene_id, message_id)
@@ -3376,13 +3033,6 @@ def rewind_scene(
     resume: int = Form(0),
     keep: int = Form(0),
 ):
-    """Drop a scene's tail and, on the retry button, take the turn again.
-
-    `keep` spares the clicked message and cuts only what sits behind it, so a retry can never
-    eat the beat it was pressed on; "cut to here" sends neither and takes that one too. The
-    summary goes with the tail, because it described a future that no longer exists — the next
-    finished turn writes a new one.
-    """
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
         removed = db.rewind(conn, scene_id, message_id, keep=bool(keep))
@@ -3403,11 +3053,6 @@ def rewind_scene(
 def branch_scene(
     world_id: int, timeline_id: int, scene_id: int, message_id: int = Form(0)
 ):
-    """Fork a new timeline here, carrying everything up to this beat.
-
-    A `message_id` of 0 is the whole-scene button and keeps every message; from a beat it
-    keeps that one out, which is the same "up to here" cut the rewind buttons use.
-    """
     with db.session() as conn:
         timeline = timeline_or_404(conn, world_id, timeline_id)
         scene = scene_or_404(conn, timeline_id, scene_id)
@@ -3429,28 +3074,6 @@ async def set_scene_mode(
     mode: str = Form("narrator"),
     player: str = Form(""),
 ):
-    """Switch who the player speaks for from now on.
-
-    Only the scene changes; the messages already written keep the speaker they were stamped
-    with. The repaint that comes back re-parses each of the player's past beats under *its own*
-    speaker, falling back to the new player only for rows written before the column existed.
-
-    The outgoing name is recorded alongside (`scene.player_from`) whenever the pick actually
-    changes, which is what `prompt.switch_directive` turns into the note that hands that
-    character back to the model. Going *into* a character from narration has nobody to name, so
-    the `NARRATING` sentinel is stored instead — "instead of a character" and "instead of
-    narrating" are different sentences and neither is an empty slot. A re-post of the same pick
-    writes nothing, so a note already standing survives a picker that is clicked twice. The
-    case-only comparison means recasing a name is not a switch.
-
-    The fresh note is answered with the repaint so the transcript's strip changes on the click
-    rather than on the next load. It is read back off the row that was just written, not built
-    from the form, so it goes through the same function and the same guards the assembler uses
-    — a switch back to the pick already held yields an empty string and hides the strip.
-
-    The picker is a fetch, so this answers with JSON. A plain form post still works — it gets a
-    redirect and a reload instead.
-    """
     mode = db.normalize_mode(mode)
     player = player.strip() if mode == "character" else ""
 
@@ -3496,15 +3119,6 @@ async def set_scene_mode(
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/switch-note/dismiss")
 def dismiss_switch_note(world_id: int, timeline_id: int, scene_id: int, request: Request):
-    """Put the voice-switch note away.
-
-    The note rides every turn until it is asked to stop, so there has to be a way to ask. It is
-    cleared against the value that is actually on the row, so a dismiss pressed on a stale tab
-    cannot wipe a note a later switch has already replaced.
-
-    Answering JSON on `Accept` follows the POV picker and Stop: the chat page fetches this so
-    its own scroll and stream survive, and the plain form post still works without JS.
-    """
     with db.session() as conn:
         scene = scene_or_404(conn, timeline_id, scene_id)
         db.clear_scene_player_from(conn, scene_id, scene.get("player_from") or "")
@@ -3518,8 +3132,6 @@ def dismiss_switch_note(world_id: int, timeline_id: int, scene_id: int, request:
 def set_scene_when(
     world_id: int, timeline_id: int, scene_id: int, when: str = Form("")
 ):
-    """Rewrite the timeframe. The clock and the opening stamp follow it onto its own day, so
-    the two grains cannot be left disagreeing."""
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
         db.set_scene_when(conn, scene_id, when)
@@ -3530,7 +3142,6 @@ def set_scene_when(
 def set_scene_opened(
     world_id: int, timeline_id: int, scene_id: int, opened: str = Form("")
 ):
-    """Rewrite the fixed opening stamp, dragging the timeframe's year with it if they split."""
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
         db.set_scene_opened(conn, scene_id, opened)
@@ -3547,6 +3158,22 @@ def set_scene_brief(
     return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
 
 
+@app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/intro")
+def set_scene_intro(
+    world_id: int, timeline_id: int, scene_id: int, intro: str = Form("")
+):
+    """Save the scene's intro text, edited by hand from the settings drawer.
+
+    The intro is generated when the scene is created and is editable here. An empty box clears
+    it, which is the right answer for a player who would rather the scene open on its own
+    prose than on a stage direction.
+    """
+    with db.session() as conn:
+        scene_or_404(conn, timeline_id, scene_id)
+        db.set_scene_intro(conn, scene_id, intro)
+    return RedirectResponse(scene_url(world_id, timeline_id, scene_id), status_code=303)
+
+
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}/state")
 def set_scene_state(
     world_id: int,
@@ -3556,11 +3183,6 @@ def set_scene_state(
     time: str = Form(""),
     agenda: str = Form(""),
 ):
-    """Save the state by hand, which also claims the agenda.
-
-    An agenda the player typed is not an invented spoiler, so `agenda_ai` drops to 0 and the
-    page stops blurring it.
-    """
     with db.session() as conn:
         scene_or_404(conn, timeline_id, scene_id)
         db.set_state(conn, scene_id, location, time, agenda, agenda_ai=0)
@@ -3626,7 +3248,8 @@ def scene_draft_page(request: Request, world_id: int, job_id: int):
 
 
 @app.post("/worlds/{world_id}/timelines/{timeline_id}/scenes")
-def create_scene(
+async def create_scene(
+    request: Request,
     world_id: int,
     timeline_id: int,
     title: str = Form(""),
@@ -3639,7 +3262,17 @@ def create_scene(
     The opening stamp is placed on the typed timeframe's own day, and the typed brief becomes
     the agenda — it is the same statement of intent, and it is not hidden as an invented
     spoiler because the player wrote it.
+
+    The `present` field is the list of NPC names the player ticked on the scene creation
+    form ("who do you want to be here?"). It is joined into a comma-separated string and
+    passed to `db.add_scene` / `run_scene`, which store it and let the prompt assembler filter
+    the cast to only those characters. An empty list means "everyone is available" and is the
+    backward-compatible default.
     """
+    form = await request.form()
+    present_names = [n.strip() for n in form.getlist("present") if n.strip()]
+    present = ", ".join(present_names)
+
     title = title.strip()
     when = when.strip()
     brief = brief.strip()
@@ -3655,10 +3288,6 @@ def create_scene(
             return RedirectResponse(
                 f"/worlds/{world_id}/scenes-draft/{running['id']}", status_code=303
             )
-        # A title and a timeframe are enough to skip the model. The brief is not required:
-        # waiting on a model that may be down just to name a scene that already has its title
-        # and its moment is what made this feel broken, and a blank brief is filled in later
-        # from the scene's own settings.
         if title and when:
             previous = db.current_scene(conn, timeline_id)
             previous_id = previous["id"] if previous else None
@@ -3668,6 +3297,7 @@ def create_scene(
                 opened_at=opened, time=opened,
                 agenda=brief or None,
                 agenda_ai=0 if brief else None,
+                present=present,
             )
             db.set_state(
                 conn, scene["id"], scene["location"], scene["time"], scene["agenda"],
@@ -3680,11 +3310,12 @@ def create_scene(
     if scene_id is not None:
         if previous_id is not None:
             spawn(refresh_summary(previous_id))
+        spawn(generate_scene_intro(world_id, timeline_id, scene_id))
         return RedirectResponse(
             f"/worlds/{world_id}/timelines/{timeline_id}/scenes/{scene_id}", status_code=303
         )
 
-    spawn(run_scene(job_id, world_id, timeline_id, title, when, brief))
+    spawn(run_scene(job_id, world_id, timeline_id, title, when, brief, present))
     return RedirectResponse(f"/worlds/{world_id}/scenes-draft/{job_id}", status_code=303)
 
 
@@ -3696,7 +3327,6 @@ def rename_scene(
     title: str = Form(""),
     back: str = Form(""),
 ):
-    """Rename a scene. Past the broken-repr guard and the same fallback `label_scene` uses."""
     with db.session() as conn:
         scene = scene_or_404(conn, timeline_id, scene_id)
         fixed = db.clean_title(title, f"Scene {scene.get('position', 0) + 1}")

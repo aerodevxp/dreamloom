@@ -54,10 +54,15 @@
           </p>
         </div>
       {% endfor %}
-      <div class="inline">
-        <button type="submit" formaction="/settings/test" name="target" value="text" formnovalidate>Test text</button>
-        <button type="submit" formaction="/settings/test" name="target" value="image" formnovalidate>Test image</button>
-      </div>
+      {# The test buttons only make sense for the model groups — a font scale or a
+         retry count has nothing to probe, so they are kept off the groups that do not
+         point at a server. #}
+      {% if group.title in ("Text model", "Images") %}
+        <div class="inline">
+          <button type="submit" formaction="/settings/test" name="target" value="text" formnovalidate>Test text</button>
+          <button type="submit" formaction="/settings/test" name="target" value="image" formnovalidate>Test image</button>
+        </div>
+      {% endif %}
     </section>
   {% endfor %}
 
