@@ -258,7 +258,10 @@
           }
           modal.hidden = true;
         })
-        .catch(function (err) { console.error("create relation failed", err); });
+        .catch(function (err) {
+          console.error("create relation failed", err);
+          modal.hidden = true;
+        });
     });
     document.getElementById("connect-cancel").addEventListener("click", function () {
       modal.hidden = true;

@@ -333,7 +333,7 @@ document.getElementById("connect-backdrop").addEventListener("click", function (
   const modal = document.getElementById("connect-modal");
   const backdrop = document.getElementById("connect-backdrop");
   const observer = new MutationObserver(function () {
-    backdrop.hidden = !modal.hidden;
+    backdrop.hidden = modal.hidden;
   });
   observer.observe(modal, { attributes: true, attributeFilter: ["hidden"] });
 })();
