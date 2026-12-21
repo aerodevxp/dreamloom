@@ -91,15 +91,26 @@
       if (e.target.matches('input[type="radio"], input[type="checkbox"], select')) flush();
     });
 
+    /* A submit button with its own `formaction` (e.g. the settings page's "Test text" button)
+       targets a different endpoint than the autosave route. Let the browser submit it natively
+       so the test actually runs instead of being swallowed by a save to the form's own action. */
     form.addEventListener("submit", (e) => {
+      const submitter = e.submitter;
+      if (submitter && submitter.hasAttribute && submitter.hasAttribute("formaction")) {
+        return;
+      }
       e.preventDefault();
       flush();
     });
 
     /* Enter in a text field is the same intent as the button beside it, without the reload the
-       native submit would cost. A textarea keeps its own newlines. */
+       native submit would cost. A textarea keeps its own newlines. Enter on a button with its
+       own `formaction` is left alone so it submits to that endpoint, not the autosave one. */
     form.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") {
+        if (e.target.tagName === "BUTTON" && e.target.hasAttribute("formaction")) {
+          return;
+        }
         e.preventDefault();
         flush();
       }

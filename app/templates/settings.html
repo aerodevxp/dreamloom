@@ -16,7 +16,7 @@
   {% endif %}
 {% endif %}
 
-<form method="post" action="/settings">
+<form method="post" action="/settings" data-autosave>
   {% for group in groups %}
     <section class="card">
       <h2>{{ group.title }}</h2>
@@ -43,7 +43,8 @@
                      value="{{ f.shown }}" placeholder="{{ 'leave to keep' if f.configured else 'not set' }}">
             {% else %}
               <input id="set-{{ f.key }}" name="{{ f.key }}" value="{{ f.shown }}"
-                     {% if f.kind == 'int' %}inputmode="numeric"{% endif %} autocomplete="off" spellcheck="false">
+                     {% if f.kind == 'int' %}inputmode="numeric"
+                     {% elif f.key == 'FONT_SCALE' %}inputmode="decimal"{% endif %} autocomplete="off" spellcheck="false">
             {% endif %}
           {% endif %}
           <p class="muted tiny">{{ f.help }}</p>
