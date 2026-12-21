@@ -16,7 +16,7 @@
   {% endif %}
 {% endif %}
 
-<form method="post" action="/settings" data-autosave>
+<form method="post" action="/settings" data-autosave data-refresh>
   {% for group in groups %}
     <section class="card">
       <h2>{{ group.title }}</h2>
@@ -42,9 +42,17 @@
               <input id="set-{{ f.key }}" name="{{ f.key }}" type="password" autocomplete="new-password"
                      value="{{ f.shown }}" placeholder="{{ 'leave to keep' if f.configured else 'not set' }}">
             {% else %}
+              {% if f.key == 'FONT_SCALE' %}
+              <div class="slider-row">
+                <input id="set-{{ f.key }}" name="{{ f.key }}" type="range"
+                       min="0.25" max="1.5" step="0.05" value="{{ f.shown or '1.0' }}"
+                       oninput="this.nextElementSibling.value = Math.round(this.value * 100) + '%'">
+                <output>{{ (((f.shown or '1.0') | float) * 100) | round | int }}%</output>
+              </div>
+              {% else %}
               <input id="set-{{ f.key }}" name="{{ f.key }}" value="{{ f.shown }}"
-                     {% if f.kind == 'int' %}inputmode="numeric"
-                     {% elif f.key == 'FONT_SCALE' %}inputmode="decimal"{% endif %} autocomplete="off" spellcheck="false">
+                     {% if f.kind == 'int' %}inputmode="numeric"{% endif %} autocomplete="off" spellcheck="false">
+              {% endif %}
             {% endif %}
           {% endif %}
           <p class="muted tiny">{{ f.help }}</p>
