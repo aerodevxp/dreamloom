@@ -65,8 +65,10 @@
       {% endfor %}
       {# The test buttons only make sense for the model groups — a font scale or a
          retry count has nothing to probe, so they are kept off the groups that do not
-         point at a server. #}
-      {% if group.title in ("Text model", "Images") %}
+         point at a server. They key off the fields, not the group's title: a group is
+         probed when it contains a model field, so renaming a group can no longer
+         silently drop the buttons. #}
+      {% if group.fields | selectattr("model") | list %}
         <div class="inline">
           <button type="submit" formaction="/settings/test" name="target" value="text" formnovalidate>Test text</button>
           <button type="submit" formaction="/settings/test" name="target" value="image" formnovalidate>Test image</button>

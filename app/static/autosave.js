@@ -7,8 +7,11 @@
    exactly as it is — no scroll jump, no caret lost mid-sentence, no drawer snapping shut.
 
    A save in flight is not doubled: the form is flagged busy and a request that arrives while
-   one is running re-fires once it settles. A `pagehide` flush through `sendBeacon` covers the
-   real hole in any debounce — typing and then leaving before the timer fires.
+   one is running re-fires once it settles. A `pagehide` flush keeps the save alive through
+   unload with a `keepalive` fetch rather than `sendBeacon`: a beacon cannot answer this app's
+   Basic Auth 401 challenge, so on a protected install its body was silently dropped and the
+   save lost. A keepalive fetch carries the credentials like any other request and survives
+   unload just the same.
 
    Nothing is claimed until the server agrees. A field reports "Saving…" then "Saved.", and a
    failure says so and re-arms the form rather than pretending. */
@@ -119,7 +122,17 @@
 
   addEventListener("pagehide", () => {
     for (const form of dirty) {
-      navigator.sendBeacon(form.action, new FormData(form));
+      /* keepalive, not sendBeacon: a beacon cannot answer Basic Auth's 401 challenge,
+         so on this app every page-close save would be dropped. A keepalive fetch
+         carries the session credentials like any other request and survives unload
+         just the same. */
+      fetch(form.action, {
+        method: "POST",
+        body: new FormData(form),
+        headers: { Accept: "application/json" },
+        redirect: "follow",
+        keepalive: true,
+      }).catch(() => {});
     }
   });
 })();
