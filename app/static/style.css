@@ -2220,16 +2220,6 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   color: #fff;
 }
 
-@view-transition {
-  navigation: auto;
-}
-header {
-  view-transition-name: app-header;
-}
-main {
-  view-transition-name: app-main;
-}
-
 /* ===== Touch & motion layer — the app-like feel ===== */
 :root {
   --motion-fast: 0.12s;
