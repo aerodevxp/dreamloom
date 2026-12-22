@@ -2284,6 +2284,8 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
   translate: 0 -50%;
   z-index: 65;
   display: grid;
+  grid-template-columns: max-content;
+  justify-items: center;
   gap: 0.55rem;
   padding: 0.5rem 0.35rem;
   border: 1px solid var(--line);
@@ -2298,6 +2300,9 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
 .cast-pin-face {
   width: 2.9rem;
   height: 2.9rem;
+  min-width: 2.9rem;
+  min-height: 2.9rem;
+  aspect-ratio: 1;
   padding: 0;
   border-radius: 50%;
   border: 2px solid var(--who, var(--accent));
@@ -2308,7 +2313,7 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
   transition: scale var(--motion-base, 0.22s) var(--ease-out, ease), box-shadow var(--motion-base, 0.22s) var(--ease-out, ease);
 }
 .cast-pin-face:hover { scale: 1.12; box-shadow: 0 0 18px var(--who, var(--accent)); }
-.cast-pin-face .avatar { width: 100%; height: 100%; border: none; object-position: 50% 18%; }
+.cast-pin-face .avatar { width: 100%; height: 100%; border: none; object-position: 50% 18%; object-fit: cover; }
 /* z-index 65 lifts the floating toggle button above the sticky nav header (z-index 60)
    and the dock (z-index 55), so it is always reachable. */
 .cast-pin-fab {
@@ -2338,7 +2343,7 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
 @media (max-width: 560px) {
   .cast-pin { gap: 0.4rem; padding: 0.4rem 0.3rem; max-height: min(60vh, 24rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
   .cast-pin::-webkit-scrollbar { display: none; }
-  .cast-pin-face { width: 2.3rem; height: 2.3rem; }
+  .cast-pin-face { width: 2.3rem; height: 2.3rem; min-width: 2.3rem; min-height: 2.3rem; }
 }
 
 .msg.cast-jump {
