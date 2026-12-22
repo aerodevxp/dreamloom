@@ -38,7 +38,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   aspect-ratio: 1;
   flex: 0 0 auto;
   border: none;
-  background: none;
+  background: rgba(6, 3, 12, 0.6);
   padding: 0;
   cursor: pointer;
   overflow: hidden;
@@ -1234,7 +1234,12 @@ if (jobState === "error") {
   fab.addEventListener('click', () => set(rail.hidden));
   if (closer) closer.addEventListener('click', () => set(!rail.hidden));
 
-  const worldId = window.WORLD_ID || '';
+  /* WORLD_ID is a top-level const declared in the first script block. It is accessible
+     here via the global lexical scope, but it is NOT a property of `window` — so
+     `window.WORLD_ID` is undefined and the old code produced /avatars/?name=… (missing
+     the world id), which 404'd, which removed every <img> via onerror, which left empty
+     buttons (outline only) and triggered the MutationObserver in a loop. */
+  const worldId = WORLD_ID;
 
   /* The cast from the last message that has a cast line. */
   const lastCast = () => {
@@ -1277,17 +1282,23 @@ if (jobState === "error") {
     return b;
   };
 
-  /* Rebuild the panel with the last message's cast. */
+  /* Rebuild the panel with the last message's cast. The `syncing` flag stops the
+     MutationObserver from re-triggering sync() while sync() itself is modifying the
+     rail — those self-caused mutations were what made the panel flicker. */
+  let syncing = false;
   const sync = () => {
+    syncing = true;
     rail.replaceChildren();
     for (const name of lastCast()) {
       rail.appendChild(faceFor(name, colorFor(name)));
     }
+    syncing = false;
   };
 
   sync();
   let t = 0;
   new MutationObserver(() => {
+    if (syncing) return;
     clearTimeout(t);
     t = setTimeout(sync, 150);
   }).observe(document.body, { childList: true, subtree: true });
