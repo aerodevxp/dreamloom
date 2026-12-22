@@ -2772,3 +2772,6 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
   70% { box-shadow: 0 0 16px var(--who, var(--accent)); }
   100% { scale: 1; box-shadow: 0 0 12px color-mix(in srgb, var(--who, var(--accent)) 35%, transparent); }
 }
+
+/* Drawer close: keep it impossible to miss. */
+#drawer-close { min-width: 2rem; min-height: 2rem; border: 1px solid var(--line); border-radius: 50%; font-size: 1.05rem; display: grid; place-items: center; padding: 0; flex: none; }
