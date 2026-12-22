@@ -1527,7 +1527,7 @@ def index(request: Request):
             conn.execute(
                 "SELECT s.*, t.title AS timeline_title, t.world_id AS world_id, "
                 "w.name AS world_name FROM scene s "
-                "JOIN timeline t ON t.id = s.timeline_id JOIN world w ON w.id = t.world_id "
+                "JOIN timeline t ON t.id = s.timeline_id JOIN w ON w.id = t.world_id "
                 "WHERE EXISTS (SELECT 1 FROM message m WHERE m.scene_id = s.id) "
                 "ORDER BY s.created DESC LIMIT 5"
             )
@@ -2308,6 +2308,88 @@ async def split_apply(
         values["kind"] = entity["kind"]
         db.update_entity(conn, entity_id, values, keywords.strip())
     return RedirectResponse(f"/worlds/{world_id}/entities/{entity_id}?saved=1", status_code=303)
+
+
+@app.post("/worlds/{world_id}/develop-field")
+async def develop_field(
+    world_id: int,
+    request: Request,
+):
+    """Develop or create content for a single entity field using the LLM.
+
+    Takes the field key, current value, entity kind, name, and all other field values.
+    If the field has content, the model expands and enriches it; if empty, it creates
+    content based on the other fields and the entity's context.
+    """
+    data = await request.json()
+    field_key = data.get("field", "")
+    current_value = data.get("value", "")
+    kind = db.normalize_kind(data.get("kind", "npc"))
+    name = data.get("name", "")
+    fields_data = data.get("fields", {})
+
+    with db.session() as conn:
+        world_or_404(conn, world_id)
+
+    spec = fields.labels_for(kind)
+    field_label = field_key
+    for f in spec:
+        if f["key"] == field_key:
+            field_label = f["label"]
+            break
+
+    context_lines = [f"- Kind: {kind}"]
+    if name:
+        context_lines.append(f"- Name: {name}")
+    for f in spec:
+        key = f["key"]
+        if key == field_key:
+            continue
+        value = fields_data.get(key, "")
+        if value:
+            context_lines.append(f"- {f['label']}: {value}")
+
+    context_text = "\n".join(context_lines)
+
+    if current_value:
+        instruction = (
+            f'Here is what is currently written in the "{field_label}" field:\n\n'
+            f"{current_value}\n\n"
+            f"Expand and enrich this content. Make it more detailed, vivid, and specific. "
+            f"Keep the tone consistent with the other fields."
+        )
+    else:
+        instruction = (
+            f'Create content for the "{field_label}" field. Base it on the other fields '
+            f"and the entity's kind and name. Make it vivid and specific."
+        )
+
+    prompt = (
+        f"You are helping develop entries for a roleplay world building tool.\n\n"
+        f"Here is what is known about this entity:\n{context_text}\n\n"
+        f"{instruction}\n\n"
+        f"Write only the content for the {field_label} field. Do not include the field name, "
+        f"labels, or any explanation. Write 2-4 sentences of vivid, specific detail."
+    )
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are a creative writing assistant for a roleplay world building tool. "
+                "You help develop rich, vivid character and entity descriptions. Write only "
+                "the requested content with no labels, prefixes, or explanations."
+            ),
+        },
+        {"role": "user", "content": prompt},
+    ]
+
+    try:
+        result = await llm.generate(messages, lambda q: "", lambda a: "")
+        return JSONResponse({"ok": True, "content": (result or "").strip()})
+    except Exception as exc:
+        log.exception("field development failed")
+        return JSONResponse({"ok": False, "error": str(exc)[:200]}, status_code=500)
 
 
 # ---------- family tree ----------

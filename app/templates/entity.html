@@ -1,5 +1,27 @@
 {% extends "base.html" %}
 {% block title %}{{ 'New ' ~ kind if not entity else entity.name }} · {{ world.name }}{% endblock %}
+{% block head %}
+<style>
+.field-block { margin-bottom: 0.4rem; }
+.field-head { display: flex; align-items: baseline; gap: 0.35rem; }
+.field-head label { flex: 1; }
+.wand-btn {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0.1rem 0.35rem;
+  opacity: 0.45;
+  transition: opacity 0.15s, border-color 0.15s;
+}
+.wand-btn:hover { opacity: 1; border-color: var(--accent); }
+.wand-btn:disabled { opacity: 0.3; cursor: wait; }
+.wand-btn.working { animation: wand-pulse 0.8s ease-in-out infinite alternate; }
+@keyframes wand-pulse { from { opacity: 0.4; } to { opacity: 1; } }
+</style>
+{% endblock %}
 {% block body %}
 <p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
 <h1>{{ 'New ' ~ kind if not entity else entity.name }}</h1>
@@ -19,6 +41,11 @@
   {% else %}
     Fill this in and create the entry; from then on its editor saves itself as you go.
   {% endif %}
+</p>
+
+<p class="muted tiny">
+  Tap the <strong>🪄</strong> wand beside any field to have the AI develop it — expanding what is
+  already written, or creating something from the other fields when the box is empty.
 </p>
 
 <form method="post" action="{{ ('/worlds/' ~ world.id ~ '/entities') if not entity else ('/worlds/' ~ world.id ~ '/entities/' ~ entity.id) }}" class="grid"{% if entity %} data-autosave{% endif %}>
@@ -107,15 +134,21 @@
   </p>
 
   {% for f in spec %}
-    <label>{{ f.label }}
+    <div class="field-block">
+      <div class="field-head">
+        <label for="field-{{ f.key }}">{{ f.label }}</label>
+        <button type="button" class="wand-btn" data-field="{{ f.key }}"
+                title="Develop this field with AI — expands what's written or creates from context"
+                aria-label="Develop {{ f.label }} with AI">🪄</button>
+      </div>
       {% if f.kind == 'text' %}
-        <input name="{{ f.key }}" value="{{ (entity or {}).get(f.key) or '' }}"
+        <input id="field-{{ f.key }}" name="{{ f.key }}" value="{{ (entity or {}).get(f.key) or '' }}"
                autocomplete="off"{% if f.pick %} data-pick="1"{% endif %}>
       {% else %}
-        <textarea name="{{ f.key }}" rows="4"
+        <textarea id="field-{{ f.key }}" name="{{ f.key }}" rows="4"
                   {% if f.pick %}data-pick="1"{% endif %}>{{ (entity or {}).get(f.key) or '' }}</textarea>
       {% endif %}
-    </label>
+    </div>
     <p class="muted tiny">{{ f.help }}</p>
   {% endfor %}
 
@@ -276,5 +309,63 @@ if (fontSelect) {
   fontSelect.addEventListener("change", sampleFont);
   sampleFont();
 }
+
+/* The wand: tap 🪄 beside any field to have the AI develop it. Gathers every field on the
+   form as context, sends the field key and its current value, and writes the result back.
+   A field with content is expanded; an empty field is created from the others. */
+const WORLD_ID = {{ world.id }};
+
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest(".wand-btn");
+  if (!btn) return;
+  e.preventDefault();
+
+  const fieldKey = btn.dataset.field;
+  const fieldEl = document.getElementById("field-" + fieldKey);
+  if (!fieldEl) return;
+
+  const form = document.querySelector("form");
+  const kind = form.querySelector('select[name="kind"]')?.value || "npc";
+  const name = form.querySelector('input[name="name"]')?.value || "";
+  const fields = {};
+  form.querySelectorAll('input[name], textarea[name], select[name]').forEach((el) => {
+    if (el.type === "hidden" || el.type === "submit" || el.type === "button") return;
+    if (el.name === "color" || el.name === "font" || el.name === "auto_color") return;
+    if (el.name) fields[el.name] = el.value;
+  });
+
+  btn.disabled = true;
+  btn.classList.add("working");
+  const original = btn.textContent;
+  btn.textContent = "⏳";
+
+  try {
+    const r = await fetch("/worlds/" + WORLD_ID + "/develop-field", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        field: fieldKey,
+        value: fieldEl.value,
+        kind: kind,
+        name: name,
+        fields: fields,
+      }),
+    });
+    const d = await r.json();
+    if (d.ok && d.content) {
+      fieldEl.value = d.content;
+      fieldEl.dispatchEvent(new Event("input", { bubbles: true }));
+      if (typeof window.toast === "function") window.toast("Field developed", "ok");
+    } else {
+      if (typeof window.toast === "function") window.toast(d.error || "Development failed", "error");
+    }
+  } catch (err) {
+    if (typeof window.toast === "function") window.toast("Could not develop field: " + err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("working");
+    btn.textContent = original;
+  }
+});
 </script>
 {% endblock %}
