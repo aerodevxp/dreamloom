@@ -314,7 +314,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
               <label>Play as<input name="player" value="{{ scene.player }}" placeholder="A name" autocomplete="off"></label>
               <button>Start playing</button>
             </form>
-            {% if scene.cast_list %}
+            {% if msgs %}
             <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin cast to the screen" aria-label="Pin cast to the screen">👥 Pin cast</button>
             {% endif %}
           </details>
@@ -1151,7 +1151,7 @@ if (jobState === "error") {
      the rail keeps itself in step with the transcript as the cast changes,
      and a face glows briefly whenever its character speaks. #}
 {% set pin_cast = scene.cast_list if scene is defined else [] %}
-{% if pin_cast %}
+{% if msgs %}
 <aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
   {% for who in pin_cast %}
   {% set _c = colors.get(who|lower) if colors is defined else none %}
