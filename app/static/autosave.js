@@ -22,7 +22,7 @@
   const DELAY = 800;
   const dirty = new Set();
 
-  function note(form, text, bad) {
+  function note(form, text, bad, toastOk) {
     let el = form.querySelector(".save-note");
     if (!el) {
       el = document.createElement("p");
@@ -33,22 +33,22 @@
     }
     el.textContent = text;
     el.classList.toggle("bad", !!bad);
-    /* The inline note sits at the form's foot, which on a long page is off
-       screen — the toast carries the same message to wherever the user is
-       looking. Only outcomes toast; the bare "…" typing marker does not. */
     /* The inline note sits at the form's foot, off screen on a long page, so
-       failures toast — they must be seen. Successes do not: a toast per
-       debounced save is noise, and the quiet inline "Saved." plus the form
-       keeping its state is confirmation enough. Only the bare "…" typing
-       marker stays off the inline note path entirely. */
+       outcomes toast — they must be seen. Failures always toast. Successes
+       toast only when the save was explicit (button click or Enter): a toast
+       per debounced auto-save is noise, but the save button needs to confirm
+       itself because the page does not reload. The bare "…" typing marker
+       stays off the toast path entirely. */
     if (bad && typeof window.toast === "function") {
       window.toast(text, "error");
+    } else if (toastOk && typeof window.toast === "function") {
+      window.toast(text, "ok");
     }
   }
 
-  async function save(form) {
+  async function save(form, explicit) {
     if (form.dataset.busy) {
-      form.dataset.again = "1";
+      form.dataset.again = explicit ? "1" : form.dataset.again;
       return;
     }
     form.dataset.busy = "1";
@@ -63,7 +63,7 @@
         redirect: "follow",
       });
       if (!r.ok) throw new Error("HTTP " + r.status);
-      note(form, "Saved.");
+      note(form, "Saved.", false, explicit);
       /* A form may mirror its value into the page — the scene title does, so the heading
          follows the field instead of waiting for a reload. */
       const mirror = form.dataset.mirror;
@@ -78,31 +78,32 @@
     } finally {
       delete form.dataset.busy;
       if (form.dataset.again) {
+        const again = form.dataset.again === "1";
         delete form.dataset.again;
-        save(form);
+        save(form, again);
       }
     }
   }
 
   for (const form of forms) {
     let timer = 0;
-    const flush = () => {
+    const flush = (explicit) => {
       clearTimeout(timer);
       timer = 0;
-      save(form);
+      save(form, explicit);
     };
 
     form.addEventListener("input", () => {
       dirty.add(form);
       note(form, "…");
       clearTimeout(timer);
-      timer = setTimeout(flush, DELAY);
+      timer = setTimeout(() => flush(false), DELAY);
     });
 
     /* A control with no second state to type into saves as soon as it is chosen; the debounce
        would only add a wait to something that is already finished. */
     form.addEventListener("change", (e) => {
-      if (e.target.matches('input[type="radio"], input[type="checkbox"], select')) flush();
+      if (e.target.matches('input[type="radio"], input[type="checkbox"], select')) flush(false);
     });
 
     /* A submit button with its own `formaction` (e.g. the settings page's "Test text" button)
@@ -114,7 +115,7 @@
         return;
       }
       e.preventDefault();
-      flush();
+      flush(true);
     });
 
     /* Enter in a text field is the same intent as the button beside it, without the reload the
@@ -126,7 +127,7 @@
           return;
         }
         e.preventDefault();
-        flush();
+        flush(true);
       }
     });
   }
