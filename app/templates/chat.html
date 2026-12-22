@@ -308,7 +308,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
           </div>
 
           {% if msgs %}
-          <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin the cast rail to the screen" aria-label="Pin cast to the screen">👥 Pin cast to screen</button>
+          <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin the cast rail to the screen" aria-label="Pin cast to screen">👥 Pin cast to screen</button>
           {% endif %}
           <details class="pov-custom"{% if custom %} open{% endif %}>
             <summary{% if custom %} class="on"{% endif %}>Custom…</summary>
@@ -335,6 +335,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 
 <aside class="drawer" id="drawer" aria-label="Scene settings">
   <div class="drawer-head">
+    <button type="button" class="ghost drawer-collapse" id="drawer-collapse" aria-label="Collapse settings panel" title="Collapse settings">‹</button>
     <h2>Scene settings</h2>
     <button type="button" class="ghost close" id="drawer-close" aria-label="Close settings">✕</button>
   </div>
@@ -925,6 +926,7 @@ function setDrawer(open) {
 }
 drawerBtn.addEventListener("click", () => setDrawer(!drawer.classList.contains("open")));
 document.getElementById("drawer-close").addEventListener("click", () => setDrawer(false));
+document.getElementById("drawer-collapse").addEventListener("click", () => setDrawer(false));
 
 const arrow = document.getElementById("send-arrow");
 const menu = document.getElementById("send-menu");
