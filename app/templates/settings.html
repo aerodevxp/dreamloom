@@ -190,5 +190,19 @@ document.addEventListener("change", (e) => {
   input.value = pick.value;
   input.focus();
 });
+/* The server renders save/reset/probe outcomes at the top of the page, but a
+   full-post save means the user's viewport is at the Save button at the
+   bottom. Anything the server has to say is announced as a toast, so it is
+   heard where the user actually is. */
+document.addEventListener("DOMContentLoaded", () => {
+  if (typeof window.toast !== "function") return;
+  const bad = document.querySelector("p.error");
+  if (bad) { window.toast(bad.textContent, "error"); return; }
+  const probe = document.querySelector("p.error + .ok, p.ok");
+  const failed = document.querySelector("p.error");
+  for (const el of document.querySelectorAll("p.ok, p.error")) {
+    window.toast(el.textContent, el.classList.contains("error") ? "error" : "ok");
+  }
+});
 </script>
 {% endblock %}

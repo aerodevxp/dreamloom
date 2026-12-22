@@ -33,7 +33,17 @@
     }
     el.textContent = text;
     el.classList.toggle("bad", !!bad);
-  }
+    /* The inline note sits at the form's foot, which on a long page is off
+       screen — the toast carries the same message to wherever the user is
+       looking. Only outcomes toast; the bare "…" typing marker does not. */
+    /* The inline note sits at the form's foot, off screen on a long page, so
+       failures toast — they must be seen. Successes do not: a toast per
+       debounced save is noise, and the quiet inline "Saved." plus the form
+       keeping its state is confirmation enough. Only the bare "…" typing
+       marker stays off the inline note path entirely. */
+    if (bad && typeof window.toast === "function") {
+      window.toast(text, "error");
+    }
 
   async function save(form) {
     if (form.dataset.busy) {

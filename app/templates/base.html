@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="--font-scale: {{ font_scale() }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="https://fonts.bunny.net/css?family=atkinson-hyperlegible:400,400i,700,700i|lexend:400,500,600&display=swap">
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="{% block bodyclass %}{% endblock %}" style="--font-scale: {{ font_scale }}">
+<body class="{% block bodyclass %}{% endblock %}">
 <nav>
   <a href="/" class="brand">Dreamloom</a>
   <div class="navlinks">
@@ -38,5 +38,7 @@
 </main>
 <footer>build {{ build }}</footer>
 <script src="/static/autosave.js" defer></script>
+<script src="{{ url_for('static', path='toast.js') }}" defer></script>
+<script src="{{ url_for('static', path='toast.js') }}" defer></script>
 </body>
 </html>
