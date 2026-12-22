@@ -1478,7 +1478,7 @@ tr:last-child td { border-bottom: none; }
 
 /* ---------- roleplay surface ---------- */
 
-body.rp { padding-bottom: 11rem; overflow-x: hidden; }
+body.rp { padding-bottom: var(--dock-h, 11rem); overflow-x: hidden; }
 body.rp nav { position: sticky; top: 0; z-index: 60; }
 body.rp footer { display: none; }
 body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 3.1rem); }
