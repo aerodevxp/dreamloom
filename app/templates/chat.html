@@ -307,7 +307,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
             </form>
           </div>
 
-          {% if msgs %}
+          {% if messages %}
           <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin the cast rail to the screen" aria-label="Pin cast to screen">👥 Pin cast to screen</button>
           {% endif %}
           <details class="pov-custom"{% if custom %} open{% endif %}>
@@ -339,7 +339,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     <h2>Scene settings</h2>
   </div>
 
-  {% if msgs %}
+  {% if messages %}
   <section class="drawer-block">
     <h3>Pinned cast</h3>
     <p class="muted tiny">The floating rail of character faces over the transcript.</p>
@@ -1158,8 +1158,8 @@ if (jobState === "error") {
      Faces double as navigation (tap to jump to a character's latest beat),
      the rail keeps itself in step with the transcript as the cast changes,
      and a face glows briefly whenever its character speaks. #}
-{% set pin_cast = scene.cast_list if scene is defined else [] %}
-{% if msgs %}
+{% set pin_cast = cast %}
+{% if messages %}
 <aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
   {% for who in pin_cast %}
   {% set _c = colors.get(who|lower) if colors is defined else none %}
