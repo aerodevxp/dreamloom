@@ -314,6 +314,9 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
               <label>Play as<input name="player" value="{{ scene.player }}" placeholder="A name" autocomplete="off"></label>
               <button>Start playing</button>
             </form>
+            {% if scene.cast_list %}
+            <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin cast to the screen" aria-label="Pin cast to the screen">👥 Pin cast</button>
+            {% endif %}
           </details>
         </div>
       </div>
@@ -1143,4 +1146,148 @@ if (jobState === "error") {
 }
 </script>
 {% endif %}
+{# Pinned cast: rail of present characters, toggled from the Who-you-are menu, for immersion.
+     Faces double as navigation (tap to jump to a character's latest beat),
+     the rail keeps itself in step with the transcript as the cast changes,
+     and a face glows briefly whenever its character speaks. #}
+{% set pin_cast = scene.cast_list if scene is defined else [] %}
+{% if pin_cast %}
+<aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
+  {% for who in pin_cast %}
+  {% set _c = colors.get(who|lower) if colors is defined else none %}
+  <button type="button" class="cast-pin-face"{% if _c %} style="--who: {{ _c }}"{% endif %} title="{{ who }}" aria-label="{{ who }}">
+    <img class="avatar" src="/avatars/{{ world.id }}?name={{ who|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+  </button>
+  {% endfor %}
+</aside>
+<script>
+(function castPinInit() {
+  const rail = document.getElementById('cast-pin');
+  const fab = document.getElementById('cast-pin-fab');
+  if (!rail || !fab) return;
+  const KEY = 'cast-pinned';
+  const norm = (s) => (s || '').trim().toLowerCase();
+  const set = (on) => {
+    rail.hidden = !on;
+    fab.setAttribute('aria-pressed', String(on));
+    fab.classList.toggle('on', on);
+    try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}
+  };
+  let want = false;
+  try { want = localStorage.getItem(KEY) === '1'; } catch (e) {}
+  set(want);
+  fab.addEventListener('click', () => set(rail.hidden));
+
+  /* The page's own world id, or one lifted from any avatar already on screen. */
+  const worldId = window.WORLD_ID ||
+    ((document.querySelector('img.avatar') || {}).src || '').match(/\/avatars\/(\d+)/)?.[1] || '';
+
+  const nameFromAvatar = (av) => {
+    const m = /name=([^&'\")]+)/.exec(av || '');
+    if (!m) return '';
+    try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { return m[1]; }
+  };
+
+  /* Who is present right now, in order of first appearance: the cast strips
+     name everyone on a message, and beats carry their owner in --avatar. */
+  const present = () => {
+    const seen = [];
+    const add = (n) => { n = norm(n); if (n && seen.indexOf(n) < 0) seen.push(n); };
+    document.querySelectorAll('.msg-cast .who').forEach((el) => add(el.textContent));
+    document.querySelectorAll('.beat').forEach((b) => {
+      add(nameFromAvatar(b.style.getPropertyValue('--avatar')) ||
+          (b.querySelector('.beat-head .who') || {}).textContent || '');
+    });
+    return seen;
+  };
+
+  const colorFor = (name) => {
+    const face = Array.prototype.find.call(
+      document.querySelectorAll('.msg-cast .cast-face'),
+      (f) => norm((f.querySelector('.who') || {}).textContent) === norm(name));
+    return face ? face.style.getPropertyValue('--who') : '';
+  };
+
+  /* Tap a face: land on that character's latest beat and light it up. */
+  const jump = (name) => {
+    const target = norm(name);
+    let hit = null;
+    document.querySelectorAll('.beat').forEach((b) => {
+      const av = norm(nameFromAvatar(b.style.getPropertyValue('--avatar')));
+      const who = b.querySelector('.beat-head .who');
+      if (av === target || (who && norm(who.textContent) === target)) hit = b;
+    });
+    if (!hit) return;
+    hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const card = hit.closest('.msg') || hit;
+    card.classList.remove('cast-jump');
+    void card.offsetWidth; /* restart the flash if the same beat is retapped */
+    card.classList.add('cast-jump');
+  };
+
+  const faceFor = (name, color) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cast-pin-face';
+    b.title = name;
+    b.setAttribute('aria-label', name);
+    if (color) b.style.setProperty('--who', color);
+    const img = document.createElement('img');
+    img.className = 'avatar';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.src = '/avatars/' + worldId + '?name=' + encodeURIComponent(name);
+    img.addEventListener('error', () => img.remove());
+    b.appendChild(img);
+    b.addEventListener('click', () => jump(name));
+    return b;
+  };
+
+  /* Keep the rail in step with the transcript: add faces for anyone who has
+     appeared, drop faces for anyone who has left, refresh tints. Debounced,
+     because streaming lands nodes in bursts. */
+  const sync = () => {
+    const have = new Map();
+    rail.querySelectorAll('.cast-pin-face').forEach((f) => have.set(norm(f.title), f));
+    present().forEach((n) => {
+      const f = have.get(n);
+      if (f) {
+        have.delete(n);
+        const c = colorFor(n);
+        if (c) f.style.setProperty('--who', c);
+        f.onclick = () => jump(n);
+      } else {
+        rail.appendChild(faceFor(n, colorFor(n)));
+      }
+    });
+    have.forEach((f) => f.remove());
+  };
+
+  /* Speak indicator: when a new beat lands, its owner's face glows for a
+     moment, so whoever is talking stays visible even scrolled away. */
+  const announce = () => {
+    const beats = document.querySelectorAll('.beat');
+    if (!beats.length) return;
+    const last = beats[beats.length - 1];
+    const name = norm(nameFromAvatar(last.style.getPropertyValue('--avatar')) ||
+      (last.querySelector('.beat-head .who') || {}).textContent || '');
+    if (!name) return;
+    const face = Array.prototype.find.call(
+      rail.querySelectorAll('.cast-pin-face'), (f) => norm(f.title) === name);
+    if (!face) return;
+    face.classList.remove('speaking');
+    void face.offsetWidth; /* restart the glow on a rapid second turn */
+    face.classList.add('speaking');
+    clearTimeout(face._spokeT);
+    face._spokeT = setTimeout(() => face.classList.remove('speaking'), 2200);
+  };
+
+  sync();
+  let t = 0;
+  new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => { sync(); announce(); }, 150); })
+    .observe(document.body, { childList: true, subtree: true });
+})();
+</script>
+{% endif %}
+
 {% endblock %}

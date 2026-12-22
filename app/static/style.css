@@ -1,3 +1,14 @@
+/* Font scale: the server writes --font-scale inline on <html>. This is both the
+   fallback and the consuming rule - every rem-based size below resolves against
+   the root font-size, so one variable scales the whole UI. */
+:root { --font-scale: 1; }
+html { font-size: calc(16px * var(--font-scale)); }
+
+/* The font-scale slider on the settings page, with its percentage readout. */
+.slider-row { display: flex; align-items: center; gap: 0.75rem; }
+.slider-row input { flex: 1; }
+.slider-row output { min-width: 3.5em; text-align: right; font-variant-numeric: tabular-nums; }
+
 :root {
   --bg: #07040f;
   --panel: rgba(30, 21, 52, 0.52);
@@ -1106,10 +1117,10 @@ body.sheet-open { overflow: hidden; }
 }
 
 .msg.user {
-  background: linear-gradient(135deg, rgba(90, 62, 158, 0.42), rgba(46, 32, 84, 0.42));
-  border-color: rgba(183, 156, 248, 0.26);
+  background: linear-gradient(135deg, rgba(64, 42, 122, 0.8), rgba(30, 20, 60, 0.8));
+  border-color: rgba(183, 156, 248, 0.35);
 }
-.msg.assistant { background: rgba(24, 17, 42, 0.55); }
+.msg.assistant { background: rgba(13, 9, 24, 0.88); }
 .msg-tools {
   display: flex;
   flex-wrap: wrap;
@@ -2549,4 +2560,213 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
     transition-duration: 0.001ms !important;
   }
   .world-card:hover, .world-card:focus-within, button:hover, a.button:hover { transform: none; }
+}
+
+/* Toast host. Fixed bottom-center — where a phone puts its notifications —
+   above everything, pointer-events only on the toasts themselves so the
+   empty host never blocks the page. */
+.toast-host {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: max(1rem, env(safe-area-inset-bottom, 1rem));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  pointer-events: none;
+  z-index: 1000;
+}
+.toast {
+  pointer-events: auto;
+  max-width: min(28rem, 90vw);
+  padding: 0.55rem 0.9rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  animation: toast-in var(--motion-slow) var(--ease-out);
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.toast-out {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity var(--motion-base) var(--ease-out),
+              transform var(--motion-base) var(--ease-out);
+}
+.toast-ok {
+  background: #2e7d32;
+  color: #fff;
+}
+.toast-error {
+  background: #b3261e;
+  color: #fff;
+}
+
+/* Cross-document view transitions: page navigations morph instead of hard
+   cutting, which is most of what makes a multi-page app feel like one app.
+   Supported in Chromium; every other browser ignores the rule and gets the
+   instant swap it always had, which is a fine fallback. */
+@view-transition {
+  navigation: auto;
+}
+/* Keep the header steady across navigations so the nav reads as chrome,
+   not as part of the page that is changing. */
+header {
+  view-transition-name: app-header;
+}
+main {
+  view-transition-name: app-main;
+}
+
+/* ===== Touch & motion layer — the app-like feel ===== */
+:root {
+  --motion-fast: 0.12s;
+  --motion-base: 0.22s;
+  --motion-slow: 0.4s;
+}
+button, a, .card, .world-card, summary, [role="button"], .msg, .beat {
+  -webkit-tap-highlight-color: transparent;
+}
+button, .button, a.card, .world-card, summary, [role="button"] {
+  transition:
+    scale var(--motion-base) var(--ease-out),
+    filter var(--motion-base) var(--ease-out),
+    translate var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    transform var(--motion-base) var(--ease-out),
+    background var(--motion-base) ease,
+    color var(--motion-base) ease;
+}
+button:active:not(:disabled), .button:active, a.card:active, .world-card:active,
+summary:active, [role="button"]:active {
+  scale: 0.97;
+  transition-duration: 60ms;
+}
+button:active:not(:disabled) { filter: brightness(0.88); }
+nav a:active { scale: 0.96; }
+@supports not (view-transition-name: none) {
+  main { animation: screen-in var(--motion-base) var(--ease-out) both; }
+}
+@keyframes screen-in { from { opacity: 0; translate: 0 10px; } }
+main .card, main .list li {
+  animation: card-in var(--motion-slow) var(--ease-out) both;
+  animation-delay: calc(min(var(--stagger-i, 0), 8) * 40ms);
+}
+@keyframes card-in { from { opacity: 0; translate: 0 14px; } }
+main .card:nth-child(2), main .list li:nth-child(2) { --stagger-i: 1; }
+main .card:nth-child(3), main .list li:nth-child(3) { --stagger-i: 2; }
+main .card:nth-child(n+4), main .list li:nth-child(n+4) { --stagger-i: 3; }
+body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
+@media (hover: none) {
+  a.card:hover, .world-card:hover { translate: none; transform: none; }
+}
+
+
+/* The drawer close: a control first, a glyph second. A visible ring and a
+   full-size tap target so the way out of the side menu reads at a glance. */
+.drawer-head .close {
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 1.05rem;
+  transition: border-color var(--motion-base) var(--ease-out),
+              background var(--motion-base) var(--ease-out),
+              scale var(--motion-base) var(--ease-out);
+}
+.drawer-head .close:hover,
+.drawer-head .close:focus-visible {
+  border-color: var(--accent);
+  background: rgba(183, 156, 248, 0.14);
+  color: #f4ecff;
+}
+
+/* ---------- pinned cast rail ---------- */
+.cast-pin {
+  position: fixed;
+  right: max(0.6rem, env(safe-area-inset-right, 0.6rem));
+  top: 50%;
+  translate: 0 -50%;
+  z-index: 50;
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.5rem 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(6, 3, 12, 0.45);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: cast-pin-in var(--motion-base, 0.22s) var(--ease-out, ease) both;
+}
+@keyframes cast-pin-in { from { opacity: 0; translate: 0.6rem -50%; } }
+.cast-pin[hidden] { display: none; }
+.cast-pin-face {
+  width: 2.9rem;
+  height: 2.9rem;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--who, var(--accent));
+  background: rgba(6, 3, 12, 0.6);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--who, var(--accent)) 35%, transparent);
+  overflow: hidden;
+  cursor: pointer;
+  transition: scale var(--motion-base, 0.22s) var(--ease-out, ease), box-shadow var(--motion-base, 0.22s) var(--ease-out, ease);
+}
+.cast-pin-face:hover { scale: 1.12; box-shadow: 0 0 18px var(--who, var(--accent)); }
+.cast-pin-face .avatar { width: 100%; height: 100%; border: none; object-position: 50% 18%; }
+.cast-pin-fab {
+  position: fixed;
+  right: 0.9rem;
+  bottom: 7.5rem;
+  z-index: 50;
+  width: 2.6rem;
+  height: 2.6rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(6, 3, 12, 0.55);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--muted);
+  font-size: 1.05rem;
+  cursor: pointer;
+  transition: border-color var(--motion-base, 0.22s) var(--ease-out, ease), color var(--motion-base, 0.22s) var(--ease-out, ease), background var(--motion-base, 0.22s) ease;
+}
+.cast-pin-fab:hover { border-color: var(--line-strong); color: var(--text); }
+.cast-pin-fab.on { border-color: var(--accent); color: var(--accent); background: rgba(183, 156, 248, 0.14); }
+.cast-pin-inline { position: static; bottom: auto; inset-inline-end: auto; width: auto; height: auto; border-radius: .5rem; padding: .3rem .65rem; font-size: .9rem; z-index: auto; margin-top: .45rem; }
+.cast-pin-inline[aria-pressed="true"] { border-color: var(--accent); }
+@media (max-width: 560px) {
+  .cast-pin { gap: 0.4rem; padding: 0.4rem 0.3rem; max-height: min(60vh, 24rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  .cast-pin::-webkit-scrollbar { display: none; }
+  .cast-pin-face { width: 2.3rem; height: 2.3rem; }
+}
+
+/* The beat a pinned face jumps to flashes so the eye lands with it. */
+.msg.cast-jump {
+  animation: cast-jump 1.2s var(--ease-out, ease) 1;
+}
+@keyframes cast-jump {
+  0%, 100% { border-color: var(--line); }
+  20%, 60% { border-color: var(--accent); box-shadow: 0 0 26px var(--glow); }
+}
+
+/* Speak indicator: a pinned face glows and swells the moment its
+   character speaks, then settles back onto its ring glow. */
+.cast-pin-face.speaking {
+  animation: cast-speaking 2.2s var(--ease-out, ease) 1;
+}
+@keyframes cast-speaking {
+  0% { scale: 1; }
+  12% { scale: 1.18; box-shadow: 0 0 24px var(--who, var(--accent)); }
+  25% { scale: 1.08; }
+  70% { box-shadow: 0 0 16px var(--who, var(--accent)); }
+  100% { scale: 1; box-shadow: 0 0 12px color-mix(in srgb, var(--who, var(--accent)) 35%, transparent); }
 }
