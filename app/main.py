@@ -2213,6 +2213,7 @@ async def update_entity(
     world_id: int,
     entity_id: int,
     kind: str = Form("npc"),
+    name: str = Form(""),
     keywords: str = Form(""),
     importance: str = Form("normal"),
     color: str = Form(""),
@@ -2227,7 +2228,7 @@ async def update_entity(
         world_or_404(conn, world_id)
         entity = entity_or_404(conn, world_id, entity_id)
         old_name = (entity["name"] or "").strip()
-        new_name = (values.get("name") or "").strip()
+        new_name = name.strip()
         db.update_entity(
             conn,
             entity_id,
@@ -2236,6 +2237,7 @@ async def update_entity(
             color=resolve_color(conn, world_id, color, auto_color),
             importance=importance,
             font=font,
+            name=name,
         )
         if old_name and new_name and old_name.casefold() != new_name.casefold():
             touched = speech.rewrite_name(conn, world_id, old_name, new_name)

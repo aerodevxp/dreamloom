@@ -1015,12 +1015,17 @@ def add_entities(conn, world_id, entries):
     return ids
 
 
-def update_entity(conn, entity_id, values, keywords, color=None, importance=None, font=None):
+def update_entity(conn, entity_id, values, keywords, color=None, importance=None, font=None,
+                  name=None):
     """Rewrite an entity against the *current* kind's columns.
 
     `values` may carry a `kind`; when it does, the row is relabelled and rewritten against the
     new kind instead. A column the new kind does not have is left in place rather than
     blanked, so switching kinds is not a quiet delete.
+
+    `name` is the entity's title. It lives in a column of its own, outside the kind-specific
+    fields, so it is updated separately when provided — without it, a rename typed into the
+    form would never reach the database.
     """
     values = dict(values or {})
     current = entity(conn, entity_id) or {}
@@ -1028,6 +1033,9 @@ def update_entity(conn, entity_id, values, keywords, color=None, importance=None
     table = fields.keys(kind)
     assignments = ["kind = ?", "keywords = ?"] + [f"{key} = ?" for key in table]
     params = [kind, keywords] + [str(values.get(key) or "").strip() for key in table]
+    if name is not None and name.strip():
+        assignments.append("name = ?")
+        params.append(name.strip())
     if color is not None:
         assignments.append("color = ?")
         params.append(color)
