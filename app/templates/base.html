@@ -3,6 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+/* Guard against "ViewTransition opt-in disabled" errors when the app is served
+   over plain HTTP on a non-localhost address. The View Transitions API requires
+   a secure context, so any call to document.startViewTransition() — or a
+   navigation triggered by @view-transition { navigation: auto } — rejects with
+   InvalidStateError. This patch runs before any other script so it can replace
+   the API with a no-op shim in insecure contexts and swallow any stray
+   rejections that slip through. */
+(function () {
+  if (typeof document === "undefined") return;
+  if ("startViewTransition" in document && !window.isSecureContext) {
+    document.startViewTransition = function (callback) {
+      try { if (typeof callback === "function") callback(); } catch (e) {}
+      return {
+        finished: Promise.resolve(),
+        ready: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: function () {},
+        types: new Set()
+      };
+    };
+  }
+  addEventListener("unhandledrejection", function (e) {
+    var r = e.reason;
+    if (r && r.message && /ViewTransition/i.test(r.message)) {
+      e.preventDefault();
+    }
+  });
+})();
+</script>
 <title>{% block title %}Dreamloom{% endblock %}</title>
 {# Sits above the stylesheet on purpose: a page that has to switch off the browser's scroll
    restoration must do it before the browser starts restoring, and that is earlier than any

@@ -1,3 +1,10 @@
+/* Explicitly opt out of navigation-based View Transitions. This overrides any
+   stray @view-transition { navigation: auto; } rule that would trigger the
+   "ViewTransition opt-in disabled" error in insecure (non-HTTPS) contexts. */
+@view-transition {
+  navigation: none;
+}
+
 /* Font scale: the server writes --font-scale inline on <html>. This is both the
    fallback and the consuming rule - every rem-based size below resolves against
    the root font-size, so one variable scales the whole UI. */
@@ -2247,9 +2254,7 @@ summary:active, [role="button"]:active {
 }
 button:active:not(:disabled) { filter: brightness(0.88); }
 nav a:active { scale: 0.96; }
-@supports not (view-transition-name: none) {
-  main { animation: screen-in var(--motion-base) var(--ease-out) both; }
-}
+main { animation: screen-in var(--motion-base) var(--ease-out) both; }
 @keyframes screen-in { from { opacity: 0; translate: 0 10px; } }
 main .card, main .list li {
   animation: card-in var(--motion-slow) var(--ease-out) both;
