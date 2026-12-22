@@ -337,7 +337,6 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   <div class="drawer-head">
     <button type="button" class="ghost drawer-collapse" id="drawer-collapse" aria-label="Collapse settings panel" title="Collapse settings">‹</button>
     <h2>Scene settings</h2>
-    <button type="button" class="ghost close" id="drawer-close" aria-label="Close settings">✕</button>
   </div>
 
   {% if msgs %}
@@ -925,7 +924,6 @@ function setDrawer(open) {
   drawerBtn.setAttribute("aria-expanded", String(open));
 }
 drawerBtn.addEventListener("click", () => setDrawer(!drawer.classList.contains("open")));
-document.getElementById("drawer-close").addEventListener("click", () => setDrawer(false));
 document.getElementById("drawer-collapse").addEventListener("click", () => setDrawer(false));
 
 const arrow = document.getElementById("send-arrow");
