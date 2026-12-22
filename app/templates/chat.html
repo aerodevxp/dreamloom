@@ -12,6 +12,71 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 {% endblock %}
 {% block bodyclass %}rp{% endblock %}
 {% block body %}
+<style>
+/* Pinned cast banner: a full-width strip of character portraits across the top of the scene.
+   Each face fills an equal slice, the name sits over the bottom of the image, and the face
+   that is speaking gets a ring in its own colour. The banner lives in the document flow —
+   it pushes the transcript down rather than floating over it — so it reads as part of the
+   page and scrolls away naturally. */
+.cast-pin {
+  display: flex;
+  gap: 3px;
+  height: 33vh;
+  min-height: 180px;
+  max-height: 50vh;
+  width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  margin: 0 0 1rem;
+  background: rgba(6, 3, 12, 0.45);
+  border: 1px solid var(--line);
+}
+.cast-pin[hidden] { display: none !important; }
+.cast-pin-face {
+  flex: 1 1 0;
+  position: relative;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  overflow: hidden;
+  min-width: 0;
+  display: block;
+  transition: box-shadow 0.25s ease;
+}
+.cast-pin-face img.avatar {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: filter 0.25s ease;
+}
+.cast-pin-face::after {
+  content: attr(title);
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 1.6rem 0.5rem 0.45rem;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+.cast-pin-face.speaking {
+  box-shadow: inset 0 0 0 3px var(--who, var(--accent));
+}
+.cast-pin-face.speaking img.avatar {
+  filter: brightness(1.08);
+}
+.cast-pin-face:hover img.avatar {
+  filter: brightness(1.05);
+}
+</style>
+
 <div class="scene-bar">
   <details class="scene-fold" id="scene-fold" open>
     <summary title="Collapse or expand the scene header">
@@ -89,6 +154,21 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     <button class="link" title="Dismiss — stop telling the model about the switch" aria-label="Dismiss the voice-switch note">✕</button>
   </form>
 </p>
+
+{# Pinned cast banner: a strip of character portraits across the top of the scene, toggled
+   from the Who-you-are menu. Faces double as navigation (tap to jump to a character's latest
+   beat), the banner keeps itself in step with the transcript as the cast changes, and a face
+   glows briefly whenever its character speaks. #}
+{% if messages %}
+<aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
+  {% for who in cast %}
+  {% set _c = colors.get(who|lower) if colors is defined else none %}
+  <button type="button" class="cast-pin-face"{% if _c %} style="--who: {{ _c }}"{% endif %} title="{{ who }}" aria-label="{{ who }}">
+    <img class="avatar" src="/avatars/{{ world.id }}?name={{ who|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+  </button>
+  {% endfor %}
+</aside>
+{% endif %}
 
 <section class="stage" data-wash="{{ wash }}">
   {% if scene.intro %}<p class="scene-intro">{{ scene.intro }}</p>{% endif %}
@@ -308,7 +388,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
           </div>
 
           {% if messages %}
-          <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin the cast rail to the screen" aria-label="Pin cast to screen">👥 Pin cast to screen</button>
+          <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin the cast banner to the top of the scene" aria-label="Pin cast to top of scene">👥 Pin cast to top</button>
           {% endif %}
           <details class="pov-custom"{% if custom %} open{% endif %}>
             <summary{% if custom %} class="on"{% endif %}>Custom…</summary>
@@ -342,7 +422,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   {% if messages %}
   <section class="drawer-block">
     <h3>Pinned cast</h3>
-    <p class="muted tiny">The floating rail of character faces over the transcript.</p>
+    <p class="muted tiny">The banner of character portraits across the top of the scene.</p>
     <button type="button" class="ghost" id="cast-pin-close">Close pinned cast</button>
   </section>
   {% endif %}
@@ -744,12 +824,12 @@ watchStage();
    height stops being a constant the moment the box can grow. It is measured into `--dock-h`,
    which `body.rp`'s padding-bottom reads, so the gap under the transcript is the dock and
    nothing else. The old flat 11rem was a guess at a bar about 5rem tall, and the guess, not
-   the bar, decided the gap: on a phone the leftover was a visible band of nothing between the
-   last message and the box.
+   the bar, decided the gap: on a phone the leftover was a visible band of nothing between
+   the last message and the box.
 
    Growth is capped at a share of the viewport rather than at a pixel figure, because the
-   useful ceiling is how much of the screen a draft may take — a fixed number is cramped on a
-   phone and pointless on a desktop. Past the cap the box scrolls instead. */
+   useful ceiling is how much of the screen a draft may take — a fixed number is cramped on
+   a phone and pointless on a desktop. Past the cap the box scrolls instead. */
 const composerBox = document.querySelector(".composer textarea");
 const dock = document.querySelector(".dock");
 
@@ -964,9 +1044,9 @@ const live = document.getElementById("live");
 
 /* No streaming. The turn is held as a "Generating…" placeholder and the whole reply appears
    in one piece when it is done: `finish()` below fetches the finished page and swaps the
-   transcript in, so the reader never watches a half-written paragraph grow and never sees the
-   beats of a line that is still being decided. The stream is still opened, because `done` and
-   `error` are the two things it is needed for; only its `segments` events go unpainted.
+   transcript in, so the reader never watches a half-written paragraph grow and never sees
+   the beats of a line that is still being decided. The stream is still opened, because `done`
+   and `error` are the two things it is needed for; only its `segments` events go unpainted.
 
    The target is still resolved, because a failed turn leaves whatever half-arrived on screen
    and a pending regenerate has to know which message to clean up after. */
@@ -1154,20 +1234,8 @@ if (jobState === "error") {
 }
 </script>
 {% endif %}
-{# Pinned cast: rail of present characters, toggled from the Who-you-are menu, for immersion.
-     Faces double as navigation (tap to jump to a character's latest beat),
-     the rail keeps itself in step with the transcript as the cast changes,
-     and a face glows briefly whenever its character speaks. #}
-{% set pin_cast = cast %}
+
 {% if messages %}
-<aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
-  {% for who in pin_cast %}
-  {% set _c = colors.get(who|lower) if colors is defined else none %}
-  <button type="button" class="cast-pin-face"{% if _c %} style="--who: {{ _c }}"{% endif %} title="{{ who }}" aria-label="{{ who }}">
-    <img class="avatar" src="/avatars/{{ world.id }}?name={{ who|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
-  </button>
-  {% endfor %}
-</aside>
 <script>
 (function castPinInit() {
   const rail = document.getElementById('cast-pin');
@@ -1254,7 +1322,7 @@ if (jobState === "error") {
     return b;
   };
 
-  /* Keep the rail in step with the transcript: add faces for anyone who has
+  /* Keep the banner in step with the transcript: add faces for anyone who has
      appeared, drop faces for anyone who has left, refresh tints. Debounced,
      because streaming lands nodes in bursts. */
   const sync = () => {
