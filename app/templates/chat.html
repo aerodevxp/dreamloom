@@ -63,7 +63,7 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + 30vh); }
   {% for who in cast %}
   {% set _c = colors.get(who|lower) if colors is defined else none %}
   <button type="button" class="cast-pin-face"{% if _c %} style="--who: {{ _c }}"{% endif %} title="{{ who }}" aria-label="{{ who }}">
-    <img class="avatar" src="/avatars/{{ world.id }}?name={{ who|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+    <img class="avatar" src="/avatars/{{ world.id }}?name={{ who|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.closest('.cast-pin-face').remove()">
   </button>
   {% endfor %}
 </aside>
@@ -1241,6 +1241,11 @@ if (jobState === "error") {
      buttons (outline only) and triggered the MutationObserver in a loop. */
   const worldId = WORLD_ID;
 
+  /* Names whose avatar URL has 404'd. Once a name is in here, sync() skips it on every
+     rebuild, so a missing avatar is not re-fetched and re-removed in a loop. The set
+     is case-insensitive (names are lowercased on insert and lookup). */
+  const failed = new Set();
+
   /* The cast from the last message that has a cast line. */
   const lastCast = () => {
     const msgs = document.querySelectorAll('.msg');
@@ -1277,19 +1282,27 @@ if (jobState === "error") {
     img.loading = 'lazy';
     img.decoding = 'async';
     img.src = '/avatars/' + worldId + '?name=' + encodeURIComponent(name);
-    img.addEventListener('error', () => img.remove());
+    /* On error, remove the whole button (not just the img) and mark the name as failed
+       so sync() does not recreate it on the next rebuild. Without the failed set, each
+       rebuild would re-create the button, the img would 404 again, the button would be
+       removed, the MutationObserver would fire, and sync() would run again — a loop. */
+    img.addEventListener('error', () => {
+      failed.add(name.toLowerCase());
+      b.remove();
+    });
     b.appendChild(img);
     return b;
   };
 
-  /* Rebuild the panel with the last message's cast. The `syncing` flag stops the
-     MutationObserver from re-triggering sync() while sync() itself is modifying the
-     rail — those self-caused mutations were what made the panel flicker. */
+  /* Rebuild the panel with the last message's cast, skipping any name whose avatar
+     has already failed. The `syncing` flag stops the MutationObserver from re-triggering
+     sync() while sync() itself is modifying the rail. */
   let syncing = false;
   const sync = () => {
     syncing = true;
     rail.replaceChildren();
     for (const name of lastCast()) {
+      if (failed.has(name.toLowerCase())) continue;
       rail.appendChild(faceFor(name, colorFor(name)));
     }
     syncing = false;
