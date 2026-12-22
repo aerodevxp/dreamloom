@@ -1875,7 +1875,7 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   justify-content: space-between;
   gap: 0.5rem;
   margin: 0 -1.1rem 0.15rem;
-  padding: 1rem 1.1rem 0.85rem;
+  padding: 1rem 4rem 0.85rem;
   background: linear-gradient(180deg, rgba(18, 12, 30, 0.99) 70%, rgba(18, 12, 30, 0.82));
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(10px);
@@ -1888,32 +1888,41 @@ body.rp main { max-width: 820px; padding: 0 1rem 1rem; min-height: calc(100vh - 
   font-size: 1.05rem;
   letter-spacing: 0.03em;
   flex: 1;
+  text-align: center;
 }
-/* The collapse arrow: a left-pointing chevron at the top-left of the drawer header.
-   It sits next to the title and slides the drawer shut, mirroring the gear that opens it.
-   Styled as a compact round button so it reads as a control, not as decoration. */
+/* The collapse arrow: a left-pointing chevron fixed at the top-left corner of the
+   drawer, mirroring the close button at the top-right. Fixed positioning lifts it
+   above the nav header (z-index 71 > nav's 60) so it is never hidden by the app bar,
+   matching the approach already used by #drawer-close. */
 .drawer-collapse {
-  flex: none;
+  position: fixed;
+  top: 0.75rem;
+  right: calc(min(25rem, 92vw) - 3.75rem);
+  z-index: 71;
+  width: 3rem;
+  height: 3rem;
+  min-width: 3rem;
+  min-height: 3rem;
   display: grid;
   place-items: center;
-  width: 2.4rem;
-  height: 2.4rem;
   padding: 0;
-  border-radius: 999px;
-  font-size: 1.4rem;
+  border-radius: 50%;
+  font-size: 1.25rem;
   line-height: 1;
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--line);
-  box-shadow: none;
+  color: var(--text);
+  background: rgba(20, 14, 34, 0.9);
+  border: 1px solid var(--line-strong);
   cursor: pointer;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
   transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
 }
 .drawer-collapse:hover,
 .drawer-collapse:focus-visible {
   border-color: var(--accent);
   color: var(--accent);
-  background: rgba(183, 156, 248, 0.14);
+  background: rgba(183, 156, 248, 0.18);
 }
 .drawer-head .close {
   flex: none;
