@@ -44,6 +44,7 @@
     if (bad && typeof window.toast === "function") {
       window.toast(text, "error");
     }
+  }
 
   async function save(form) {
     if (form.dataset.busy) {
