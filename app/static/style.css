@@ -137,6 +137,8 @@ nav {
   letter-spacing: 0.14em;
   text-shadow: 0 0 18px var(--glow);
 }
+.brand-version { font-size: 0.72rem; font-weight: 500; color: var(--muted); margin-inline-start: 0.45rem; letter-spacing: 0.04em; }
+
 main { max-width: 900px; margin: 0 auto; padding: 1.4rem 1.2rem; }
 footer {
   max-width: 900px;

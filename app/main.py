@@ -170,6 +170,7 @@ async def lifespan(app):
 
 app = FastAPI(title="Dreamloom", lifespan=lifespan)
 templates = Jinja2Templates(directory=str(BASE / "templates"), auto_reload=True)
+templates.env.globals["APP_VERSION"] = __import__("app").APP_VERSION
 templates.env.globals["font_scale"] = settings.font_scale
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 templates.env.filters["kind"] = db.normalize_kind
