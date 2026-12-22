@@ -1,0 +1,402 @@
+
+- A **world** holds name, description, tone, rules, source text, an optional
+  raw-prompt override, a thumb, a preset assignment, and extras. It owns
+  entities and world-level relations.
+- A **timeline** is an arc inside a world. It can branch from another
+  timeline or from a scene (`branch_timeline`, `branch_timeline_from_scene`).
+  It has its own preset assignment, extras, thumb, and state fields that the
+  latest scene writes through.
+- A **scene** is a single chat. It carries: `title`, `summary`, `brief`,
+  `mode` (`narrator`/`character`), `player`, `player_from` (the pending
+  voice-switch note), `reply_paragraphs`, `when_at`, `opened_at`, `time`,
+  `location`, `agenda`, `agenda_ai`, `state_at`, `preset_id`, `thumb`,
+  `thumb_prompt`, `intro`.
+- A **message** is one turn. `role` is `user` or `assistant`. `speaker` is
+  the played character's name for user messages in character mode; empty
+  means narration. The `speaker` column is frozen on the row at write time
+  — switching voice later does not rewrite past turns.
+
+**Entities** have a `kind` from `db.KINDS`:
+`["location", "faction", "npc", "item", "lore", "rule"]`. Only `npc` appears
+in the scene cast picker and has a `look` field read by thumbnails. Each
+kind has its own field set defined in `app/fields.py` `FIELD_SPEC`. The
+union of all kind-specific columns is `fields.ALL_KEYS`, which becomes the
+entity table's columns.
+
+**Relations** are parent/child edges between NPCs with a `kind` from
+`db.RELATION_KINDS` (`parent`, `adoptive`, `step`, `guardian`, `foster`,
+`spouse`, `partner`, `friend`, `rival`, `enemy`, `ally`, `mentor`,
+`apprentice`, `other`) and optional `notes`. They exist at world scope
+(`timeline_id IS NULL`) or timeline scope; timeline scope overrides world
+scope for the same pair. `db.relations_with_names()` returns the merged
+list. `db.build_family_tree()` turns the flat list into a nested tree.
+
+**Presets** are ordered system-prompt sections. A preset can be assigned at
+world, timeline, or scene scope via `presets.assign()`. Resolution walks
+scene → timeline → world → app default → built-in (`presets.BUILTIN`).
+Extras are additional appended blocks at any scope; `effective_extras()`
+returns the chain outermost-first.
+
+## Request lifecycle (a chat turn)
+
+1. User POSTs to `/worlds/{w}/timelines/{t}/scenes/{s}/message` with
+   `content` and `action` (`send` or `add`).
+2. `post_message` stores the user message (with `speaker` = scene's player
+   in character mode) and either redirects (action `add`) or calls
+   `resume_chat()`.
+3. `resume_chat` → `start_chat` inserts a `job` row of kind `chat` and
+   spawns `run_chat` via `spawn()`.
+4. `run_chat` (in `app/main.py`):
+   - Loads world, timeline, scene, scenes, cast, cast_rows, ranked
+     entities, relations, preset, sections, extras, history, and
+     `turns_since_state`.
+   - Calls `prompt.assemble(...)` to build the LLM message list.
+   - Inserts an empty `assistant` message row and records its id on the
+     job via `db.set_job_message`.
+   - If `prompt.needs_staging(scene, history, cast)` is true, runs
+     `llm.stage_beat` first, normalises it, and rewrites the last user
+     turn to drop the direction note and add the staging note.
+   - Streams the reply via `llm.generate_stream`, buffering pieces through
+     a `keep` callback. The stream is wrapped in `_race()` which polls the
+     `_cancel` dict between chunks.
+   - Runs `repair_speakers()` which calls `llm.retag` for up to
+     `llm.retag_passes()` passes to fix missing cast lines.
+   - Merges staged + reply via `merge_staged`, normalises with
+     `speech.normalize_reply`, stores the final text in the message row.
+   - Finishes the job and spawns `summarize_if_due`.
+5. The client polls `/jobs/{id}/stream` (SSE) for `done`/`error`; on
+   `done` it fetches the fresh page and swaps the `.stage` subtree in
+   place (see `chat.html`). There is no token-by-token painting of the
+   reply — the whole transcript is replaced at once.
+
+Cancellation: `POST .../cancel` adds the job id to the `_cancel` dict.
+`_race()` in `app/main.py` polls that dict between chunks and cancels the
+underlying task. The worker keeps whatever prose arrived (`partial` lambda).
+`db.cancel_job` only stamps `cancelled` if the row is still `running`, so a
+job that finished between the click and the flag is not overwritten.
+
+## Background jobs
+
+All background work is tracked in the `job` table with `kind`, `status`
+(`running`, `done`, `error`, `cancelled`), `done`/`total` progress counters,
+a JSON `payload` for results or parameters, and `message_id`/`scene_id`/
+`entity_id`/`timeline_id` links.
+
+| Kind       | Runner                          | Purpose                                        |
+|------------|---------------------------------|------------------------------------------------|
+| `text`     | `run_job`                       | Extract entries from plain source text         |
+| `card`     | `run_job`                       | Extract entries from imported character cards  |
+| `cleanup`  | `run_cleanup`                   | Post-import dedup sweep on the rows just written |
+| `crunch`   | `run_proposal`                  | Model-assisted merge proposals for crunch page |
+| `relations`| `run_relation_proposal`         | Model proposes family relationships from cast  |
+| `split`    | `run_split`                     | Model splits an entity's prose into typed fields |
+| `scene`    | `run_scene`                     | Plan and open a new scene                       |
+| `chat`     | `run_chat`                      | Generate an assistant reply                    |
+| `thumb`    | `run_thumb`                     | Generate a thumbnail/avatar image              |
+
+Jobs are spawned via `spawn(coro)` which uses
+`asyncio.run_coroutine_threadsafe` against the loop captured in `lifespan`.
+The `job` table is the source of truth — the client polls
+`/jobs/{id}/status` and `/jobs/{id}/stream`. On startup, `init_db` marks any
+`running` jobs as `error` ("Interrupted by a restart.") and prunes old rows
+(`JOB_DAYS = 2`, `DRAFT_DAYS = 14` for text/card drafts).
+
+## Prompt assembly
+
+`app/prompt.py` `assemble()` builds the message list sent to the LLM. The
+order is deliberate: the preset is the contract and is never trimmed, the
+world's entries come next because they outrank old chatter, then the scene
+directives, the cast, the relations, the tags. History gets whatever is
+left, newest first — but never less than `HISTORY_FLOOR` (30%) of the
+budget.
+
+Components, in order:
+- Resolved preset sections (or `presets.BUILTIN`), rendered with
+  world/scene tokens via `prompt.render`.
+- World extras, timeline extras, scene extras (outermost first).
+- Point-of-view directive (`MODE_DIRECTIVES`), with `{who}` interpolated.
+- Voice-switch note (`switch_directive`) while `scene.player_from` is set.
+- Length, timeframe, clock, brief, agenda, state-cadence directives.
+- Cast block (`cast_block`): each NPC's `look`, `personality`, `voice`.
+- Relations block (`relations_block`): the family tree as canon text.
+- Speaker/cast-line directive (`speaker_directive`).
+- Sleep directive, style directive.
+- Story blocks: summaries and timeframes of earlier and later scenes.
+- Ranked entries (`entries_block`): `always` entries go in whole and are
+  never dropped; the rest compete for the budget and are truncated hard.
+- Fitted history (`fit_history`): the transcript, trimmed to a budget,
+  with same-role beats folded together.
+- A recap of the current scene's summary if history was trimmed.
+
+`refresh()` re-reads the numeric settings (`CONTEXT_MESSAGES`,
+`SCENE_SUMMARY_CHARS`, `CONTEXT_BUDGET_CHARS`, `HISTORY_BUDGET_CHARS`).
+
+`needs_staging()` detects guide-mode turns that name a cast member but
+carry no quotes — a direction rather than dialogue — and `stage_beat` is
+called to write the beat out first so the reply call picks up from a beat
+that is actually on the page.
+
+## Speech parsing and beats
+
+`app/speech.py` parses assistant replies (and user messages) into
+**beats**. A beat is one of:
+
+- A **cast line** `[cast: Name, Name2]` — who is in this reply. Only ever
+  the first thing in the message; `take_cast` strips it off.
+- A **character beat** `[char:Name] ...` — speech/action by that character.
+- A **guide beat** `[guide] ...` — narration/description. The legacy
+  spelling `[narrator]` is still read.
+- A **state beat** `[set_state] ...` (or any tag in `STATE_TAGS`) — machine
+  output, kept whole and never split on quotes.
+- An **asleep beat** `[asleep:Name] ...` — attributed like a char beat.
+
+`parse_message()` returns a list of segments with `speaker`, `name`, `side`,
+`parts` (quoted/action/plain, with `html` flag for sanitised markup), and
+the `cast` list from the first segment.
+
+HTML is sanitised by `speech._Clean` (an `HTMLParser` subclass) against an
+allowlist (`speech.ALLOWED`) with style props filtered against
+`speech.STYLE_PROPS`. Markdown `*italic*` / `**bold**` / `***bold-italic***`
+are converted to tags in `speech._inline` before sanitising. Quotes inside
+tags are masked out (`_mask_tags`) so a `style="..."` attribute is not
+mistaken for speech.
+
+`side_for(name)` decides which corner a bubble arrives from — deterministic
+per name (a hand-rolled hash, since `hash()` is salted per process), so the
+same character always speaks from the same side across beats and reloads.
+
+`normalize_reply()` makes the cast line explicit before a reply is stored,
+deriving one from the prose if the model forgot it. `rename_speaker()` /
+`retire_speaker()` / `rewrite_name()` / `retire_name()` rewrite beats
+across all of a world's messages when an entity is renamed or deleted.
+
+The beat/segment shape is consumed by both the server templates
+(`chat.html`) and the client `chat.html` script's `beat()` function — keep
+them in sync.
+
+## Frontend conventions
+
+- **No framework.** Pages are server-rendered. JS is small, per-page
+  modules in `app/static/`. `base.html` includes `autosave.js` and
+  `toast.js` on every page.
+- **Auto-save:** forms with `data-autosave` POST in the background on a
+  debounce; the server answers 303 back to the same page so nothing
+  re-renders. See `app/static/autosave.js`. A `pagehide` flush uses a
+  `keepalive` fetch (not `sendBeacon`, which cannot answer Basic Auth's
+  401 challenge).
+- **Toasts:** `window.toast(message, kind)` from `app/static/toast.js`.
+- **Streaming chat:** `chat.html` uses `EventSource` on
+  `/jobs/{id}/stream` only for `done`/`error`; the reply itself is swapped
+  in by fetching the finished page and replacing the `.stage` element.
+  `finish()` adds `replayed` to the fresh stage so already-animated beats
+  do not re-animate, and only the newly-landed message keeps its entrance.
+- **Polling:** job progress pages (`progress.html`, `cleanup.html`,
+  `thumb_wait.html`, `scene_draft.html`, `split.html`, `crunch.html`,
+  `relations.html`) poll `/jobs/{id}/status` and reload on completion.
+- **bfcache:** pages that poll handle `pageshow` with `e.persisted` to
+  resume after a back/forward navigation.
+- **CSS variables:** `--font-scale` is set on `<html>` from
+  `settings.font_scale()`. `--who` carries a character's colour, `--font`
+  their font stack, `--avatar` their face URL (used as a ghost wash behind
+  the beat). `--dock-h` is the dock height, measured into `body.rp`'s
+  padding-bottom.
+- **No external CDNs except fonts.** Web fonts come from Bunny Fonts. No
+  third-party JS.
+- **Scroll restoration:** `chat.html` sets
+  `history.scrollRestoration = "manual"` in the head (before the browser
+  could act) and drives the scroll itself, because a restored position
+  is always mid-transcript and wrong for a scene arrived at from the bottom.
+
+## Database
+
+- SQLite, single file at `db.DB_PATH` (env `DB_PATH`, default
+  `data/worlds.db`; boot-time only).
+- `db.connect()` returns a connection with `row_factory = sqlite3.Row`,
+  `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 15000`. `db.session()`
+  is a context manager that handles transaction commit/rollback.
+- `db.init_db()` runs on lifespan startup. Migrations are incremental:
+  `_ensure_column` adds columns when missing; `_migrate_legacy` handles
+  the pre-timeline shape; `_rebuild_message` drops the dead
+  `timeline_id` column from `message`. `repair_titles` fixes broken
+  `repr()` strings stored in older timeline titles.
+- `db.rows()` / `db.one()` are helpers over cursors returning dicts.
+- Colours are stored as `rgb(r, g, b)` strings; `db.next_color()` picks
+  the next free palette shade for a world; `db.color_for()` resolves a
+  name to its row's colour, assigning one if needed.
+- Fonts are stored as a key from `db.FONT_STACKS`; `db.normalize_font()`
+  rejects anything not in the map.
+
+## Settings
+
+`app/settings.py` reads from a `setting` table that overrides environment
+variables that override built-in defaults (`SPEC`). `llm.refresh()` and
+`prompt.refresh()` reload cached values after a save. The settings page
+(`settings.html`) has a "Fetch models" button that hits
+`/settings/models?base=...&key=...&target=text|image` which proxies
+`llm.list_models()`.
+
+Secrets are masked on the way out (`MASK = "••••••••"`) and only
+rewritten when they actually change. A blank value means "not overridden"
+— `value()` falls through to the environment and then to the default.
+
+Key settings (see `app/llm.py` `refresh()` and `app/prompt.py` `refresh()`
+for the full list): `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`,
+`IMAGE_BASE_URL`, `IMAGE_MODEL`, `IMAGE_SIZE`, `APP_USER`, `APP_PASSWORD`,
+`FONT_SCALE`, `MAX_TOOL_ROUNDS`, `LLM_RETRIES`, `LLM_RETRY_BACKOFF`,
+`LLM_RETRY_BACKOFF_CAP`, `CONTEXT_MESSAGES`, `SCENE_SUMMARY_CHARS`,
+`SUMMARY_EVERY_MESSAGES`, `IMPORT_CHUNK_CHARS`, `IMPORT_MAX_CHUNKS`.
+
+`RETAG_PASSES` is read by `llm.retag_passes()` (default 1, clamped 0–5)
+and is not in the settings spec — it is a hidden knob.
+
+## LLM client
+
+`app/llm.py` talks to an OpenAI-compatible `/chat/completions` endpoint.
+Key points:
+
+- `generate_stream` opens a streaming request with `tools` and
+  `tool_choice: "auto"`, accumulates tool calls across chunks, and
+  resolves them via the `lookup` (world search) and `state` (scene state
+  write) callbacks. `MAX_ROUNDS` caps retrieval loops per turn.
+- `generate` is the non-streaming variant used by extraction, scene
+  planning, etc.
+- Retries: `_post` and `_stream_round` retry on `RETRY_STATUS`
+  (`408, 409, 425, 429, 500, 502, 503, 504`) and transport errors, with
+  exponential backoff (`BACKOFF`, capped at `BACKOFF_CAP`). `Retry-After`
+  from the server wins over the backoff when present.
+- `_log_llm` dumps the full request/response of every LLM call to the
+  server log under `=== LLM <label> ===` markers — useful for debugging
+  prompt issues.
+- `imagine` calls `/images/generations` and decodes either a direct
+  image response, a `b64_json` field, or a `url` field (following it).
+- `draft_image_prompt` builds a one-paragraph image prompt, with two
+  briefs depending on whether the player typed anything. A short typed
+  brief is capped at `TIGHT_PROMPT_WORDS` via `_tighten`.
+- `stage_beat` writes one beat of a guide's instruction before the reply
+  call, so the reply picks up from a beat that is on the page.
+- `retag` sends a finished reply back for a missing cast line, and
+  nothing else — no prose rewrite, just the header.
+- `plan_scene` invents the parts of a new scene that were left blank,
+  inside the parts the player typed.
+- `propose_merges`, `propose_relations`, `split_entity` are forced tool
+  calls with a plain-JSON fallback for servers without tool support.
+
+## Imports
+
+`POST /worlds/import` accepts:
+- Up to 20 files (`.txt`, `.json`, `.png` character cards) via multipart
+  (`MAX_CARDS = 20`, `MAX_IMPORT_BYTES = 24 MB`).
+- Pasted text/JSON via the `text` field.
+
+`cards.looks_like_card()` detects character cards (PNG magic or leading
+`{`). `cards.load()` extracts the card from PNG `tEXt`/`zTXt`/`iTXt`
+chunks or parses JSON. `cards.build_world()` maps a card onto world fields
+(description → `look`, personality → `personality`, raw block → `content`
+as notes) and produces `seed_entries`. Multiple cards merge into one
+world via `_merge()`.
+
+Extraction is chunked (`llm.plan_chunks`, `llm.chunk_text`, `llm.extract`)
+and runs as a `text` or `card` job. The draft is reviewable at
+`/worlds/{w}/import/draft/{job_id}` and committed via
+`POST /worlds/{w}/import/commit`, which also queues a `cleanup` job and a
+`relations` proposal job. `db.mark_committed` flags the job so the draft
+page can warn on a second commit.
+
+## Crunch (deduplication)
+
+`app/crunch.py` finds duplicate entities two ways:
+1. **Mechanical** (`groups`): name forms (`Raph` vs `Raphael` vs
+   `Raph (Raphael)`), aliases, cross-kind near-identical bodies. Uses
+   `SequenceMatcher` ratios against `NAME_FLOOR`, `CONTENT_FLOOR`,
+   `CROSS_FLOOR`, `ALIAS_BODY` thresholds.
+2. **Model-assisted** (`hydrate`): `POST /worlds/{w}/crunch/ask` runs a
+   `crunch` job that sends the catalogue to the LLM and gets back groups
+   of same-subject entries.
+
+`crunch.apply()` merges a group into a survivor, folding the other names
+into keywords. The crunch page lets the user pick the survivor per group
+and choose "longest" (keep survivor text) or "union" (append unique
+sentences) mode. `crunch.sweep()` is the no-asking version run after an
+import.
+
+`crunch.dead()` finds entries with no body, bodies that only restate the
+name, or single-character names.
+
+## Relations / family tree
+
+`/worlds/{w}/relations` and `/worlds/{w}/timelines/{t}/relations` render a
+drag-and-drop canvas (`relations.js`, `relations.html`). Cards are
+positioned absolutely; SVG paths draw connections. Dragging a card's ⊕
+handle onto another opens a modal to create a relation. Positions are
+saved to a `relation_position` table (unique per world/timeline/entity).
+`db.build_family_tree()` builds a nested tree from the flat relation list.
+
+`POST .../relations/generate` runs a `relations` job that asks the LLM to
+propose relationships from the cast's descriptions. Only NPCs can be in
+relations; the routes reject non-NPCs with `error=non_npc`.
+
+## Thumbnails and avatars
+
+`app/thumbs.py` stores images on disk under `THUMB_DIR` (beside the
+database, so they survive a rebuild). Filenames are random hex + extension
+sniffed from magic bytes (PNG/JPEG/GIF/WebP). `thumbs.store()` validates
+(`MAX_BYTES = 8 MB`) and writes; `thumbs.drop()` deletes; `thumbs.sniff()`
+returns the extension and MIME type.
+
+Thumbnails exist for worlds, timelines, scenes, and entities (as avatars).
+Each has upload, generate, and remove routes. Generation runs a `thumb`
+job that calls `llm.draft_image_prompt` then `llm.imagine`. The prompt is
+drafted from the target's title/look and the world's cast. The world's own
+thumb is passed as a style reference where the endpoint takes one.
+
+`thumbs.suggest()` builds a first-pass prompt from typed fields, never
+from prose — order is most specific first (location, summary, title),
+then the world description and tone, then the cast's `look` lines.
+
+## Authentication
+
+HTTP Basic Auth via the `BasicAuth` middleware in `app/main.py`. Single
+user/password from settings (`APP_USER`, `APP_PASSWORD`). `logout` bumps a
+realm serial (`_realm_serial`) so the browser drops cached credentials and
+re-challenges; a second logout within `LOGOUT_WINDOW` (60s) is a no-op
+that redirects to `/`. Static files and `/thumbs/` bypass auth;
+everything else requires it. `/avatars/` is authenticated (thumbs carry
+world names and scene titles).
+
+## Conventions for editing this codebase
+
+- **Server-rendered.** Add a route in `app/main.py`, a template in
+  `app/templates/`, and only add JS in `app/static/` if interactivity is
+  needed. Do not introduce a JS framework or a build step.
+- **Database access** goes through `db.session()` and the helpers in
+  `app/db.py`. Add new tables/columns with an `_ensure_column` or
+  migration in `db.py` so existing databases upgrade in place. Never
+  `from .db import KINDS` in `app/fields.py` — `db` imports `fields`
+  first, so that would land on a half-built module.
+- **Background work** is a `job` row plus a `run_*` coroutine spawned via
+  `spawn()`. Poll the job status from the client; do not hold a request
+  open for the work. Use `_race()` if the work should be cancellable.
+- **Prompt changes** belong in `app/prompt.py` (assembly) or in preset
+  sections (content). Do not hardcode prompt text in routes.
+- **Reply parsing** belongs in `app/speech.py`. The beat/segment shape
+  is consumed by both the server templates and the client `chat.html`
+  script — keep them in sync.
+- **Templates** use `{% extends "base.html" %}`. Common partials:
+  `_thumb.html`, `_avatar.html`, `_timelines_panel.html`. Filters:
+  `|kind`, `|mode`, `|speech`. Globals: `APP_VERSION`, `font_scale`,
+  `build`.
+- **No external dependencies** beyond `fastapi`/`starlette`/`jinja2`/
+  `python-multipart`/`itsdangerous`/`httpx` and the stdlib. Do not add a
+  client-side CDN or npm package.
+- **Tests** are not present in the repo. Verify changes by inspection
+  and by running the app against a local LLM endpoint.
+
+## When asked to edit files
+
+- Return the **entire** file content in a fenced block, with the path on
+  the first line and the fence on the second and last lines.
+- Never elide content with `...` or "rest of code" comments.
+- If a file is read-only (summarised, not added to the chat), ask before
+  editing it.
+- If a request is ambiguous, ask a clarifying question before changing
+  code.
