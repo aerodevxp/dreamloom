@@ -13,69 +13,61 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 {% block bodyclass %}rp{% endblock %}
 {% block body %}
 <style>
-/* Pinned cast banner: a full-width strip of character portraits across the top of the scene.
-   Each face fills an equal slice, the name sits over the bottom of the image, and the face
-   that is speaking gets a ring in its own colour. The banner lives in the document flow —
-   it pushes the transcript down rather than floating over it — so it reads as part of the
-   page and scrolls away naturally. */
+/* Pinned cast: a square div below the nav header, taking 30% of the viewport
+   height. It sticks there while the transcript scrolls. Square avatars of the
+   characters present in the last message are shown inside it. */
 .cast-pin {
+  position: sticky;
+  top: 3.1rem;
+  z-index: 44;
   display: flex;
-  gap: 3px;
-  height: 33vh;
-  min-height: 180px;
-  max-height: 50vh;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  justify-content: center;
+  height: 30vh;
   width: 100%;
-  border-radius: 14px;
+  padding: 0.4rem;
+  background: rgba(6, 3, 12, 0.6);
+  border-bottom: 1px solid var(--line);
   overflow: hidden;
-  margin: 0 0 1rem;
-  background: rgba(6, 3, 12, 0.45);
-  border: 1px solid var(--line);
 }
 .cast-pin[hidden] { display: none !important; }
 .cast-pin-face {
-  flex: 1 1 0;
-  position: relative;
+  height: calc(30vh - 0.8rem);
+  aspect-ratio: 1;
+  flex: 0 0 auto;
   border: none;
   background: none;
   padding: 0;
   cursor: pointer;
   overflow: hidden;
-  min-width: 0;
-  display: block;
-  transition: box-shadow 0.25s ease;
+  border-radius: 12px;
 }
 .cast-pin-face img.avatar {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: filter 0.25s ease;
-}
-.cast-pin-face::after {
-  content: attr(title);
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  padding: 1.6rem 0.5rem 0.45rem;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
-  color: #fff;
-  font-size: 0.85rem;
-  font-weight: 600;
-  text-align: center;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
-  pointer-events: none;
-}
-.cast-pin-face.speaking {
-  box-shadow: inset 0 0 0 3px var(--who, var(--accent));
-}
-.cast-pin-face.speaking img.avatar {
-  filter: brightness(1.08);
 }
 .cast-pin-face:hover img.avatar {
-  filter: brightness(1.05);
+  filter: brightness(1.1);
 }
+/* When the cast-pin is visible, push the scene-bar's sticky position down so it
+   stacks below the panel instead of overlapping it. */
+body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + 30vh); }
 </style>
+
+{% if messages %}
+<aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
+  {% for who in cast %}
+  {% set _c = colors.get(who|lower) if colors is defined else none %}
+  <button type="button" class="cast-pin-face"{% if _c %} style="--who: {{ _c }}"{% endif %} title="{{ who }}" aria-label="{{ who }}">
+    <img class="avatar" src="/avatars/{{ world.id }}?name={{ who|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+  </button>
+  {% endfor %}
+</aside>
+{% endif %}
 
 <div class="scene-bar">
   <details class="scene-fold" id="scene-fold" open>
@@ -154,21 +146,6 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     <button class="link" title="Dismiss — stop telling the model about the switch" aria-label="Dismiss the voice-switch note">✕</button>
   </form>
 </p>
-
-{# Pinned cast banner: a strip of character portraits across the top of the scene, toggled
-   from the Who-you-are menu. Faces double as navigation (tap to jump to a character's latest
-   beat), the banner keeps itself in step with the transcript as the cast changes, and a face
-   glows briefly whenever its character speaks. #}
-{% if messages %}
-<aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
-  {% for who in cast %}
-  {% set _c = colors.get(who|lower) if colors is defined else none %}
-  <button type="button" class="cast-pin-face"{% if _c %} style="--who: {{ _c }}"{% endif %} title="{{ who }}" aria-label="{{ who }}">
-    <img class="avatar" src="/avatars/{{ world.id }}?name={{ who|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
-  </button>
-  {% endfor %}
-</aside>
-{% endif %}
 
 <section class="stage" data-wash="{{ wash }}">
   {% if scene.intro %}<p class="scene-intro">{{ scene.intro }}</p>{% endif %}
@@ -828,8 +805,8 @@ watchStage();
    the last message and the box.
 
    Growth is capped at a share of the viewport rather than at a pixel figure, because the
-   useful ceiling is how much of the screen a draft may take — a fixed number is cramped on
-   a phone and pointless on a desktop. Past the cap the box scrolls instead. */
+   useful ceiling is how much of the screen a draft may take — a fixed number is cramped on a
+   phone and pointless on a desktop. Past the cap the box scrolls instead. */
 const composerBox = document.querySelector(".composer textarea");
 const dock = document.querySelector(".dock");
 
@@ -1242,8 +1219,8 @@ if (jobState === "error") {
   const fab = document.getElementById('cast-pin-fab');
   const closer = document.getElementById('cast-pin-close');
   if (!rail || !fab) return;
+
   const KEY = 'cast-pinned';
-  const norm = (s) => (s || '').trim().toLowerCase();
   const set = (on) => {
     rail.hidden = !on;
     fab.setAttribute('aria-pressed', String(on));
@@ -1257,51 +1234,30 @@ if (jobState === "error") {
   fab.addEventListener('click', () => set(rail.hidden));
   if (closer) closer.addEventListener('click', () => set(!rail.hidden));
 
-  /* The page's own world id, or one lifted from any avatar already on screen. */
-  const worldId = window.WORLD_ID ||
-    ((document.querySelector('img.avatar') || {}).src || '').match(/\/avatars\/(\d+)/)?.[1] || '';
+  const worldId = window.WORLD_ID || '';
 
-  const nameFromAvatar = (av) => {
-    const m = /name=([^&'\")]+)/.exec(av || '');
-    if (!m) return '';
-    try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { return m[1]; }
-  };
-
-  /* Who is present right now, in order of first appearance: the cast strips
-     name everyone on a message, and beats carry their owner in --avatar. */
-  const present = () => {
-    const seen = [];
-    const add = (n) => { n = norm(n); if (n && seen.indexOf(n) < 0) seen.push(n); };
-    document.querySelectorAll('.msg-cast .who').forEach((el) => add(el.textContent));
-    document.querySelectorAll('.beat').forEach((b) => {
-      add(nameFromAvatar(b.style.getPropertyValue('--avatar')) ||
-          (b.querySelector('.beat-head .who') || {}).textContent || '');
-    });
-    return seen;
+  /* The cast from the last message that has a cast line. */
+  const lastCast = () => {
+    const msgs = document.querySelectorAll('.msg');
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const cast = msgs[i].querySelector('.msg-cast');
+      if (cast) {
+        return Array.from(cast.querySelectorAll('.cast-face .who'))
+          .map(el => el.textContent.trim());
+      }
+    }
+    return [];
   };
 
   const colorFor = (name) => {
-    const face = Array.prototype.find.call(
-      document.querySelectorAll('.msg-cast .cast-face'),
-      (f) => norm((f.querySelector('.who') || {}).textContent) === norm(name));
-    return face ? face.style.getPropertyValue('--who') : '';
-  };
-
-  /* Tap a face: land on that character's latest beat and light it up. */
-  const jump = (name) => {
-    const target = norm(name);
-    let hit = null;
-    document.querySelectorAll('.beat').forEach((b) => {
-      const av = norm(nameFromAvatar(b.style.getPropertyValue('--avatar')));
-      const who = b.querySelector('.beat-head .who');
-      if (av === target || (who && norm(who.textContent) === target)) hit = b;
-    });
-    if (!hit) return;
-    hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    const card = hit.closest('.msg') || hit;
-    card.classList.remove('cast-jump');
-    void card.offsetWidth; /* restart the flash if the same beat is retapped */
-    card.classList.add('cast-jump');
+    const lower = name.toLowerCase();
+    for (const f of document.querySelectorAll('.msg-cast .cast-face')) {
+      const who = f.querySelector('.who');
+      if (who && who.textContent.trim().toLowerCase() === lower) {
+        return f.style.getPropertyValue('--who');
+      }
+    }
+    return '';
   };
 
   const faceFor = (name, color) => {
@@ -1318,53 +1274,23 @@ if (jobState === "error") {
     img.src = '/avatars/' + worldId + '?name=' + encodeURIComponent(name);
     img.addEventListener('error', () => img.remove());
     b.appendChild(img);
-    b.addEventListener('click', () => jump(name));
     return b;
   };
 
-  /* Keep the banner in step with the transcript: add faces for anyone who has
-     appeared, drop faces for anyone who has left, refresh tints. Debounced,
-     because streaming lands nodes in bursts. */
+  /* Rebuild the panel with the last message's cast. */
   const sync = () => {
-    const have = new Map();
-    rail.querySelectorAll('.cast-pin-face').forEach((f) => have.set(norm(f.title), f));
-    present().forEach((n) => {
-      const f = have.get(n);
-      if (f) {
-        have.delete(n);
-        const c = colorFor(n);
-        if (c) f.style.setProperty('--who', c);
-        f.onclick = () => jump(n);
-      } else {
-        rail.appendChild(faceFor(n, colorFor(n)));
-      }
-    });
-    have.forEach((f) => f.remove());
-  };
-
-  /* Speak indicator: when a new beat lands, its owner's face glows for a
-     moment, so whoever is talking stays visible even scrolled away. */
-  const announce = () => {
-    const beats = document.querySelectorAll('.beat');
-    if (!beats.length) return;
-    const last = beats[beats.length - 1];
-    const name = norm(nameFromAvatar(last.style.getPropertyValue('--avatar')) ||
-      (last.querySelector('.beat-head .who') || {}).textContent || '');
-    if (!name) return;
-    const face = Array.prototype.find.call(
-      rail.querySelectorAll('.cast-pin-face'), (f) => norm(f.title) === name);
-    if (!face) return;
-    face.classList.remove('speaking');
-    void face.offsetWidth; /* restart the glow on a rapid second turn */
-    face.classList.add('speaking');
-    clearTimeout(face._spokeT);
-    face._spokeT = setTimeout(() => face.classList.remove('speaking'), 2200);
+    rail.replaceChildren();
+    for (const name of lastCast()) {
+      rail.appendChild(faceFor(name, colorFor(name)));
+    }
   };
 
   sync();
   let t = 0;
-  new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => { sync(); announce(); }, 150); })
-    .observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(() => {
+    clearTimeout(t);
+    t = setTimeout(sync, 150);
+  }).observe(document.body, { childList: true, subtree: true });
 })();
 </script>
 {% endif %}

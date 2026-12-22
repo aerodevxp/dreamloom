@@ -2274,53 +2274,9 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
   a.card:hover, .world-card:hover { translate: none; transform: none; }
 }
 
-/* ---------- pinned cast rail ---------- */
-/* z-index 65 lifts this overlay above the sticky nav header (z-index 60) so the
-   rail is never clipped or hidden behind the app bar, wherever it sits on screen. */
-.cast-pin {
-  position: fixed;
-  right: max(0.6rem, env(safe-area-inset-right, 0.6rem));
-  top: 50%;
-  translate: 0 -50%;
-  z-index: 65;
-  display: grid;
-  grid-template-columns: max-content;
-  justify-items: center;
-  gap: 0.55rem;
-  padding: 0.5rem 0.35rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: rgba(6, 3, 12, 0.45);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  animation: cast-pin-in var(--motion-base, 0.22s) var(--ease-out, ease) both;
-}
-@keyframes cast-pin-in { from { opacity: 0; translate: 0.6rem -50%; } }
-.cast-pin[hidden] { display: none; }
-/* Pinned avatar faces are fixed visual elements, not prose, so they use px
-   units instead of rem. This prevents the font-scale slider (which adjusts
-   the root em) from shrinking the faces to unreadable sizes — e.g. at
-   font-scale 0.8 a 2.9rem face collapses to ~37px. 46px preserves the
-   intended desktop size (2.9rem @ 16px = 46.4px) on every viewport. */
-.cast-pin-face {
-  width: 46px;
-  height: 46px;
-  min-width: 46px;
-  min-height: 46px;
-  aspect-ratio: 1;
-  padding: 0;
-  border-radius: 50%;
-  border: 2px solid var(--who, var(--accent));
-  background: rgba(6, 3, 12, 0.6);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--who, var(--accent)) 35%, transparent);
-  overflow: hidden;
-  cursor: pointer;
-  transition: scale var(--motion-base, 0.22s) var(--ease-out, ease), box-shadow var(--motion-base, 0.22s) var(--ease-out, ease);
-}
-.cast-pin-face:hover { scale: 1.12; box-shadow: 0 0 18px var(--who, var(--accent)); }
-.cast-pin-face .avatar { width: 100%; height: 100%; border: none; object-position: 50% 18%; object-fit: cover; }
-/* z-index 65 lifts the floating toggle button above the sticky nav header (z-index 60)
-   and the dock (z-index 55), so it is always reachable. */
+/* ---------- pinned cast toggle ---------- */
+/* The cast-pin panel itself is styled inline in chat.html. Only the toggle
+   button and the jump animation live here. */
 .cast-pin-fab {
   position: fixed;
   right: 0.9rem;
@@ -2345,10 +2301,6 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
 .cast-pin-fab.on { border-color: var(--accent); color: var(--accent); background: rgba(183, 156, 248, 0.14); }
 .cast-pin-inline { position: static; bottom: auto; inset-inline-end: auto; width: 100%; height: auto; border-radius: .5rem; padding: .45rem .65rem; font-size: .9rem; z-index: auto; margin-top: .45rem; justify-content: center; }
 .cast-pin-inline[aria-pressed="true"] { border-color: var(--accent); }
-@media (max-width: 560px) {
-  .cast-pin { gap: 0.4rem; padding: 0.4rem 0.3rem; max-height: min(60vh, 24rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
-  .cast-pin::-webkit-scrollbar { display: none; }
-}
 
 .msg.cast-jump {
   animation: cast-jump 1.2s var(--ease-out, ease) 1;
@@ -2356,15 +2308,4 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
 @keyframes cast-jump {
   0%, 100% { border-color: var(--line); }
   20%, 60% { border-color: var(--accent); box-shadow: 0 0 26px var(--glow); }
-}
-
-.cast-pin-face.speaking {
-  animation: cast-speaking 2.2s var(--ease-out, ease) 1;
-}
-@keyframes cast-speaking {
-  0% { scale: 1; }
-  12% { scale: 1.18; box-shadow: 0 0 24px var(--who, var(--accent)); }
-  25% { scale: 1.08; }
-  70% { box-shadow: 0 0 16px var(--who, var(--accent)); }
-  100% { scale: 1; box-shadow: 0 0 12px color-mix(in srgb, var(--who, var(--accent)) 35%, transparent); }
 }
