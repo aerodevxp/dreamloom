@@ -23,6 +23,20 @@
     if (close) close.focus();
   }
 
+  /* Ensure the sheet always has a close button, whether the content came from the
+     placeholder or from the server. The click handler at the bottom of this module
+     already listens for [data-sheet-close], so the button just needs to exist. */
+  function ensureClose() {
+    if (sheet.querySelector("[data-sheet-close]")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "sheet-close";
+    btn.dataset.sheetClose = "";
+    btn.setAttribute("aria-label", "Close");
+    btn.textContent = "✕";
+    sheet.append(btn);
+  }
+
   function show() {
     clearTimeout(hideTimer);
     if (isOpen()) return;
@@ -55,6 +69,7 @@
     sheet.innerHTML =
       '<div class="sheet-head"><h2 id="sheet-title">Opening…</h2></div>' +
       '<div class="sheet-body"><div class="bar"><div class="bar-fill pulse"></div></div></div>';
+    ensureClose();
   }
 
   async function load(id, href, push) {
@@ -68,6 +83,7 @@
       const html = await r.text();
       if (mine !== token) return;
       sheet.innerHTML = html;
+      ensureClose();
       focusFirst();
     } catch (err) {
       if (mine !== token) return;

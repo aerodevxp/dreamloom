@@ -835,6 +835,37 @@ body.sheet-open { overflow: hidden; }
 .sheet-head .crumbs { margin: 0; }
 .sheet-head h2 { margin: 0.2rem 0 0.3rem; font-size: 1.4rem; }
 .sheet-head button.ghost { flex: none; }
+/* The sheet close button: a large floating X pinned to the top-right corner of the sheet,
+   sitting over the content — including the thumbnail upload section — so it is always
+   reachable without scrolling. 3rem (48px) is well past the 44px mobile tap-target floor. */
+.sheet-close {
+  position: fixed;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 82;
+  width: 3rem;
+  height: 3rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--text);
+  background: rgba(20, 14, 34, 0.9);
+  border: 1px solid var(--line-strong);
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+.sheet-close:hover,
+.sheet-close:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(183, 156, 248, 0.18);
+}
 .sheet-body {
   overflow-y: auto;
   overscroll-behavior: contain;
