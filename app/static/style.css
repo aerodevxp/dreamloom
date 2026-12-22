@@ -2804,5 +2804,41 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
   100% { scale: 1; box-shadow: 0 0 12px color-mix(in srgb, var(--who, var(--accent)) 35%, transparent); }
 }
 
-/* Drawer close: keep it impossible to miss. */
-#drawer-close { min-width: 2rem; min-height: 2rem; border: 1px solid var(--line); border-radius: 50%; font-size: 1.05rem; display: grid; place-items: center; padding: 0; flex: none; }
+/* The chat drawer's close button: a large floating X pinned to the top-right
+   corner of the drawer, sitting over the content — including the thumbnail
+   upload section — so it is always reachable without scrolling. 3rem (48px)
+   is well past the 44px mobile tap-target floor. The drawer has transform:
+   translateX(105%) when closed, which creates a containing block for
+   position: fixed descendants, so the button slides off-screen with the
+   drawer rather than lingering on the viewport. */
+#drawer-close {
+  position: fixed;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 71;
+  width: 3rem;
+  height: 3rem;
+  min-width: 3rem;
+  min-height: 3rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  font-size: 1.25rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  flex: none;
+  background: rgba(20, 14, 34, 0.9);
+  color: var(--text);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+#drawer-close:hover,
+#drawer-close:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(183, 156, 248, 0.18);
+}
