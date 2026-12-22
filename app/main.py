@@ -170,6 +170,7 @@ async def lifespan(app):
 
 app = FastAPI(title="Dreamloom", lifespan=lifespan)
 templates = Jinja2Templates(directory=str(BASE / "templates"), auto_reload=True)
+templates.env.globals["font_scale"] = settings.font_scale
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 templates.env.filters["kind"] = db.normalize_kind
 templates.env.filters["mode"] = lambda m: MODE_LABELS[normalize_mode(m)]
@@ -287,7 +288,6 @@ def page(request, name, **ctx):
     load of any other, without a restart and without each route having to know about it.
     `setdefault` keeps a caller's own value if they ever pass one explicitly.
     """
-    ctx.setdefault("font_scale", settings.font_scale())
     return templates.TemplateResponse(request, name, ctx)
 
 
