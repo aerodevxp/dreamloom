@@ -1070,7 +1070,7 @@ async def refresh_summary(scene_id):
                 return
             world = db.one(
                 conn.execute(
-                    "SELECT w.* FROM world w JOIN timeline t ON t.world_id = w.id "
+                    "SELECT world.* FROM world JOIN timeline t ON t.world_id = world.id "
                     "WHERE t.id = ?",
                     (scene["timeline_id"],),
                 )
@@ -1519,17 +1519,18 @@ def index(request: Request):
     with db.session() as conn:
         worlds = db.rows(
             conn.execute(
-                "SELECT w.*, (SELECT COUNT(*) FROM entity WHERE world_id = w.id) AS entity_count "
-                "FROM world w ORDER BY w.created DESC"
+                "SELECT world.*, (SELECT COUNT(*) FROM entity WHERE entity.world_id = world.id) AS entity_count "
+                "FROM world ORDER BY world.created DESC"
             )
         )
         recent = db.rows(
             conn.execute(
-                "SELECT s.*, t.title AS timeline_title, t.world_id AS world_id, "
-                "w.name AS world_name FROM scene s "
-                "JOIN timeline t ON t.id = s.timeline_id JOIN w ON w.id = t.world_id "
-                "WHERE EXISTS (SELECT 1 FROM message m WHERE m.scene_id = s.id) "
-                "ORDER BY s.created DESC LIMIT 5"
+                "SELECT scene.*, timeline.title AS timeline_title, timeline.world_id AS world_id, "
+                "(SELECT world.name FROM world WHERE world.id = timeline.world_id) AS world_name "
+                "FROM scene "
+                "JOIN timeline ON timeline.id = scene.timeline_id "
+                "WHERE EXISTS (SELECT 1 FROM message WHERE message.scene_id = scene.id) "
+                "ORDER BY scene.created DESC LIMIT 5"
             )
         )
     for s in recent:
