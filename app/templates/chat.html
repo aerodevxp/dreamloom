@@ -307,6 +307,9 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
             </form>
           </div>
 
+          {% if msgs %}
+          <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin the cast rail to the screen" aria-label="Pin cast to the screen">👥 Pin cast to screen</button>
+          {% endif %}
           <details class="pov-custom"{% if custom %} open{% endif %}>
             <summary{% if custom %} class="on"{% endif %}>Custom…</summary>
             <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode" class="pov-panel">
@@ -315,9 +318,6 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
               <button>Start playing</button>
             </form>
           </details>
-            {% if msgs %}
-            <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin cast to the screen" aria-label="Pin cast to the screen">👥 Pin cast</button>
-            {% endif %}
         </div>
       </div>
     </details>
@@ -338,6 +338,14 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     <h2>Scene settings</h2>
     <button type="button" class="ghost close" id="drawer-close" aria-label="Close settings">✕</button>
   </div>
+
+  {% if msgs %}
+  <section class="drawer-block">
+    <h3>Pinned cast</h3>
+    <p class="muted tiny">The floating rail of character faces over the transcript.</p>
+    <button type="button" class="ghost" id="cast-pin-close">Close pinned cast</button>
+  </section>
+  {% endif %}
 
   <section class="drawer-block">
     <h3>Thumbnail</h3>
@@ -1164,6 +1172,7 @@ if (jobState === "error") {
 (function castPinInit() {
   const rail = document.getElementById('cast-pin');
   const fab = document.getElementById('cast-pin-fab');
+  const closer = document.getElementById('cast-pin-close');
   if (!rail || !fab) return;
   const KEY = 'cast-pinned';
   const norm = (s) => (s || '').trim().toLowerCase();
@@ -1171,12 +1180,14 @@ if (jobState === "error") {
     rail.hidden = !on;
     fab.setAttribute('aria-pressed', String(on));
     fab.classList.toggle('on', on);
+    if (closer) closer.textContent = on ? 'Close pinned cast' : 'Show pinned cast';
     try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}
   };
   let want = false;
   try { want = localStorage.getItem(KEY) === '1'; } catch (e) {}
   set(want);
   fab.addEventListener('click', () => set(rail.hidden));
+  if (closer) closer.addEventListener('click', () => set(!rail.hidden));
 
   /* The page's own world id, or one lifted from any avatar already on screen. */
   const worldId = window.WORLD_ID ||

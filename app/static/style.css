@@ -2743,7 +2743,7 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
 }
 .cast-pin-fab:hover { border-color: var(--line-strong); color: var(--text); }
 .cast-pin-fab.on { border-color: var(--accent); color: var(--accent); background: rgba(183, 156, 248, 0.14); }
-.cast-pin-inline { position: static; bottom: auto; inset-inline-end: auto; width: auto; height: auto; border-radius: .5rem; padding: .3rem .65rem; font-size: .9rem; z-index: auto; margin-top: .45rem; }
+.cast-pin-inline { position: static; bottom: auto; inset-inline-end: auto; width: 100%; height: auto; border-radius: .5rem; padding: .45rem .65rem; font-size: .9rem; z-index: auto; margin-top: .45rem; justify-content: center; }
 .cast-pin-inline[aria-pressed="true"] { border-color: var(--accent); }
 @media (max-width: 560px) {
   .cast-pin { gap: 0.4rem; padding: 0.4rem 0.3rem; max-height: min(60vh, 24rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
