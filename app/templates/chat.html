@@ -13,8 +13,8 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 {% block bodyclass %}rp{% endblock %}
 {% block body %}
 <style>
-/* Pinned cast: a square div below the nav header, taking 30% of the viewport
-   height. It sticks there while the transcript scrolls. Square avatars of the
+/* Pinned cast: a rounded-rectangle strip below the nav header, taking 26% of the
+   viewport height. It sticks there while the transcript scrolls. Portraits of the
    characters present in the last message are shown inside it. */
 .cast-pin {
   position: sticky;
@@ -25,7 +25,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   gap: 0.4rem;
   align-items: center;
   justify-content: center;
-  height: 30vh;
+  height: 26vh;
   width: 100%;
   padding: 0.4rem;
   background: rgba(6, 3, 12, 0.6);
@@ -36,8 +36,8 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 }
 .cast-pin[hidden] { display: none !important; }
 .cast-pin-face {
-  height: calc(30vh - 0.8rem);
-  aspect-ratio: 1;
+  height: calc((26vh - 0.8rem) * var(--shrink, 1));
+  aspect-ratio: 3 / 4;
   flex: 0 0 auto;
   border: none;
   background: rgba(6, 3, 12, 0.6);
@@ -57,8 +57,8 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 }
 /* When the cast-pin is visible, push the scene-bar's sticky position down so it
    stacks below the panel instead of overlapping it. */
-body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + 30vh); }
-</style>
+.cast-pin-face + .cast-pin-face { margin-left: var(--overlap, 0); }
+body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem) * var(--shrink, 1) + 0.8rem); }
 
 {% if messages %}
 <aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
@@ -1321,4 +1321,5 @@ if (jobState === "error") {
 </script>
 {% endif %}
 
+<script src="/static/pins.js" defer></script>
 {% endblock %}
