@@ -2304,3 +2304,63 @@ body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
   0%, 100% { border-color: var(--line); }
   20%, 60% { border-color: var(--accent); box-shadow: 0 0 26px var(--glow); }
 }
+
+/* Dreamlight stars — sharp points of light + tight nebula cores behind the
+   frosted pane; the pane's backdrop blur diffuses them into soft glowing orbs. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 12% 28%, rgba(255, 250, 240, 0.9), transparent 100%),
+    radial-gradient(1.5px 1.5px at 26% 64%, rgba(210, 190, 255, 0.8), transparent 100%),
+    radial-gradient(2px 2px at 58% 18%, rgba(255, 220, 240, 0.75), transparent 100%),
+    radial-gradient(1.5px 1.5px at 74% 46%, rgba(255, 255, 255, 0.85), transparent 100%),
+    radial-gradient(2px 2px at 88% 74%, rgba(210, 190, 255, 0.7), transparent 100%),
+    radial-gradient(1.5px 1.5px at 22% 86%, rgba(255, 240, 250, 0.65), transparent 100%),
+    radial-gradient(1px 1px at 46% 40%, rgba(255, 255, 255, 0.6), transparent 100%),
+    radial-gradient(1px 1px at 66% 88%, rgba(255, 240, 250, 0.55), transparent 100%),
+    radial-gradient(18rem 10rem at 70% 30%, rgba(183, 156, 248, 0.35), transparent 70%),
+    radial-gradient(14rem 9rem at 30% 60%, rgba(240, 166, 216, 0.28), transparent 70%);
+}
+
+
+/* Dreamy overlay: page content floats as frosted glass above the aurora.
+   The frost lives on main::before, NOT on main — a backdrop-filter on main
+   silently made main the containing block for every position: fixed
+   descendant (the composer dock, the generation toast, the drawer, the
+   cast-pin fab), un-anchoring them from the viewport so they scrolled away
+   with the page. The same soft orbs come from a blurred copy of the star
+   layer, drawn in viewport coordinates with background-attachment: fixed. */
+main {
+  position: relative;
+  z-index: 1;
+  background: rgba(24, 20, 38, 0.30);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 12% 28%, rgba(255, 250, 240, 0.9), transparent 100%),
+    radial-gradient(1.5px 1.5px at 26% 64%, rgba(210, 190, 255, 0.8), transparent 100%),
+    radial-gradient(2px 2px at 58% 18%, rgba(255, 220, 240, 0.75), transparent 100%),
+    radial-gradient(1.5px 1.5px at 74% 46%, rgba(255, 255, 255, 0.85), transparent 100%),
+    radial-gradient(2px 2px at 88% 74%, rgba(210, 190, 255, 0.7), transparent 100%),
+    radial-gradient(1.5px 1.5px at 22% 86%, rgba(255, 240, 250, 0.65), transparent 100%),
+    radial-gradient(1px 1px at 46% 40%, rgba(255, 255, 255, 0.6), transparent 100%),
+    radial-gradient(1px 1px at 66% 88%, rgba(255, 240, 250, 0.55), transparent 100%),
+    radial-gradient(18rem 10rem at 70% 30%, rgba(183, 156, 248, 0.35), transparent 70%),
+    radial-gradient(14rem 9rem at 30% 60%, rgba(240, 166, 216, 0.28), transparent 70%);
+  background-attachment: fixed;
+  filter: blur(26px);
+}
+
