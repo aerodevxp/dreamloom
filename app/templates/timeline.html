@@ -1,137 +1,91 @@
 {% extends "base.html" %}
 {% block title %}{{ timeline.title }} · {{ world.name }}{% endblock %}
+{% block bodyclass %}tva{% endblock %}
 {% block body %}
-<p><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
-<h1>
-  {{ timeline.title }}
-  <details class="rename">
-    <summary title="Rename this timeline">rename</summary>
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/title">
-      <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">
-      <input name="title" value="{{ timeline.title }}" required autocomplete="off" aria-label="New timeline title">
-      <button class="ghost">Save</button>
+<link rel="stylesheet" href="/static/entities.css">
+<div class="tva">
+  <p class="crumbs"><a href="/">← All worlds</a> · <a href="/worlds/{{ world.id }}">{{ world.name }}</a> · <a href="/worlds/{{ world.id }}/timelines">Timeline monitor</a></p>
+
+  <div class="tva-banner">
+    <h1 class="tva-title">{{ timeline.title }}</h1>
+    <p class="tva-sub">WORLD // {{ world.name }} · ARC {{ '%04d'|format(timeline.id) }} · <a href="/worlds/{{ world.id }}/timelines">all arcs</a></p>
+  </div>
+
+  {% if thumb_error or thumb_job %}
+  <section class="tva-card">
+    {% if thumb_error %}<p class="error">Thumbnail: {{ thumb_error }}</p>{% endif %}
+    {% if thumb_job %}<p class="muted tiny">Thumbnail job #{{ thumb_job }} is done — the feed below shows it.</p>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if summaries == -1 %}
+  <section class="tva-card">
+    <p class="muted tiny">A summary job is already running for this arc — it will finish those first. Try again once it is done.</p>
+  </section>
+  {% elif summaries > 0 %}
+  <section class="tva-card">
+    <p class="ok">Rewriting {{ summaries }} scene summar{{ 'y' if summaries == 1 else 'ies' }} — running in the background. Longer recaps replace the short ones as each finishes.</p>
+  </section>
+  {% elif summaries == 0 %}
+  <section class="tva-card">
+    <p class="muted tiny">No scene in this arc has a transcript yet, so there is nothing to summarise.</p>
+  </section>
+  {% endif %}
+
+  <details class="tva-repair" id="summaries">
+    <summary>MEMORY // REWRITE SCENE SUMMARIES</summary>
+    <p class="muted tiny">Rewrites every scene in this arc that has a transcript, with the current summary prompt and length. Summaries written under an older, shorter prompt stay short on their own; this brings them all up to date so neighbouring scenes still read as a full recap when there is not room for their whole transcript. One job per arc, one model call per scene.</p>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/summaries"
+          onsubmit="return confirm('Rewrite every scene summary in this arc? This is one model call per scene.')">
+      <button class="ghost">Rewrite summaries</button>
     </form>
   </details>
-</h1>
 
-<section class="card">
-  {% set label = timeline.title %}
-  {% set thumb = timeline.thumb %}
-  {% set thumb_prompt = timeline.thumb_prompt %}
-  {% include "_thumb.html" %}
-</section>
+  <p class="tva-note">A timeline is the arc. Every scene carries its own moment, location, clock and agenda. Scenes see the summaries and timeframes of all the others, so an order is kept. The arc's controls, scene log and entry editor are below.</p>
 
-<p class="muted">A timeline is the arc. Every scene carries its own moment, location, clock and agenda. Scenes see the summaries and timeframes of all the others, so an order is kept.</p>
-
-<section class="card">
-  <h2>Scenes</h2>
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes" class="grid">
-    <input name="title" placeholder="Scene title (blank = the AI names it)">
-    <input name="when" placeholder="When does it happen? (blank = the AI decides)" aria-label="Scene timeframe">
-    <input name="brief" placeholder="What do you want to happen? (blank = the AI decides)" aria-label="Scene brief">
-    <button>New scene</button>
-  </form>
-  <ul class="list">
-  {% for s in scenes %}
-    <li>
-      <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}">{{ s.title }}</a>
-      <span class="muted">{{ s.when_at or 'no timeframe yet' }} · {{ s.location or 'nowhere yet' }} · {{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }} · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
-      <details class="rename">
-        <summary title="Rename this scene">rename</summary>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}/title">
-          <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">
-          <input name="title" value="{{ s.title }}" required autocomplete="off" aria-label="New scene title">
-          <button class="ghost">Save</button>
-        </form>
-      </details>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ s.id }}/delete"
-            onsubmit="return confirm('Delete this scene and its transcript?')">
-        <button class="link">delete</button>
-      </form>
-    </li>
-    {% if s.brief %}<li class="summary-row">Brief: {{ s.brief }}</li>{% endif %}
-    {% if s.agenda %}
-      <li class="summary-row">Agenda:
-        {% if s.agenda_ai %}
-          <details class="spoiler"><summary>hidden</summary><span>{{ s.agenda }}</span></details>
-        {% else %}{{ s.agenda }}{% endif %}
-      </li>
-    {% endif %}
-    {% if s.summary %}<li class="summary-row">{{ s.summary }}</li>{% endif %}
-  {% else %}
-    <li class="muted">No scenes here yet — make one above.</li>
-  {% endfor %}
-  </ul>
-</section>
-
-{% set npcs = entities|selectattr("kind", "equalto", "npc")|list %}
-<section class="card">
-  <h2>Cast</h2>
-  {% if npcs %}
-    <p class="muted tiny">Every reply opens with a <code>[cast: …]</code> line naming who is in it, and their faces are shown from it. Their <code>look</code> lines also feed thumbnails.</p>
-    <ul class="list">
-    {% for n in npcs %}
-      <li><a href="/worlds/{{ world.id }}/entities/{{ n.id }}"><strong>{{ n.name }}</strong></a>
-          <span class="muted small-cell">{{ n.look|truncate(80) }}</span></li>
-    {% endfor %}
-    </ul>
-  {% else %}
-    <p class="muted tiny">No NPCs, so replies carry nobody on their cast line and every beat is narration. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add one</a>.</p>
-  {% endif %}
-</section>
-
-<section class="card">
-  <h2>Family tree</h2>
-  <p class="muted tiny">Override or add to the world's family tree for this timeline. The model sees the merged set as canon on every turn.</p>
-  <p><a class="button" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/relations">Timeline family tree{% if relation_count %} ({{ relation_count }}){% endif %}</a></p>
-</section>
-
-<section class="card">
-  <h2>Prompt for this timeline</h2>
-  <p class="muted tiny">
-    {% if timeline.preset_id and preset %}Using <strong>{{ preset.name }}</strong> for the whole arc.
-    {% elif preset %}No override here — inheriting <strong>{{ preset.name }}</strong> from above.
-    {% else %}No preset resolves, so the built-in sections are used.{% endif %}
-  </p>
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/preset" class="inline">
-    <select name="preset_id">
-      <option value="">— inherit —</option>
-      {% for p in presets %}
-        <option value="{{ p.id }}"{% if timeline.preset_id == p.id %} selected{% endif %}>{{ p.name }}</option>
-      {% endfor %}
-    </select>
-    <button class="ghost">Set</button>
-  </form>
-  <h3 class="sub">Appended for this arc</h3>
-  <ul class="list">
-  {% for x in extras %}
-    <li>
-      <strong>{{ x.title }}</strong>
-      <span class="muted small-cell">{{ x.content|truncate(90) }}</span>
-      <form method="post" action="/worlds/{{ world.id }}/extras/{{ x.id }}/delete">
-        <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">
-        <button class="link">remove</button>
-      </form>
-    </li>
-  {% endfor %}
-  </ul>
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/extras" class="grid">
-    <input name="title" placeholder="Title" required>
-    <textarea name="content" rows="2" placeholder="Text, with {{ '{{tokens}}' }}"></textarea>
-    <button class="ghost">Append</button>
-  </form>
-</section>
-
-<section class="card">
-  <h2>This timeline</h2>
-  <div class="inline row-tools">
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/branch">
-      <button class="link">⑃ branch the whole timeline</button>
-    </form>
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/delete"
-          onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
-      <button class="danger">Delete timeline</button>
-    </form>
+  {% if t %}
+  <div class="tva-arcs">
+    {% include "_tva_arc.html" %}
   </div>
-</section>
+  {% else %}
+  <p class="tva-empty">THIS ARC IS NO LONGER ON RECORD.</p>
+  {% endif %}
+
+  {% set npcs = entities|selectattr("kind", "equalto", "npc")|list %}
+  <details class="tva-register">
+    <summary>CAST <span class="tva-count">{{ npcs|length }}</span></summary>
+    {% if npcs %}
+      <p class="tva-note">Who is in a reply is read off the names its prose uses, and their faces are shown from that. Their <code>look</code> lines also feed thumbnails.</p>
+      <div class="tva-entry-list">
+      {% for n in npcs %}
+        <p class="tva-inline tva-world-entry">
+          <a href="/worlds/{{ world.id }}/entities/{{ n.id }}"><strong>{{ n.name }}</strong></a>
+          <span class="tva-entry-snip">{{ (n.look or '')|truncate(80) }}</span>
+        </p>
+      {% endfor %}
+      </div>
+    {% else %}
+      <p class="tva-note">No NPCs, so nobody can be named in a reply and every beat is narration. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add one</a>.</p>
+    {% endif %}
+  </details>
+
+  <details class="tva-register">
+    <summary>SOCIAL <span class="tva-count">3</span></summary>
+    <p class="tva-note">An in-universe internet for this arc only: an Instagram, an X and a YouTube
+      with the cast, invented onlookers and your own account. The AI drafts batches of posts
+      dated by this arc's scenes, you edit or delete any of them, and upload your own photos
+      and clips. A short digest of public chatter rides the scene prompt.</p>
+    <p class="tva-chips">
+      <a class="tva-chip tva-chip-prompt" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social">SOCIAL DESK</a>
+      <a class="tva-chip" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/x">X</a>
+      <a class="tva-chip" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/instagram">INSTAGRAM</a>
+      <a class="tva-chip" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/youtube">YOUTUBE</a>
+    </p>
+  </details>
+
+  {% include "_tva_entities.html" %}
+</div>
+<div class="toast bg-jobs" id="bg-jobs" hidden></div>
+<script src="/static/entities.js" defer></script>
+<script src="/static/bgjobs.js" defer></script>
 {% endblock %}

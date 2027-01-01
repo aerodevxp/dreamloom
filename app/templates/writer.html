@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Writer · {{ world.name }}{% endblock %}
+{% block bodyclass %}tva wm{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/writer.css">
+<div class="tva wr">
+  <p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+
+  <header class="wr-head">
+    <p class="wr-kicker">WRITER // WORLD {{ '%04d'|format(world.id) }}</p>
+    <h1>Journal desk</h1>
+    <p class="wr-sub">Documents you compose. The AI continues from where your page stops — in the
+      character's own first-person voice, with the world and their entry as canon.</p>
+  </header>
+
+  <form method="post" action="/worlds/{{ world.id }}/writer" class="wr-new">
+    <input name="title" placeholder="Title (blank = named later)" aria-label="Document title">
+    <select name="entity_id" aria-label="Written by">
+      <option value="">— the writer's own first person —</option>
+      {% for n in npcs %}<option value="{{ n.id }}">{{ n.name }}</option>{% endfor %}
+    </select>
+    <select name="kind" aria-label="Kind">
+      {% for k in kinds %}<option value="{{ k }}">{{ kind_labels.get(k, k|title) }}</option>{% endfor %}
+    </select>
+    <button>Start a document</button>
+  </form>
+
+  {% if entries %}
+  <ul class="wr-list">
+    {% for e in entries %}
+    <li class="wr-card">
+      <a class="wr-card-link" href="/worlds/{{ world.id }}/writer/{{ e.id }}">
+        <p class="wr-card-meta">
+          {{ kind_labels.get(e.kind, e.kind)|upper }}
+          {% if e.entity_name %} // {{ e.entity_name }}{% endif %}
+          <span>{{ (e.updated or '')[:10] }}</span>
+        </p>
+        <h2>{{ e.title or 'Untitled entry' }}</h2>
+        <p class="wr-card-excerpt">{{ (e.body or '')[:220] }}{% if (e.body or '')|length > 220 %}…{% endif %}</p>
+        {% if (e.pending or '')|trim %}<p class="wr-card-pending">a suggestion is waiting</p>{% endif %}
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="wr-empty">No documents yet. Start one above — a journal entry, a letter, a dream, a note.</p>
+  {% endif %}
+</div>
+{% endblock %}

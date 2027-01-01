@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Quick play{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/">← Dreamloom</a></p>
+
+<section class="card">
+  <h1>Quick play</h1>
+  <p class="muted">Pick a world. A blank scene opens on the arc you were last writing, and it gets dated, titled and filed onto the timeline by itself once the first few messages are in.</p>
+  {% if worlds %}
+  <ul class="list">
+  {% for w in worlds %}
+    <li>
+      <form method="post" action="/worlds/{{ w.id }}/quick-play" class="inline">
+        <button>▶ Start in {{ w.name }}</button>
+      </form>
+      <span class="muted tiny">
+        {% if w.last_timeline %}last used arc: {{ w.last_timeline }}{% if w.last_at %} · last wrote {{ w.last_at }}{% endif %}{% else %}no arc yet — a fresh one is made{% endif %}
+      </span>
+    </li>
+  {% endfor %}
+  </ul>
+  {% else %}
+    <p class="muted">No worlds yet — <a href="/">create one first</a>.</p>
+  {% endif %}
+</section>
+{% endblock %}

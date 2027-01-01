@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Social · {{ timeline.title }}{% endblock %}
+{% block bodyclass %}social{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/social.css">
+<div class="soc-appbar">
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">← {{ timeline.title }}</a>
+  <span class="soc-sep">/</span>
+  <a href="/worlds/{{ world.id }}">{{ world.name }}</a>
+  <span class="soc-sep">/</span>
+  <strong>Social</strong>
+  <div class="soc-tabs">
+    {% for p in platforms %}
+      <a class="soc-tab" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/{{ p }}">{{ labels[p] }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="soc-hub">
+  <div class="soc-banner" style="margin:0;padding:0">
+    <div class="soc-panel">
+      <h1>Social — {{ timeline.title }}</h1>
+      <p>An in-universe internet for this timeline only: Instagram, X and YouTube with the arc's
+        cast, invented onlookers and your own account. Generate batches with the AI, edit or
+        delete any post, and upload your own photos and clips. Posts are dated by this arc's
+        scenes, and a short public-reaction digest rides the scene prompt.</p>
+      {% if failed %}<p class="error">Generation failed: {{ failed }}</p>{% endif %}
+      {% if error %}<p class="error">{{ error }}</p>{% endif %}
+      {% if pending %}
+        <p class="ok" id="soc-stage"><span class="soc-dot" aria-hidden="true"></span>{{ pending.stage or 'Generating…' }}</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="soc-cards">
+    {% for p in platforms %}
+      {% set st = stats[p] %}
+      <section class="soc-card">
+        <h2>{{ labels[p] }}</h2>
+        <div class="soc-stat">
+          <span><strong>{{ st.posts }}</strong> posts</span>
+          <span><strong>{{ st.accounts }}</strong> accounts</span>
+          <span><strong>{{ st.likes }}</strong> likes</span>
+        </div>
+        <a class="open" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/{{ p }}">Open {{ labels[p] }} →</a>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/generate">
+          <input type="hidden" name="platform" value="{{ p }}">
+          <input type="hidden" name="back" value="{{ back }}">
+          <div class="soc-form-row">
+            <label class="soc-muted">Batch</label>
+            <select name="count">
+              {% for n in [3, 6, 9, 12] %}<option value="{{ n }}"{% if n == 6 %} selected{% endif %}>{{ n }} posts</option>{% endfor %}
+            </select>
+          </div>
+          <input type="text" name="brief" placeholder="Optional: what should this batch be about?">
+          <button class="go"{% if pending %} disabled{% endif %}>Generate with AI</button>
+        </form>
+      </section>
+    {% endfor %}
+  </div>
+
+  {% if trends %}
+  <div class="soc-banner" style="margin:0;padding:0">
+    <div class="soc-panel">
+      <h1 style="font-size:0.95rem">Trending in {{ timeline.title }}</h1>
+      <div>
+        {% for t in trends %}
+          <a class="soc-tag" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/{{ t.platform }}?q={{ t.tag|urlencode }}">{{ t.tag }} <span class="soc-muted">{{ t.count }}</span></a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <section>
+    <div class="soc-banner" style="margin:0;padding:0">
+      <div class="soc-panel"><h1 style="font-size:0.95rem">Latest posts across all three</h1></div>
+    </div>
+    <div class="soc-recent" style="margin-top:0.6rem">
+      {% for p in recent %}
+        <article class="soc-recent-item">
+          <p class="soc-meta"><span class="soc-plat">{{ labels[p.platform] }}</span> · @{{ p.handle }}{% if p.verified %} <span class="soc-verify">✓</span>{% endif %}{% if p.when_at %} · {{ p.when_at }}{% endif %}</p>
+          {% if p.title %}<strong>{{ p.title }}</strong><br>{% endif %}
+          {{ (p.body or '')[:220] }}{% if (p.body or '')|length > 220 %}…{% endif %}
+          <div><a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/{{ p.platform }}?v={{ p.id }}">Open post →</a></div>
+        </article>
+      {% else %}
+        <p class="soc-muted">Nothing posted yet. Generate a batch above, or open a platform and write the first post yourself.</p>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+
+<script>
+window.SOCIAL = { worldId: {{ world.id }}, timelineId: {{ timeline.id }}, jobId: {{ job_id or 0 }}, mediaJob: 0 };
+</script>
+<script src="/static/social.js" defer></script>
+{% endblock %}

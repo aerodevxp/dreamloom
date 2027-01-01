@@ -14,6 +14,9 @@ services:
     volumes:
       - ./app:/app/app:Z
       - ./worldkeeper_data:/data
+    # No --reload: a code change is picked up by restarting this container, not by a file
+    # watcher. The app itself is on a bind mount, so `docker compose restart worldkeeper`
+    # serves the new code without a rebuild — only requirements.txt changes need `--build`.
     command:
       - uvicorn
       - app.main:app
@@ -21,9 +24,18 @@ services:
       - 0.0.0.0
       - --port
       - "2986"
-      - --reload
-      - --reload-dir
-      - app
+    # The image's own healthcheck probes port 8000 (its default CMD port). Compose overrides the
+    # command to 2986, so the probe has to be overridden too or every check is connection-refused.
+    # /static/ is the one path BasicAuth lets through unauthenticated, so probe that instead of
+    # /login (which returns 401 before any handler runs).
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:2986/static/style.css').status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     restart: unless-stopped
 
 volumes:

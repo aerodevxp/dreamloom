@@ -85,6 +85,8 @@
       sheet.innerHTML = html;
       ensureClose();
       focusFirst();
+      /* The Temporal Archive fragment binds its own behaviour when it lands. */
+      document.dispatchEvent(new CustomEvent("arc:loaded", { detail: sheet }));
     } catch (err) {
       if (mine !== token) return;
       console.warn("[dreamloom] timeline sheet failed, falling back to the page", err);

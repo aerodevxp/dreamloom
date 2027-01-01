@@ -1,140 +1,58 @@
 {% extends "base.html" %}
 {% block title %}Timelines · {{ world.name }}{% endblock %}
+{% block bodyclass %}tva{% endblock %}
 {% block body %}
-<p class="crumbs"><a href="/">← All worlds</a> · <a href="/worlds/{{ world.id }}">{{ world.name }}</a></p>
-<h1>All timelines</h1>
+<link rel="stylesheet" href="/static/entities.css">
+<div class="tva">
+  <p class="crumbs"><a href="/">← All worlds</a> · <a href="/worlds/{{ world.id }}">{{ world.name }}</a></p>
 
-{% if thumb_error or thumb_job %}
-<section class="card">
-  {% if thumb_error %}<p class="error">Thumbnail: {{ thumb_error }}</p>{% endif %}
-  {% if thumb_job %}<p class="muted tiny">Thumbnail job #{{ thumb_job }} is done — the card below shows it.</p>{% endif %}
-</section>
-{% endif %}
+  <div class="tva-banner">
+    <h1 class="tva-title">TIMELINE MONITOR</h1>
+    <p class="tva-sub">WORLD // {{ world.name }} · ARCS ON RECORD // {{ timelines|length }} · <a href="/?open={{ world.id }}">open in overlay</a></p>
+  </div>
 
-<section class="card" id="repair">
-  <h2>Fix timeline titles</h2>
-  {% if repair_error %}
-    <p class="error">Nothing was changed — {{ repair_error }}</p>
-    <p class="muted tiny">The pass runs as one transaction, so a failure rolls back whole. It loses the write lock if something else is writing at that moment. Wait for that to finish and run it again.</p>
-  {% elif collapsed or renamed %}
-    <p class="ok">Renamed {{ renamed }} title{{ '' if renamed == 1 else 's' }} and collapsed {{ collapsed }} empty duplicate{{ '' if collapsed == 1 else 's' }}.</p>
-    {% if broken %}
-      <p class="error">{{ broken }} timeline{{ '' if broken == 1 else 's' }} here still read as a broken repr — something took the write lock mid-pass. Nothing was half-done, so just run it again.</p>
-    {% else %}
-      <p class="muted tiny">Nothing in this world still reads as a repr.</p>
-    {% endif %}
+  {% if thumb_error or thumb_job %}
+  <section class="tva-card">
+    {% if thumb_error %}<p class="error">Thumbnail: {{ thumb_error }}</p>{% endif %}
+    {% if thumb_job %}<p class="muted tiny">Thumbnail job #{{ thumb_job }} is done — the arc below shows it.</p>{% endif %}
+  </section>
   {% endif %}
-  <p class="muted tiny">Collapses duplicate timelines that hold no messages and rewrites titles stored as a broken repr, in this world only. A timeline with even one message in it is renamed, never dropped. Safe to run twice.</p>
-  <p><a class="button ghost" href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a></p>
-</section>
 
-<p class="muted">Every arc in this world, its scenes laid out in order. You continue in a scene, not in a timeline on its own — branching a scene forks a new timeline from that point.</p>
-<p class="muted tiny">The location, clock and agenda on each card are the last ones written in that arc; every scene keeps its own. An agenda the model invented is blurred until you open it. This is the standalone view — the same list opens as an overlay from the world list. <a href="/?open={{ world.id }}">Open it that way</a> to keep your place. Each card also carries the arc's prompt choice, so a preset can be set without opening the arc.</p>
-
-{% for t in timelines %}
-<section class="card tl-card">
-  <h2>
-    <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
-    <details class="rename">
-      <summary title="Rename this timeline">rename</summary>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/title">
-        <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines">
-        <input name="title" value="{{ t.title }}" required autocomplete="off" aria-label="New timeline title">
-        <button class="ghost">Save</button>
-      </form>
-    </details>
-  </h2>
-
-  <div class="thumb-row">
-    {% if t.thumb %}
-      <img class="thumb sm" src="/thumbs/{{ t.thumb }}" alt="{{ t.title }} thumbnail">
-    {% else %}
-      <p class="thumb sm blank">No thumbnail</p>
+  <details class="tva-repair" id="repair">
+    <summary>REPAIR // FIX TIMELINE TITLES</summary>
+    {% if repair_error %}
+      <p class="error">Nothing was changed — {{ repair_error }}</p>
+      <p class="muted tiny">The pass runs as one transaction, so a failure rolls back whole. It loses the write lock if something else is writing at that moment. Wait for that to finish and run it again.</p>
+    {% elif collapsed or renamed %}
+      <p class="ok">Renamed {{ renamed }} title{{ '' if renamed == 1 else 's' }} and collapsed {{ collapsed }} empty duplicate{{ '' if collapsed == 1 else 's' }}.</p>
+      {% if broken %}
+        <p class="error">{{ broken }} timeline{{ '' if broken == 1 else 's' }} here still read as a broken repr — something took the write lock mid-pass. Nothing was half-done, so just run it again.</p>
+      {% else %}
+        <p class="muted tiny">Nothing in this world still reads as a repr.</p>
+      {% endif %}
     {% endif %}
-    <div class="thumb-row-tools">
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb/generate">
-        <textarea name="prompt" rows="2" aria-label="Image prompt for this timeline"
-                  placeholder="Image prompt — blank builds one from the title">{{ t.thumb_prompt }}</textarea>
-        <div class="inline">
-          <button class="ghost"{% if not thumb_ai %} title="IMAGE_MODEL is not set"{% endif %}>{% if t.thumb %}Regenerate{% else %}Generate{% endif %}</button>
-          {% if t.thumb %}
-            <button class="link" type="submit" formaction="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb/remove" formnovalidate>remove</button>
-          {% endif %}
-        </div>
-      </form>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb" enctype="multipart/form-data" class="inline">
-        <input type="file" name="file" aria-label="Upload a thumbnail for this timeline"
-               accept="image/png,image/jpeg,image/webp,image/gif">
-        <button class="ghost">Upload</button>
-      </form>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/preset" class="inline">
-        <select name="preset_id" aria-label="Prompt preset for this arc">
-          <option value="">— prompt: inherit —</option>
-          {% for p in presets %}
-            <option value="{{ p.id }}"{% if t.preset_id == p.id %} selected{% endif %}>{{ p.name }}</option>
-          {% endfor %}
-        </select>
-        <button class="ghost">Set</button>
-      </form>
+    <p class="muted tiny">Collapses duplicate timelines that hold no messages and rewrites titles stored as a broken repr, in this world only. A timeline with even one message in it is renamed, never dropped. Safe to run twice.</p>
+    <p><a class="button ghost" href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a></p>
+  </details>
+
+  <p class="tva-note">Each line is one arc, scenes are the ticks along it. A fork peels off its parent at the scene it was branched from. The location, clock and agenda on a line are the last ones written in that arc; every scene keeps its own, and an agenda the model invented stays blurred until you open it in the register.</p>
+
+  {% include "_tva_graph.html" %}
+
+  {% include "_tva_entities.html" %}
+
+  {% if timelines %}
+  <details class="tva-register">
+    <summary>ARC REGISTER // SCENE LOG & CONTROLS</summary>
+    <div class="tva-arcs">
+    {% for t in timelines %}
+      {% include "_tva_arc.html" %}
+    {% endfor %}
     </div>
-  </div>
-
-  <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} ·
-    {% if t.agenda and t.agenda_ai %}
-      <details class="spoiler"><summary title="Generated — open to reveal">agenda</summary><span>{{ t.agenda }}</span></details>
-    {% else %}
-      {{ t.agenda or 'no agenda' }}
-    {% endif %}
-  </p>
-  <p class="world-meta">
-    <span>{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }}</span>
-    <span class="dot-sep">·</span>
-    <span>{{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}</span>
-    {% if t.parent_id %}<span class="dot-sep">·</span><span>branch</span>{% endif %}
-  </p>
-
-  <ol class="tl-scenes">
-  {% for s in t.scenes %}
-    <li class="tl-scene{% if s.id == t.latest_id %} latest{% endif %}">
-      <a class="tl-scene-link" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}">
-        {% if s.thumb %}<img class="thumb xs" src="/thumbs/{{ s.thumb }}" alt="" loading="lazy">{% endif %}
-        <span class="tl-scene-title">{{ s.title }}</span>
-        <span class="tl-scene-when">{% if s.opened_at %}{{ s.opened_at }}{% else %}no start time yet{% endif %}</span>
-        {% if s.when_at %}<span class="tl-scene-brief">{{ s.when_at }}</span>{% endif %}
-        {% if s.brief %}<span class="tl-scene-brief">{{ s.brief }}</span>{% endif %}
-        <span class="tl-scene-meta">{{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }} · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
-        {% if s.summary %}<span class="tl-scene-summary">{{ s.summary }}</span>{% endif %}
-        {% if s.id == t.latest_id %}<span class="tl-scene-tag">continue here</span>{% endif %}
-      </a>
-      <details class="rename">
-        <summary title="Rename this scene">rename</summary>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}/title">
-          <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines">
-          <input name="title" value="{{ s.title }}" required autocomplete="off" aria-label="New scene title">
-          <button class="ghost">Save</button>
-        </form>
-      </details>
-    </li>
+  </details>
   {% else %}
-    <li class="tl-scene empty-row muted tiny">No scenes yet — add the first below.</li>
-  {% endfor %}
-  </ol>
-
-  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes" class="inline tl-new-scene">
-    <input name="title" placeholder="New scene title (blank = the AI names it)">
-    <input name="when" placeholder="When? (blank = the AI decides)" aria-label="When does it happen?">
-    <input name="brief" placeholder="What happens? (blank = the AI decides)" aria-label="Scene brief">
-    <button class="ghost">New scene</button>
-  </form>
-
-  <div class="inline row-tools">
-    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
-          onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
-      <button class="link">delete timeline</button>
-    </form>
-  </div>
-</section>
-{% else %}
-<p class="muted">This world has no timelines yet. <a href="/worlds/{{ world.id }}">Start one from the world page</a>.</p>
-{% endfor %}
+  <p class="tva-empty">NO TIMELINES ON RECORD — START AN ARC FROM THE WORLD PAGE.</p>
+  {% endif %}
+</div>
+<script src="/static/entities.js" defer></script>
 {% endblock %}

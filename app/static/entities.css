@@ -156,6 +156,12 @@
   background: rgba(255, 255, 255, 0.022);
   transition: border-color 0.2s ease, background 0.2s ease;
 }
+/* Only an NPC card carries the colour swatch in that first `auto` track. Without it the
+   main content auto-places into the auto track, taking all the width, and the actions get
+   squeezed into the `1fr` track until the delete button spills past the viewport edge. */
+.entity-card:not(:has(.swatch)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .entity-card:hover, .entity-card:focus-within {
   border-color: var(--line-strong);
   background: rgba(255, 255, 255, 0.05);
@@ -220,3 +226,45 @@
   .kbd-hint { display: none; }
   .entity-group-head { font-size: 0.7rem; }
 }
+
+/* In the TVA the same browser wears the amber monitor palette. The layout and the live
+   filter are identical to the world page's list; only the colours are remapped so the
+   archive does not show a purple island inside its amber desk. */
+.tva .entity-browser {
+  --line: var(--tva-line);
+  --line-strong: var(--tva-line-strong);
+  --text: var(--tva-text);
+  --muted: var(--tva-muted);
+  --accent: var(--tva-accent);
+  --accent-2: var(--tva-accent-2);
+  --panel-solid: var(--tva-panel-solid);
+  margin-top: 0.7rem;
+}
+.tva .entity-browser .entity-search-wrap { background: rgba(20, 14, 6, 0.7); }
+.tva .entity-browser .pill.on {
+  color: #ffe6bf;
+  background: rgba(255, 176, 46, 0.16);
+  border-color: var(--tva-accent);
+}
+.tva .entity-browser .entity-name a { color: var(--tva-text); }
+.tva .entity-browser .entity-name a:hover { color: var(--tva-accent-2); }
+.tva .entity-browser .entity-name mark {
+  background: rgba(255, 176, 46, 0.3);
+  color: #fff2dc;
+}
+.tva .entity-browser .entity-snippet { color: var(--tva-text); opacity: 0.78; }
+.tva .entity-browser .entity-group-head {
+  font-family: var(--tva-mono);
+  color: var(--tva-muted);
+}
+.tva .entity-browser .entity-card { background: rgba(255, 176, 46, 0.025); }
+.tva .entity-browser .entity-card:hover,
+.tva .entity-browser .entity-card:focus-within {
+  background: rgba(255, 176, 46, 0.06);
+}
+.tva .entity-browser .badge-high {
+  color: #ffb98c;
+  border-color: rgba(255, 122, 60, 0.45);
+  background: rgba(255, 122, 60, 0.1);
+}
+.tva .entity-browser .entity-empty { color: var(--tva-muted); }

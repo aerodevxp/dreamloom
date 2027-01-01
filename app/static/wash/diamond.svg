@@ -1,0 +1,1 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'><defs><filter id='f' x='-25%' y='-25%' width='150%' height='150%'><feGaussianBlur stdDeviation='3.5'/></filter></defs><g filter='url(#f)' fill='#fff'><polygon points='60,12 108,60 60,108 12,60'/></g></svg>

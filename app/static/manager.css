@@ -1,0 +1,201 @@
+/* The entry manager: a dense table of every entry with its health, filters and bulk actions. */
+
+.mgr-head { display: grid; gap: 0.5rem; }
+.mgr-stats { display: flex; flex-wrap: wrap; gap: 0.4rem 0.7rem; }
+.mgr-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.12rem 0.6rem;
+  background: rgba(255, 255, 255, 0.03);
+}
+.mgr-stat strong { color: var(--text); font-weight: 600; }
+.mgr-stat.warn { border-color: rgba(255, 176, 46, 0.5); color: #ffcf87; }
+.mgr-stat.warn strong { color: #ffcf87; }
+
+.mgr { display: grid; gap: 0.6rem; }
+.mgr-tools { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+.mgr-tools .entity-search-wrap { flex: 1 1 16rem; }
+.mgr-tools select { width: auto; font-size: 0.8rem; padding: 0.3rem 0.5rem; }
+.mgr-tools .ghost { font-size: 0.78rem; }
+
+.mgr-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(6, 3, 12, 0.45);
+}
+.mgr-bulk select, .mgr-bulk input { width: auto; font-size: 0.8rem; padding: 0.28rem 0.5rem; }
+.mgr-bulk input { min-width: 12rem; }
+
+.mgr-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+.mgr-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.mgr-table th,
+.mgr-table td { padding: 0.45rem 0.55rem; text-align: left; vertical-align: top; }
+.mgr-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: rgba(21, 15, 34, 0.96);
+  font-family: var(--font-ui);
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line-strong);
+  white-space: nowrap;
+}
+.mgr-table tbody tr { border-bottom: 1px solid var(--line); }
+.mgr-table tbody tr:last-child { border-bottom: none; }
+.mgr-table tbody tr:hover { background: rgba(255, 255, 255, 0.03); }
+.mgr-table tr[hidden] { display: none; }
+
+.mgr-name a { color: #f6efff; text-decoration: none; font-weight: 600; }
+.mgr-name a:hover { color: var(--accent-2); }
+
+.mgr-imp {
+  display: inline-block;
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.04rem 0.42rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.mgr-imp-always { color: #ffd9a3; border-color: rgba(255, 180, 90, 0.5); background: rgba(255, 180, 90, 0.12); }
+.mgr-imp-high { color: var(--accent-2); border-color: rgba(240, 166, 216, 0.45); background: rgba(240, 166, 216, 0.1); }
+.mgr-imp-low { color: var(--muted); }
+
+.mgr-avatar img { width: 34px; height: 34px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line-strong); display: block; }
+
+.mgr-fields { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mgr-fields.warn { color: #ffcf87; }
+.mgr-missing { display: block; max-width: 16rem; margin-top: 0.15rem; font-size: 0.68rem; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+
+.mgr-keys { max-width: 16rem; }
+.mgr-keys .key { margin: 0 0.2rem 0.2rem 0; display: inline-block; }
+
+.mgr-actions { display: flex; gap: 0.5rem; align-items: center; white-space: nowrap; }
+.mgr-actions form { margin: 0; }
+.mgr-actions .link { font-size: 0.78rem; }
+
+@media (max-width: 640px) {
+  .mgr-tools select { flex: 1 1 8rem; }
+}
+
+/* Duplicates, coverage and inline editing inside the manager. */
+.mgr-banner { padding: 0.7rem 1rem; }
+.mgr-banner p { margin: 0; }
+.mgr-panel { padding: 0.7rem 1rem; }
+.mgr-panel > details > summary {
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text);
+  list-style: none;
+}
+.mgr-panel > details > summary::-webkit-details-marker { display: none; }
+.mgr-panel > details > summary::before { content: "▸ "; color: var(--accent); }
+.mgr-panel > details[open] > summary::before { content: "▾ "; }
+
+.mgr-cov { display: grid; gap: 0.25rem; margin-top: 0.7rem; }
+.mgr-cov-row { display: grid; grid-template-columns: auto 8rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; font-size: 0.76rem; }
+.mgr-cov-label { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mgr-cov-bar { height: 6px; border-radius: 999px; background: rgba(6, 3, 12, 0.7); border: 1px solid var(--line); overflow: hidden; }
+.mgr-cov-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.mgr-cov-num { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.mgr-merge { display: grid; gap: 0.55rem; margin-top: 0.7rem; }
+.mgr-merge-mode { padding: 0.5rem 0.7rem; }
+.mgr-merge-group { padding: 0.5rem 0.7rem; }
+.mgr-merge-group legend { font-size: 0.72rem; letter-spacing: 0.06em; color: var(--muted); }
+.mgr-merge-member { display: flex; align-items: baseline; gap: 0.4rem; }
+.mgr-merge-group.crossed { border-color: rgba(195, 217, 92, 0.5); }
+.mgr-merge-group.aliased { border-color: rgba(127, 209, 174, 0.5); }
+
+.mgr-quick { margin: 0; display: inline-flex; }
+.mgr-quick select {
+  width: auto;
+  font-size: 0.74rem;
+  padding: 0.14rem 0.3rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.mgr-keyedit { display: inline-block; margin-left: 0.25rem; }
+.mgr-keyedit > summary { cursor: pointer; color: var(--muted); font-size: 0.72rem; list-style: none; display: inline; }
+.mgr-keyedit > summary::-webkit-details-marker { display: none; }
+.mgr-keyedit > summary:hover { color: var(--accent); }
+.mgr-keyedit-form { display: flex; gap: 0.3rem; margin-top: 0.25rem; }
+.mgr-keyedit-form input { min-width: 10rem; font-size: 0.74rem; padding: 0.2rem 0.4rem; }
+.mgr-keyedit-form button { font-size: 0.72rem; padding: 0.15rem 0.45rem; }
+
+/* TVA palette overrides for the manager chrome (loaded with bodyclass tva wm). */
+.tva .entity-search-wrap {
+  background: rgba(8, 5, 2, 0.75);
+  border-color: var(--tva-line);
+  border-radius: 4px;
+}
+.tva .entity-search-wrap:hover { border-color: var(--tva-line-strong); }
+.tva .entity-search-wrap:focus-within {
+  border-color: var(--tva-accent);
+  box-shadow: 0 0 0 2px rgba(255, 176, 58, 0.16);
+}
+.tva .entity-search { font-family: var(--tva-mono); color: var(--tva-text); }
+.tva .entity-empty { color: var(--tva-muted); }
+.tva .key {
+  background: rgba(255, 176, 58, 0.07);
+  border-color: var(--tva-line);
+  color: var(--tva-muted);
+}
+
+.tva .mgr-stat {
+  background: rgba(255, 176, 58, 0.05);
+  border-color: var(--tva-line);
+  color: var(--tva-muted);
+}
+.tva .mgr-stat strong { color: var(--tva-text); }
+.tva .mgr-stat.warn { border-color: rgba(255, 120, 60, 0.55); color: var(--tva-warn); }
+.tva .mgr-stat.warn strong { color: var(--tva-warn); }
+.tva .mgr-bulk {
+  background: rgba(8, 5, 2, 0.55);
+  border-color: var(--tva-line);
+  border-radius: 4px;
+}
+.tva .mgr-scroll {
+  border-color: var(--tva-line);
+  border-radius: 4px;
+  background: rgba(8, 5, 2, 0.35);
+}
+.tva .mgr-table thead th {
+  background: rgba(20, 14, 6, 0.96);
+  border-bottom-color: var(--tva-line-strong);
+  color: var(--tva-muted);
+  font-family: var(--tva-mono);
+}
+.tva .mgr-table tbody tr { border-bottom-color: var(--tva-line); }
+.tva .mgr-table tbody tr:hover { background: rgba(255, 176, 58, 0.05); }
+.tva .mgr-name a { color: var(--tva-text); }
+.tva .mgr-name a:hover { color: var(--tva-accent-2); }
+.tva .mgr-fields.warn { color: #ffb98c; }
+.tva .mgr-imp-high {
+  color: var(--tva-accent-2);
+  border-color: rgba(255, 122, 60, 0.45);
+  background: rgba(255, 122, 60, 0.1);
+}
+.tva .mgr-imp-always { color: #ffd9a3; border-color: rgba(255, 180, 90, 0.5); background: rgba(255, 180, 90, 0.12); }
+.tva .mgr-cov-bar { background: rgba(8, 5, 2, 0.7); border-color: var(--tva-line); }
+.tva .mgr-cov-bar i { background: linear-gradient(90deg, var(--tva-accent), var(--tva-accent-2)); }
+.tva .mgr-panel > details > summary { font-family: var(--tva-mono); color: var(--tva-text); }
+.tva .mgr-quick select { background: rgba(8, 5, 2, 0.75); }
+.tva .mgr-merge-mode, .tva .mgr-merge-group { border-color: var(--tva-line); border-radius: 4px; }

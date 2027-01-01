@@ -24,6 +24,7 @@
     <span id="counter">{{ job.done }}</span> / {{ job.total }}
     passage{{ '' if job.total == 1 else 's' }} · <span id="pct">{{ pct }}%</span>
   </p>
+  <p class="muted tiny"><span class="job-eta" data-wait-job="{{ job.id }}"></span></p>
   <p class="error" id="error"{% if not failed %} hidden{% endif %}>{{ job.message }}</p>
   <p><a href="/worlds/{{ world.id }}/import">Back to source</a></p>
 </section>

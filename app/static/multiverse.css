@@ -1,0 +1,270 @@
+/* The multiverse map — the world selector as a star field.
+
+   Each world is a node on a deterministic constellation (phyllotaxis spread computed
+   server-side), linked to its nearest neighbour by a faint line. World colour comes from a
+   per-node hue, so no two universes read alike. The canvas behind paints drifting parallax
+   stars; everything else is the same frosted violet the rest of the app uses. */
+
+body.mv main { max-width: 1040px; }
+
+.mv-hero {
+  position: relative;
+  margin: 0 0 1.2rem;
+}
+
+.mv-map {
+  position: relative;
+  width: 100%;
+  height: clamp(380px, 56vh, 620px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px);
+  background:
+    radial-gradient(60% 55% at 22% 18%, rgba(88, 60, 170, 0.34), transparent 70%),
+    radial-gradient(50% 50% at 82% 30%, rgba(180, 90, 170, 0.22), transparent 72%),
+    radial-gradient(60% 55% at 60% 92%, rgba(60, 120, 170, 0.20), transparent 74%),
+    #05030c;
+  box-shadow:
+    inset 0 0 120px rgba(0, 0, 0, 0.75),
+    0 24px 60px rgba(3, 1, 8, 0.6);
+  isolation: isolate;
+}
+
+/* Deep-space vignette over the stars so the map's edges fade into the page. */
+.mv-map::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  background: radial-gradient(120% 100% at 50% 50%, transparent 55%, rgba(4, 2, 10, 0.86) 100%);
+}
+
+.mv-stars {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Faint constellation lines between neighbouring worlds. */
+.mv-edges {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.mv-edges line {
+  stroke: rgba(196, 170, 255, 0.55);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The camera plate: edges and worlds sit on one layer that is panned and zoomed as a unit,
+   while the star canvas stays put behind it (with a light parallax). */
+.mv-world {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  transform-origin: 0 0;
+  will-change: transform;
+  cursor: grab;
+  touch-action: none;
+  --mv-inv: 1;
+}
+/* A camera move the buttons started glides; a drag follows the pointer with no easing. */
+.mv-map.mv-smooth .mv-world,
+.mv-map.mv-smooth .mv-stars { transition: transform 0.28s ease; }
+.mv-map.dragging { user-select: none; }
+.mv-map.dragging .mv-world { cursor: grabbing; }
+.mv-map.dragging .mv-node { pointer-events: none; }
+
+.mv-nodes {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+/* One world. Positioned by percentage of the map box, so the layout scales with it. */
+.mv-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  gap: 0.3rem;
+  padding: 0.6rem 0.7rem;
+  text-decoration: none;
+  color: #f1e9ff;
+  text-align: center;
+  border-radius: 14px;
+  transition: background 0.25s ease, transform 0.25s ease;
+  animation: mv-float 8s ease-in-out infinite alternate;
+  animation-delay: inherit;
+  max-width: 11rem;
+}
+.mv-node:hover,
+.mv-node:focus-visible {
+  background: rgba(183, 156, 248, 0.12);
+  transform: translate(-50%, -50%) scale(1.06);
+  outline: none;
+  z-index: 5;
+}
+
+.mv-orb {
+  --orb: 13px;
+  position: relative;
+  width: var(--orb);
+  height: var(--orb);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 34% 30%,
+    #fff 0,
+    hsl(var(--hue, 268) 95% 76%) 42%,
+    hsl(var(--hue, 268) 88% 48%) 100%
+  );
+  box-shadow:
+    0 0 10px hsl(var(--hue, 268) 100% 70% / 0.85),
+    0 0 26px hsl(var(--hue, 268) 100% 60% / 0.55),
+    0 0 48px hsl(var(--hue, 268) 100% 55% / 0.28);
+}
+
+/* A halo ring that breathes, so a live world reads as a live world. */
+.mv-orb::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  border: 1px solid hsl(var(--hue, 268) 100% 74% / 0.42);
+  animation: mv-pulse 3.6s ease-in-out infinite;
+}
+
+.mv-node[data-size="md"] .mv-orb { --orb: 17px; }
+.mv-node[data-size="lg"] .mv-orb { --orb: 21px; }
+
+/* The world's own thumbnail, if it has one, sits as its world-disc. */
+.mv-node.has-thumb .mv-orb {
+  --orb: 40px;
+  background: center / cover no-repeat var(--shot, none);
+  border: 2px solid hsl(var(--hue, 268) 100% 76% / 0.9);
+  box-shadow:
+    0 0 14px hsl(var(--hue, 268) 100% 70% / 0.9),
+    0 0 34px hsl(var(--hue, 268) 100% 60% / 0.6);
+}
+.mv-node.has-thumb[data-size="md"] .mv-orb { --orb: 46px; }
+.mv-node.has-thumb[data-size="lg"] .mv-orb { --orb: 54px; }
+
+.mv-name {
+  font-family: var(--serif);
+  font-size: 0.84rem;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  color: #f4ecff;
+  text-shadow: 0 0 14px hsl(var(--hue, 268) 100% 70% / 0.55), 0 1px 3px #000;
+  overflow-wrap: anywhere;
+}
+.mv-meta {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  color: #b8a9d6;
+  text-transform: uppercase;
+  white-space: nowrap;
+  opacity: 0.86;
+}
+
+/* Hover popover: the world's blurb, since a node has no room for it. */
+.mv-pop {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  translate: -50% 0;
+  /* Counter-scale against the camera so the blurb stays readable at any zoom. */
+  scale: var(--mv-inv, 1);
+  transform-origin: 50% 100%;
+  width: min(17rem, 70vw);
+  padding: 0.55rem 0.7rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  text-align: left;
+  color: #e6dcf8;
+  background: rgba(12, 7, 22, 0.96);
+  border: 1px solid hsl(var(--hue, 268) 90% 70% / 0.5);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+  pointer-events: none;
+  z-index: 6;
+}
+.mv-node:hover .mv-pop,
+.mv-node:focus-visible .mv-pop { opacity: 1; visibility: visible; }
+.mv-pop strong { color: hsl(var(--hue, 268) 100% 82%); font-weight: 600; }
+.mv-pop .mv-pop-hint { display: block; margin-top: 0.3rem; font-size: 0.68rem; color: #9d8fbe; }
+
+.mv-cam {
+  position: absolute;
+  right: 0.7rem;
+  bottom: 0.7rem;
+  z-index: 6;
+  display: flex;
+  gap: 0.3rem;
+}
+.mv-cam-btn {
+  width: 2rem;
+  height: 2rem;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 1rem;
+  line-height: 1;
+  color: #e6dcf8;
+  background: rgba(12, 7, 22, 0.72);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: none;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.mv-cam-btn:hover { border-color: var(--line-strong); transform: none; }
+.mv-cam-btn:active { transform: translateY(1px); }
+
+.mv-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.9rem;
+  color: #a99ec4;
+  z-index: 3;
+}
+
+@keyframes mv-float {
+  from { translate: 0 -4px; }
+  to { translate: 0 5px; }
+}
+@keyframes mv-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.32); opacity: 0.12; }
+}
+
+/* Small screens: shrink the map and keep nodes legible. */
+@media (max-width: 620px) {
+  .mv-map { height: clamp(320px, 52vh, 460px); }
+  .mv-name { font-size: 0.72rem; }
+  .mv-meta { font-size: 0.56rem; }
+  .mv-node { max-width: 7.5rem; padding: 0.4rem; }
+  .mv-pop { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-node { animation: none; }
+  .mv-orb::after { animation: none; opacity: 0.35; }
+  .mv-map.mv-smooth .mv-world,
+  .mv-map.mv-smooth .mv-stars { transition: none; }
+}

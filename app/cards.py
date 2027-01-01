@@ -223,10 +223,15 @@ def build_world(card: dict, fallback_name: str = "") -> dict:
             label = _text(entry.get("comment")) or _text(entry.get("name"))
             if not label:
                 label = keys[0] if keys else f"Lorebook entry {i}"
+            # SillyTavern's `constant` flag is the same idea as Dreamloom's trigger mode:
+            # a non-constant entry with keys is keyword-triggered ("when mentioned"), a
+            # constant one is always in the prompt. Preserving it keeps an imported
+            # worldbook from becoming a wall of always-on lore, exactly as ST ran it.
             seeds.append({
                 "kind": normalize_kind(entry.get("type") or entry.get("kind")),
                 "name": label,
                 "keywords": ", ".join(keys),
+                "trigger": "always" if entry.get("constant") or not keys else "keywords",
                 "values": {"content": content},
             })
 

@@ -9,8 +9,37 @@
    driven further down. */
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 </script>
+<script>
+/* The beat player opens itself on scene load only when the global option is on. Off by
+   default: the PLAY button on a reply still opens it on demand. */
+window.BEAT_AUTO_OPEN = {{ 'true' if beat_auto_open else 'false' }};
+window.BEAT_VOICE_BLIPS = {{ 'true' if voice_blips else 'false' }};
+window.BEAT_AMBIENT = {{ 'true' if ambient_audio else 'false' }};
+/* Alias/nickname -> canonical cast name, so the beat player's name-frequency count
+   matches nicknames ("Mom", "Indica") the same way the server-side dock order does. */
+window.CAST_ALIASES = {{ (aliases if aliases is defined else {})|tojson }};
+/* Reading-overlay translation: the model is on disk and this account can read `known`; a
+   click on a sentence in another language asks /translate for it and fades it in over the
+   prose. Off entirely when no model is installed. */
+window.TRANSLATE_READY = {{ 'true' if translate_ready else 'false' }};
+window.TRANSLATE_KNOWN = {{ (translate_known if translate_known is defined else [])|tojson }};
+window.TRANSLATE_TARGET = {{ (translate_target if translate_target is defined else '')|tojson }};
+/* How slowly a streamed reply is written out — a per-account setting (see STREAM_SPEED in
+   settings.py). Higher is slower, on purpose. */
+window.STREAM_SPEED = {{ (stream_speed if stream_speed is defined else 1.5)|tojson }};
+/* Whether a reply is written out as it arrives. Off waits for the whole turn and drops it in
+   once: the stream still runs, the page just does not paint the intermediate frames. */
+window.STREAM_REPLY = {{ 'true' if stream_reply is defined and stream_reply else 'false' }};
+</script>
+{# Comic lettering for the beat player only. Bangers is the display face (nameplates,
+   shouts, counters); Comic Neue is the balloon voice. Bunny Fonts mirrors Google Fonts and
+   takes the same query syntax as the base sheet, so the two sheets resolve through the one
+   already-preconnected origin. `display=swap` keeps the first paint immediate. #}
+<link rel="stylesheet" href="https://fonts.bunny.net/css?family=bangers:400|comic-neue:400,400i,700,700i&display=swap">
+<link rel="stylesheet" href="/static/beatplayer.css">
+<link rel="stylesheet" href="/static/prose.css">
 {% endblock %}
-{% block bodyclass %}rp{% endblock %}
+{% block bodyclass %}rp{% if view == 'prose' %} rp-prose{% endif %}{% endblock %}
 {% block body %}
 <style>
 /* Pinned cast: a rounded-rectangle strip below the nav header, taking 26% of the
@@ -19,7 +48,7 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 .cast-pin {
   position: sticky;
   top: 3.1rem;
-  z-index: 44;
+  z-index: 46;
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
@@ -36,9 +65,12 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 }
 .cast-pin[hidden] { display: none !important; }
 .cast-pin-face {
-  height: calc((26vh - 0.8rem) * var(--shrink, 1));
-  aspect-ratio: 3 / 4;
-  flex: 0 0 auto;
+  /* pins.js lays the banner out as a grid: every face gets an explicit square size and
+     position so balanced rows always fit. This is only the size before that measurement. */
+  height: calc(26vh - 0.8rem);
+  aspect-ratio: 1 / 1;
+  min-width: 0;
+  min-height: 0;
   border: none;
   background: rgba(6, 3, 12, 0.6);
   padding: 0;
@@ -51,22 +83,34 @@ if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   height: 100%;
   object-fit: cover;
   display: block;
+  border-radius: 10px;
 }
 .cast-pin-face:hover img.avatar {
   filter: brightness(1.1);
 }
+/* A cast member who is not on stage in this scene still gets a tile, but dimmed and dashed so
+   the rail also answers "who is actually here". */
+.cast-pin-face.away img.avatar { filter: grayscale(0.85) brightness(0.5); opacity: 0.5; }
+.cast-pin-face.away { border: 1px dashed var(--line); }
 /* When the cast-pin is visible, push the scene-bar's sticky position down so it
    stacks below the panel instead of overlapping it. */
-.cast-pin-face + .cast-pin-face { margin-left: var(--overlap, 0); }
-body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem) * var(--shrink, 1) + 0.8rem); }
+/* pins.js positions every tile itself on a grid, so no sibling margin is needed. */
+body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + 26vh); }
+</style>
 
+{% set cast_sorted = cast_order if cast_order is defined and cast_order else cast %}
 {% if messages %}
 <aside class="cast-pin" id="cast-pin" aria-label="Pinned cast" hidden>
-  {% for who in cast %}
+  {% set unpinned_low = (unpinned|map('lower')|list) if unpinned is defined else [] %}
+  {% set present_low = ((scene.present or '').split(',')|map('trim')|map('lower')|list) %}
+  {% for who in cast_sorted %}
+  {% if (who|lower) not in unpinned_low %}
   {% set _c = colors.get(who|lower) if colors is defined else none %}
-  <button type="button" class="cast-pin-face"{% if _c %} style="--who: {{ _c }}"{% endif %} title="{{ who }}" aria-label="{{ who }}">
+  {% set _away = present_low and (who|lower) not in present_low %}
+  <button type="button" class="cast-pin-face{% if _away %} away{% endif %}"{% if _c %} style="--who: {{ _c }}"{% endif %} title="{{ who }}{% if _away %} · off stage{% endif %}" aria-label="{{ who }}{% if _away %} (off stage){% endif %}">
     <img class="avatar" src="/avatars/{{ world.id }}?name={{ who|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.closest('.cast-pin-face').remove()">
   </button>
+  {% endif %}
   {% endfor %}
 </aside>
 {% endif %}
@@ -105,6 +149,16 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
       </details>
     </div>
   </details>
+  <div class="scene-view-toggle" role="group" aria-label="Read this scene as">
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/view">
+      <input type="hidden" name="view" value="chat">
+      <button type="submit" class="view-btn{% if view != 'prose' %} on{% endif %}" aria-pressed="{{ 'false' if view == 'prose' else 'true' }}" title="Chat — the transcript with beats and bubbles">Chat</button>
+    </form>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/view">
+      <input type="hidden" name="view" value="prose">
+      <button type="submit" class="view-btn{% if view == 'prose' %} on{% endif %}" aria-pressed="{{ 'true' if view == 'prose' else 'false' }}" title="Prose — the scene as one continuous document, like NovelAI or Mikupad">Prose</button>
+    </form>
+  </div>
   <button type="button" class="ghost scene-gear" id="drawer-btn" aria-controls="drawer" aria-expanded="false" title="Scene settings">⚙<span class="gear-label"> Settings</span></button>
 </div>
 
@@ -133,6 +187,21 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
   {% set wash = 'haze' %}
 {% endif %}
 
+{# Weather, from the place and the scene's own prose rather than the clock. It is a second
+   layer on the wash: the light says when, this says what the air is doing while you read. #}
+{% set wx = ((scene.location or '') ~ ' ' ~ ((intro_text if intro_text is defined else '') or '') ~ ' ' ~ (scene.agenda or ''))|lower %}
+{% if 'storm' in wx or 'thunder' in wx or 'lightning' in wx %}
+  {% set weather = 'storm' %}
+{% elif 'rain' in wx or 'downpour' in wx or 'drizzle' in wx or 'wet' in wx %}
+  {% set weather = 'rain' %}
+{% elif 'snow' in wx or 'blizzard' in wx or 'frost' in wx %}
+  {% set weather = 'snow' %}
+{% elif 'fog' in wx or 'mist' in wx %}
+  {% set weather = 'fog' %}
+{% else %}
+  {% set weather = '' %}
+{% endif %}
+
 {# The pending voice switch, said plainly and in the place the prompt spends it. It is the same
    string the assembler sends, so the strip is not a summary of the prompt — it is the prompt's
    own line. It stands until the ✕ dismisses it or the next switch replaces it, and it sits
@@ -149,21 +218,38 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
   </form>
 </p>
 
-<section class="stage" data-wash="{{ wash }}">
-  {% if scene.intro %}<p class="scene-intro">{{ scene.intro }}</p>{% endif %}
-  {% if scene.summary %}<p class="summary">{{ scene.summary }}</p>{% endif %}
+<div class="wash-weather" data-weather="{{ weather }}" aria-hidden="true"></div>
+<section class="stage" data-wash="{{ wash }}" data-weather="{{ weather }}"
+         data-scene-id="{{ scene.id }}" data-scene-title="{{ scene.title }}"
+         data-arc="{{ timeline.title }}"
+         data-scene-no="{{ '%02d'|format(scene_no or ((scene.position or 0) + 1)) }}"
+         data-when="{{ scene.when_at or '' }}" data-where="{{ scene.location or '' }}">
+  {# The opening is the transcript's first message now, so it renders as a message. #}
+  {% if quick_note is defined and quick_note %}
+  <p class="switch-note quick-note"><span>{{ quick_note }}</span></p>
+  {% endif %}
+  {% if scene.summary %}
+  <div class="recap" id="recap">
+    <button type="button" class="recap-x" aria-label="Dismiss recap" title="Dismiss">✕</button>
+    <p class="recap-title">Previously, on {{ scene.title }}</p>
+    <p class="summary">{{ scene.summary }}</p>
+  </div>
+  {% endif %}
   {% for m in messages %}
     {# A player turn is read from its own frozen speaker, not from who is being played now, so
-       switching voice never rewrites the beats already on the page. Rows written before the
-       column existed carry nothing and fall back to the scene's current player. The speaker is
-       also carried on the row as `data-fb`, because a repainted turn has to tint the same beats
-       the server would have tinted. #}
-    {% set fb = (m.speaker or scene.player) if m.role == 'user' else '' %}
+       switching voice never rewrites the beats already on the page. An empty speaker is a guide
+       turn: it never falls back to the current player and never renders as a character beat.
+       The speaker is also carried on the row as `data-fb`, because a repainted turn has to tint
+       the same beats the server would have tinted. #}
+    {% set fb = (m.speaker or '') if m.role == 'user' else '' %}
     {% set is_guide = m.role == 'user' and not m.speaker %}
-    {% set segs = m.content|speech(cast, fb) %}
-    {# The message's own cast line, off the first beat. That line is the whole attribution: the
-       faces at the top are drawn from it, and a beat only names itself where the model tagged
-       one. Nothing here guesses. #}
+    {# The player's own turn is parsed as theirs: a character turn only counts quoted
+       words as speech (everything else is their action/thought), and a guide turn is the
+       writer's narration — never another character's beat, whatever name it mentions. #}
+    {% set segs = m.content|speech(cast, fb, aliases if aliases is defined else none, m.role == 'user') %}
+    {# Who is in the message, off the first beat: the names its prose uses (plus, for older
+       replies, the names a legacy cast line gave). The faces at the top are drawn from that,
+       and a beat only names itself where the model tagged one. Nothing here guesses. #}
     {% set present = (segs|first).cast if segs else [] %}
     {% set solo = present[0] if present|length == 1 else '' %}
     {# A beat can own a speaker on its own — a `[char:Name]` tag — or borrow the only name on
@@ -185,9 +271,9 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
       {% endif %}
     {% endfor %}
     {% set fallback = solo or (others[0] if others|length == 1 else '') %}
-    <div class="msg {{ m.role }}{% if is_guide %} guide{% endif %}" data-mid="{{ m.id }}"{% if fb %} data-fb="{{ fb }}"{% endif %}>
+    <div class="msg {{ m.role }}{% if is_guide %} guide{% endif %}" data-mid="{{ m.id }}"{% if fb %} data-fb="{{ fb }}"{% endif %}{% if is_guide and m.guide_age is defined %} data-guide-age="{{ '%.1f'|format(m.guide_age) }}"{% endif %}>
       {% if pending and not failed and pending.message_id == m.id %}
-        <p class="gen-placeholder"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Generating…</p>
+        <p class="gen-placeholder"><span class="gen-star" aria-hidden="true">✦</span>Generating…</p>
       {% endif %}
       {% if present %}
         <div class="msg-cast{% if solo %} solo{% endif %}">
@@ -201,6 +287,7 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
           {% endfor %}
         </div>
       {% endif %}
+      {% set face_seen = namespace(owner='') %}
       {% for seg in segs %}
         {# Colour comes from the beat's own tag, or from the only name on the cast line when
            there is just one — so a solo reply keeps the tint it always had. Two names and no
@@ -210,76 +297,48 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
            against the speaker's own name, so the same person always speaks from the same
            corner; a beat with nobody on it keeps the plain left.
 
-           `--avatar` is that same speaker's face, and it serves two jobs: the portrait in this
-           section's header, and the ghost of it washed across the section behind the prose.
-           It is written only when the beat owns somebody, so an untagged narrator run has
-           neither. `owner` is also what decides the header face, so narration stays plain and
-           a character section is unmistakably theirs. #}
+           The face is drawn as a real <img> in its own column beside the prose, written only
+           when the beat owns somebody — an untagged narrator run has no portrait and stays
+           plain. `owner` is what decides it, so a character beat is unmistakably theirs. #}
         {% set owner = seg.name or fallback %}
+        {% set owner_key = owner|lower %}
+        {% set prev_owner = face_seen.owner %}
+        {# One face per run: consecutive paragraphs from the same speaker only print the
+           portrait once, so a reply that keeps returning to the same voice does not stack
+           the same avatar down the page. A narration beat clears the run, so the face comes
+           back when the character speaks again after a section of description. #}
+        {% set show_face = owner and owner_key != prev_owner %}
+        {% set face_seen.owner = owner_key if owner else '' %}
         {% set tint = colors.get(owner|lower) if owner else '' %}
         {% set voice = fonts.get(owner|lower) if owner else '' %}
-        {% set plate = seg.name if (seg.name and present|length > 1) else '' %}
-        <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}" data-side="{{ seg.side or 'left' }}"{% if owner or tint or voice %} style="{% if owner %}--avatar: url('/avatars/{{ world.id }}?name={{ owner|urlencode }}'); {% endif %}{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
+        {# The name plate follows the same run rule as the face: consecutive beats from one
+           speaker print the name once, so a spoken line and its aside do not stack the same
+           label down the page. A sleep-talk beat keeps its moon even mid-run. #}
+        {% set plate = seg.name if (seg.name and present|length > 1 and (owner_key != prev_owner or seg.asleep)) else '' %}
+        {% set bw = wash_for(owner) if owner else none %}
+        <div class="beat{% if owner %} as-char{% endif %}" data-kind="{{ seg.speaker }}" data-side="{{ seg.side or 'left' }}" data-owner="{{ owner }}"{% if owner and bw and bw.shape %} data-wash-shape="{{ bw.shape }}" data-wash-side="{{ bw.side }}"{% endif %}{% if owner or tint or voice %} style="{% if tint %}--who: {{ tint }}; {% endif %}{% if voice %}--font: {{ voice }};{% endif %}"{% endif %}>
+          {% if show_face %}
+            <img class="beat-portrait" src="/avatars/{{ world.id }}?name={{ owner|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+          {% endif %}
           {% if seg.speaker == 'state' %}<span class="state-tag">state</span>{% endif %}
-          {% if owner or plate %}
+          {% if plate %}
             <div class="beat-head">
-              {% if owner %}
-                <img class="avatar beat-face" src="/avatars/{{ world.id }}?name={{ owner|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
-              {% endif %}
-              {% if plate %}
-                <span class="who">{% if seg.asleep %}<span aria-hidden="true">🌙</span> {% endif %}{{ plate }}</span>
-              {% endif %}
+              <span class="who">{% if seg.asleep %}<span aria-hidden="true">🌙</span> {% endif %}{{ plate }}</span>
             </div>
           {% endif %}
           {# The marks are the theme's own pair, put back here because the split takes them off
              the run. The streamed beats use the identical pair, so a line does not change shape
              when the server's markup replaces it. #}
-          <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% if part.quoted %}<span class="q">“{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}”</span>{% elif part.action %}<span class="act">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
+          <div class="msg-body"{% if seg.html %} data-html="1"{% endif %}>{% for part in seg.parts %}{% set fx = part.fx or '' %}{% if part.quoted %}<span class="q"{% if fx %} data-fx="{{ fx }}"{% endif %}>“{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}”</span>{% elif part.action %}<span class="act"{% if fx %} data-fx="{{ fx }}"{% endif %}>{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif fx %}<span class="nn" data-fx="{{ fx }}">{% if part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}</span>{% elif part.html %}{{ part.text|safe }}{% else %}{{ part.text }}{% endif %}{% endfor %}</div>
         </div>
       {% endfor %}
+      {% if m.panel %}
+        <figure class="msg-panel">
+          <img src="/thumbs/{{ m.panel }}" alt="Comic panel for this reply" loading="lazy" decoding="async">
+        </figure>
+      {% endif %}
       {% if not pending %}
       <div class="msg-tools">
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind"
-              onsubmit="return confirm('Regenerate from here? This message is deleted along with everything after it, and the scene writes on from this point.')">
-          <input type="hidden" name="message_id" value="{{ m.id }}">
-          <input type="hidden" name="resume" value="1">
-          <input type="hidden" name="keep" value="0">
-          <button class="link" title="Regenerate from here — delete this message and everything after it, then generate again" aria-label="Regenerate from here">⟲</button>
-        </form>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind"
-              onsubmit="return confirm('Cut to here? Everything after this message is deleted. This message stays, and nothing is regenerated.')">
-          <input type="hidden" name="message_id" value="{{ m.id }}">
-          <input type="hidden" name="resume" value="0">
-          <input type="hidden" name="keep" value="1">
-          <button class="link" title="Cut to here — keep this message, delete everything after it" aria-label="Cut to here">✂</button>
-        </form>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch"
-              onsubmit="return confirm('Branch a new timeline from here? Everything up to this message is copied into a separate arc, and this one is left as it is.')">
-          <input type="hidden" name="message_id" value="{{ m.id }}">
-          <button class="link" title="Branch a new timeline from this message" aria-label="Branch a timeline from here">⑃</button>
-        </form>
-        {% if segs %}
-          {% set low_present = present|map('lower')|list %}
-          {% set offered = [] %}
-          {% set lows = [] %}
-          {% for n in cast %}{% if n|lower not in lows %}{% set _ = offered.append(n) %}{% set _ = lows.append(n|lower) %}{% endif %}{% endfor %}
-          {% for n in present %}{% if n|lower not in lows %}{% set _ = offered.append(n) %}{% set _ = lows.append(n|lower) %}{% endif %}{% endfor %}
-          <details class="msg-cast-edit">
-            <summary title="Who is in this message — tick the people in it" aria-label="Who is in this message">🎙</summary>
-            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/cast">
-              <p class="muted tiny">Tick everyone who speaks in this message or is present in it. The line is written into the text, so it is also what the model reads back on every later turn. Untick everyone for a reply that is only description.</p>
-              <div class="cast-tick">
-                {% for n in offered %}
-                  <label class="inline">
-                    <input type="checkbox" name="cast" value="{{ n }}"{% if n|lower in low_present %} checked{% endif %}>
-                    <span{% if colors.get(n|lower) %} style="--who: {{ colors.get(n|lower) }}"{% endif %}>{{ n }}</span>
-                  </label>
-                {% endfor %}
-              </div>
-              <div class="inline"><button class="ghost">Save cast</button></div>
-            </form>
-          </details>
-        {% endif %}
         <details class="msg-edit">
           <summary title="Edit this message" aria-label="Edit this message">✎</summary>
           <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/edit">
@@ -289,10 +348,64 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
             </div>
           </form>
         </details>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/delete"
-              onsubmit="return confirm('Delete just this message? Everything else stays put.')">
-          <button class="link" title="Delete just this message" aria-label="Delete this message">✕</button>
-        </form>
+        <details class="msg-more">
+          <summary title="More actions — regenerate, cut, branch, delete" aria-label="More actions">⋯</summary>
+          <div class="msg-more-body">
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+              <input type="hidden" name="message_id" value="{{ m.id }}">
+              <input type="hidden" name="resume" value="1">
+              <input type="hidden" name="keep" value="0">
+              <button class="ghost">⟲ Regenerate from here</button>
+              <span class="muted tiny">Deletes this message and everything after it, then the scene writes on from this point.</span>
+            </form>
+            <details class="msg-regen">
+              <summary>⟲ Regenerate with a change…</summary>
+              <form class="msg-regen-form" method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+                <input type="hidden" name="message_id" value="{{ m.id }}">
+                <input type="hidden" name="resume" value="1">
+                <input type="hidden" name="keep" value="0">
+                <label for="regen-{{ m.id }}" class="tiny-label">What should be different?</label>
+                <textarea id="regen-{{ m.id }}" name="guidance" rows="2" required
+                          placeholder="Keep the argument, but let her walk out instead of staying."></textarea>
+                <button class="ghost">Rewrite this message</button>
+                <span class="muted tiny">Deletes this message and everything after it, then revises it with this change in mind — the original is kept in front of the writer so it is edited, not replaced. A correction that states a world fact (a name, a detail, who someone is) also fixes the matching world entry.</span>
+              </form>
+            </details>
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/rewind">
+              <input type="hidden" name="message_id" value="{{ m.id }}">
+              <input type="hidden" name="resume" value="0">
+              <input type="hidden" name="keep" value="1">
+              <button class="ghost">✂ Cut to here</button>
+              <span class="muted tiny">Keeps this message and deletes everything after it. Nothing is regenerated.</span>
+            </form>
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/branch">
+              <input type="hidden" name="message_id" value="{{ m.id }}">
+              <button class="ghost">⑃ Branch a new timeline</button>
+              <span class="muted tiny">Copies everything up to this message into a separate arc; this one stays as it is.</span>
+            </form>
+            {% if m.role == 'assistant' %}
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/panel">
+              <button class="ghost">🖼 Draw a comic panel</button>
+              <span class="muted tiny">{{ 'Redraws' if m.panel else 'Draws' }} one panel for this reply and plays it on the type stage.</span>
+            </form>
+            {% if m.panel %}
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/panel/remove">
+              <button class="ghost">✕ Remove the panel</button>
+            </form>
+            {% endif %}
+            {% endif %}
+            {% if m.role == 'assistant' and m.introduced_names %}
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/avatars">
+              <button class="ghost">🎭 Redraw the new characters' avatars</button>
+              <span class="muted tiny">Redraws faces for {{ m.introduced_names|join(', ') }} — the characters this reply introduced — and leaves everyone else's alone.</span>
+            </form>
+            {% endif %}
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/messages/{{ m.id }}/delete">
+              <button class="ghost danger">✕ Delete this message</button>
+              <span class="muted tiny">Deletes just this one message. Everything else stays put.</span>
+            </form>
+          </div>
+        </details>
       </div>
       {% endif %}
     </div>
@@ -300,14 +413,15 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
     <p class="muted empty">Nothing written here yet. Set who you play, then start the scene.</p>
   {% endfor %}
   <div class="msg assistant streaming" id="live"{% if not pending or pending.message_id or failed %} hidden{% endif %}>
-    <p class="gen-placeholder"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Generating…</p>
+    <p class="gen-placeholder"><span class="gen-star" aria-hidden="true">✦</span>Generating…</p>
   </div>
 </section>
 
+<div class="toast bg-jobs" id="bg-jobs" hidden></div>
 <div class="toast{% if failed %} bad{% endif %}" id="gen"{% if not pending %} hidden{% endif %}>
-  <span class="dot"></span>
+  <span class="gen-star" id="gen-star" aria-hidden="true">✦</span>
   <span id="gen-label">{% if failed %}Generation failed: {{ pending.message or 'unknown error' }}{% else %}Generating…{% endif %}</span>
-  {% if pending %}<span class="job-tag">job #{{ pending.id }} · {{ pending.status }}</span>{% endif %}
+  {% if pending and pending.status == 'running' %}<span class="job-tag" data-wait-job="{{ pending.id }}"></span>{% endif %}
   {# Stop is a fetch, not a form post. A form post navigates, which tears this page's stream
      down and builds it again on the redirect — so the "Stopping…" below would be wiped inside a
      frame, the button would come back live, and the click would look like it had missed. It
@@ -325,7 +439,7 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
 <div class="dock">
   <div class="dock-inner">
     <form class="composer" id="composer" method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/message">
-      <textarea name="content" rows="1" placeholder="Write… (empty box + Send asks for a reply)" {% if not pending %}autofocus{% endif %}></textarea>
+      <textarea name="content" rows="1" placeholder="Write… (empty box + Send asks for a reply)">{{ draft|default('') }}</textarea>
     </form>
 
     {% set lower_cast = cast|map('lower')|list %}
@@ -338,36 +452,70 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
          else ('Who you play in this scene' if not narrating else 'Guiding — the AI plays everyone') %}
     <details class="pov{% if playing %} playing{% elif narrating %} narrating{% endif %}">
       <summary title="{{ pov_label }}" aria-label="{{ pov_label }}"
-               {% if pov_tint %}style="--who: {{ pov_tint }}{% if pov_font %}; --font: {{ pov_font }}{% endif %}"{% elif pov_font %}style="--font: {{ pov_font }}"{% endif %}>🎭</summary>
+               {% if pov_tint %}style="--who: {{ pov_tint }}{% if pov_font %}; --font: {{ pov_font }}{% endif %}"{% elif pov_font %}style="--font: {{ pov_font }}"{% endif %}>🎭<span class="pin-badge" id="pin-badge" hidden></span></summary>
 
       <div class="pov-pop">
         <div class="pov-cast">
           {% if cast %}
             <p class="muted tiny">Tap a character to play them straight away — everyone else, including whoever you were just playing, goes to the AI. Or guide to steer the AI's storytelling while it plays every character. Beats already on the page keep whoever wrote them.</p>
-            <div class="cast-chips">
-              {% for name in cast %}
-                {% set on = playing and ((scene.player or '')|lower == name|lower) %}
-                <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
-                  <input type="hidden" name="mode" value="character">
-                  <input type="hidden" name="player" value="{{ name }}">
-                  <button type="submit" class="chip{% if on %} on{% endif %}" data-name="{{ name }}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %} style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}{% if fonts.get(name|lower) %}; --font: {{ fonts.get(name|lower) }}{% endif %}"><span class="swatch"></span>{{ name }}</button>
-                </form>
-              {% endfor %}
-            </div>
           {% else %}
             <p class="muted tiny">Nobody is in this world yet — <a href="/worlds/{{ world.id }}/entities/new?kind=npc">add an NPC</a>, or guide, or name someone yourself.</p>
-            <div class="cast-chips"></div>
           {% endif %}
 
+          {# Guide leads the row, then the cast ordered by how often each name appears in the
+             latest message — the people this scene is about sit one tap away. Everyone else
+             follows in the usual order. #}
           <div class="cast-chips">
             <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
               <input type="hidden" name="mode" value="narrator">
               <button type="submit" class="chip{% if not playing %} on{% endif %}" data-mode="narrator" aria-pressed="{{ 'true' if not playing else 'false' }}" title="Guide — steer the AI's storytelling while it plays every character">Guide</button>
             </form>
+            {% for name in (cast_order if cast_order is defined and cast_order else cast) %}
+              {% set on = playing and ((scene.player or '')|lower == name|lower) %}
+              {% set rec = cast_mentions.get(name|lower, 0) if cast_mentions is defined else 0 %}
+              <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/mode">
+                <input type="hidden" name="mode" value="character">
+                <input type="hidden" name="player" value="{{ name }}">
+                <button type="submit" class="chip{% if on %} on{% endif %}{% if rec %} rec{% endif %}" data-name="{{ name }}"{% if on %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}{% if rec %} data-rec="{{ rec }}" title="Mentioned {{ rec }} time{{ '' if rec == 1 else 's' }} in the last message — recommended"{% endif %} style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}{% if fonts.get(name|lower) %}; --font: {{ fonts.get(name|lower) }}{% endif %}"><span class="swatch"></span>{{ name }}</button>
+              </form>
+            {% endfor %}
           </div>
+
+          {% if cast_sorted %}
+          <div class="turn-pin">
+            <p class="muted tiny"><strong>Only these in the next reply</strong> — tick names to close the cast for one turn. Leave all unticked and the AI may bring anyone in.</p>
+            <div class="turn-pin-list">
+              {% for name in cast_sorted %}
+                <label class="pin-item" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}">
+                  <input type="checkbox" name="cast_pin" value="{{ name }}" form="composer">
+                  <span class="pin-name">{{ name }}</span>
+                </label>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
 
           {% if messages %}
           <button type="button" class="cast-pin-fab cast-pin-inline" id="cast-pin-fab" aria-pressed="false" aria-controls="cast-pin" title="Pin the cast banner to the top of the scene" aria-label="Pin cast to top of scene">👥 Pin cast to top</button>
+          {% endif %}
+          {% if cast or (scene.player and playing) %}
+          {% set focus = scene.player if playing else (cast[0] if cast else '') %}
+          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/goal" class="pov-panel" id="goal-form" data-autosave>
+            <label>Inner thought
+              <input name="goal" id="goal-input" value="{{ goal_for.get((focus or '')|lower, '') }}" placeholder="Short-term aim or private thought…" autocomplete="off">
+            </label>
+            <label>For
+              <select name="name" id="goal-name">
+                {% for name in cast_sorted %}
+                  <option value="{{ name }}"{% if focus and (focus|lower) == (name|lower) %} selected{% endif %}>{{ name }}</option>
+                {% endfor %}
+                {% if focus and (focus|lower) not in lower_cast %}
+                  <option value="{{ focus }}" selected>{{ focus }}</option>
+                {% endif %}
+              </select>
+            </label>
+            <button>Save</button>
+          </form>
           {% endif %}
           <details class="pov-custom"{% if custom %} open{% endif %}>
             <summary{% if custom %} class="on"{% endif %}>Custom…</summary>
@@ -377,6 +525,7 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
               <button>Start playing</button>
             </form>
           </details>
+          <button type="button" class="pov-play" id="play-stage" title="Play this scene on the type stage">▶ Play this scene</button>
         </div>
       </div>
     </details>
@@ -397,6 +546,17 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
     <button type="button" class="ghost drawer-collapse" id="drawer-collapse" aria-label="Collapse settings panel" title="Collapse settings">‹</button>
     <h2>Scene settings</h2>
   </div>
+
+  <section class="drawer-block">
+    <h3>Last prompt</h3>
+    <p class="muted tiny">The exact messages sent to the model for the latest generation in this scene, verbatim.</p>
+    <button type="button" class="ghost" id="copy-last-prompt">Copy last full prompt</button>
+    <details class="prompt-last-view">
+      <summary class="muted tiny">View it here</summary>
+      <pre id="last-prompt-view" class="prompt-last-text">{{ scene.last_prompt or 'Nothing generated in this scene yet.' }}</pre>
+    </details>
+    <script type="application/json" id="last-prompt-data">{{ (scene.last_prompt or '')|tojson }}</script>
+  </section>
 
   {% if messages %}
   <section class="drawer-block">
@@ -427,19 +587,49 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
   <section class="drawer-block">
     <h3>Scene intro</h3>
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/intro" class="grid" data-autosave>
-      <textarea name="intro" rows="3" placeholder="A brief intro that sets the scene…">{{ scene.intro }}</textarea>
+      <textarea name="intro" rows="3" placeholder="Why they're here — the context behind the scene…">{{ intro_text if intro_text is defined else '' }}</textarea>
       <button class="ghost">Save intro</button>
     </form>
-    <p class="muted tiny">Shown at the top of the transcript to give context for how we got here. Generated when the scene is created, editable here.</p>
+    <p class="muted tiny">The context behind the scene — why the character we follow is here, and why now. Shown at the top of the transcript, generated when the scene is created, editable here.</p>
+  </section>
+
+  <section class="drawer-block">
+    <h3>Story POV & narrator</h3>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/pov" class="grid" data-autosave>
+      <label>Story POV
+        <select name="pov">
+          <option value="">Omniscient (default)</option>
+          {% for name in cast_sorted %}
+            <option value="{{ name }}"{% if (scene.pov or '')|lower == name|lower %} selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+          {% if scene.pov and (scene.pov|lower) not in lower_cast %}
+            <option value="{{ scene.pov }}" selected>{{ scene.pov }}</option>
+          {% endif %}
+        </select>
+      </label>
+      <label>Narrator
+        <select name="narrator">
+          <option value="">Omniscient (default)</option>
+          {% for name in cast_sorted %}
+            <option value="{{ name }}"{% if (scene.narrator or '')|lower == name|lower %} selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+          {% if scene.narrator and (scene.narrator|lower) not in lower_cast %}
+            <option value="{{ scene.narrator }}" selected>{{ scene.narrator }}</option>
+          {% endif %}
+        </select>
+      </label>
+      <button class="ghost">Save POV & narrator</button>
+    </form>
+    <p class="muted tiny">Story POV is whose head the story follows. Narrator is the voice telling it. Both default to omniscient and are separate settings, though you will usually set them to the same character.</p>
   </section>
 
   <section class="drawer-block">
     <h3>Reply length</h3>
     {% set want = scene.reply_paragraphs or 2 %}
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/length" class="grid" data-autosave>
-      <label class="inline"><input type="radio" name="paragraphs" value="2"{% if want == 2 %} checked{% endif %}> Short — 2 paragraphs</label>
-      <label class="inline"><input type="radio" name="paragraphs" value="4"{% if want == 4 %} checked{% endif %}> Medium — 4 paragraphs</label>
-      <label class="inline"><input type="radio" name="paragraphs" value="6"{% if want == 6 %} checked{% endif %}> Long — 6 paragraphs</label>
+      <label class="inline"><input type="radio" name="paragraphs" value="2"{% if want == 2 %} checked{% endif %}> Short — 2 paragraphs (~110 words)</label>
+      <label class="inline"><input type="radio" name="paragraphs" value="4"{% if want == 4 %} checked{% endif %}> Medium — 4 paragraphs (~220 words)</label>
+      <label class="inline"><input type="radio" name="paragraphs" value="6"{% if want == 6 %} checked{% endif %}> Long — 6 paragraphs (~330 words)</label>
       <button class="ghost">Set</button>
     </form>
     <p class="muted tiny">Short is the default because a long turn invents detail that later turns then have to honour. The next scene inherits whatever this one is set to.</p>
@@ -480,7 +670,7 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
       <label>Time<input name="time" value="{{ scene.time }}"></label>
       <details class="spoiler field-spoiler"{% if not (scene.agenda and scene.agenda_ai) %} open{% endif %}>
         <summary>Agenda</summary>
-        <textarea name="agenda" rows="2" placeholder="What is meant to happen here?">{{ scene.agenda }}</textarea>
+        <textarea name="agenda" rows="2" placeholder="Where is this scene leaning?">{{ scene.agenda }}</textarea>
       </details>
       <button>Update state</button>
     </form>
@@ -508,6 +698,7 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
       {% for x in extras %}
         <li>
           <strong>{{ x.title }}</strong>
+          <span class="muted tiny">{{ x.type }}</span>
           <span class="muted tiny">{{ x.content|truncate(60) }}</span>
           <form method="post" action="/worlds/{{ world.id }}/extras/{{ x.id }}/delete">
             <input type="hidden" name="back" value="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}">
@@ -521,6 +712,9 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
     <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/extras" class="grid">
       <input name="title" placeholder="Append a section — title" required>
       <textarea name="content" rows="2" placeholder="Text, with {{ '{{tokens}}' }}"></textarea>
+      <select name="type" aria-label="Entry type">
+        {% for t in entry_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+      </select>
       <button class="ghost">Append</button>
     </form>
     <p><a href="/presets">Edit presets</a></p>
@@ -539,6 +733,24 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
         <input name="title" placeholder="Next scene title (blank = the AI names it)">
         <input name="when" placeholder="When? (blank = the AI decides)" aria-label="Next scene timeframe" autocomplete="off">
         <input name="brief" placeholder="What do you want to happen? (blank = the AI decides)" aria-label="Next scene brief" autocomplete="off">
+        <select name="pov" aria-label="Story POV">
+          <option value="">POV: omniscient</option>
+          {% for name in cast_sorted %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+        </select>
+        <select name="narrator" aria-label="Narrator">
+          <option value="">Narrator: omniscient</option>
+          {% for name in cast_sorted %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+        </select>
+        {# Carry this scene's cast lock into the next one, so continuing a closed scene does not
+           quietly reopen it. Clearing the lock in the drawer here, then starting the next scene,
+           starts it open. #}
+        {% for name in (scene.present or '').split(',') if name.strip() %}
+        <input type="hidden" name="present" value="{{ name.strip() }}">
+        {% endfor %}
+        {% if (scene.present or '').strip() %}
+        <p class="muted tiny">Cast lock carries over: {{ scene.present }}. Untick them in the Cast box above first if the next scene is somewhere else.</p>
+        {% endif %}
+        <label class="inline tiny"><input type="checkbox" name="blank" value="1"> Blank — no AI planning or opening</label>
         <button class="link">＋ start the next scene</button>
       </form>
       {% endif %}
@@ -551,7 +763,7 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
     <h3>Cast</h3>
     {% if cast %}
       <ul class="list">
-      {% for name in cast %}
+      {% for name in cast_sorted %}
         <li>
           <img class="avatar" src="/avatars/{{ world.id }}?name={{ name|urlencode }}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
           <span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>
@@ -559,7 +771,21 @@ body:has(.cast-pin:not([hidden])) .scene-bar { top: calc(3.1rem + (26vh - 0.8rem
         </li>
       {% endfor %}
       </ul>
-      <p class="muted tiny">Their look, personality and voice go into the prompt. Edit them from the world's entity list.</p>
+      <p class="muted tiny">Their look, personality and voice go into the prompt. <a href="/worlds/{{ world.id }}/characters">Edit the characters →</a></p>
+      {% set locked_names = ((scene.present or '').split(',')|map('trim')|map('lower')|list) %}
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/present" class="cast-lock" data-autosave>
+        <p class="muted tiny"><strong>Who is in this scene.</strong> Tick the people physically here. With any ticked, the AI treats the scene as closed — nobody from elsewhere in the world can walk in or be named as present. Leave every box unticked to keep the whole cast available. Anyone you name in your own message is brought in for that turn regardless.</p>
+        <div class="cast-lock-list">
+        {% for name in cast_sorted %}
+          <label class="cast-lock-item">
+            <input type="checkbox" name="present" value="{{ name }}"{% if name|lower in locked_names %} checked{% endif %}>
+            <span class="swatch" style="--who: {{ colors.get(name|lower) or 'var(--accent)' }}"></span>
+            <span>{{ name }}</span>
+          </label>
+        {% endfor %}
+        </div>
+        <button class="ghost">Save scene cast</button>
+      </form>
     {% else %}
       <p class="muted tiny">Nothing here yet, so every beat is narration.</p>
     {% endif %}
@@ -587,6 +813,42 @@ const WORLD_ID = {{ world.id }};
 /* Name → font family, for whoever in this world has chosen a voice. Already resolved
    server-side, so a beat only has to look its speaker up and hand the string to CSS. */
 const FONTS = {{ fonts|tojson }};
+/* Who the player is playing right now, and the mode. The live stream paints its own beats
+   before the server's markup swaps in; an untagged beat borrows the one non-player name on
+   the cast line exactly as the server template does, and without this it streamed plain grey
+   and only got its colour, face and font once the turn closed. `applyPov` keeps these current. */
+let SCENE_PLAYER = {{ (scene.player or '')|tojson }};
+let SCENE_MODE = {{ (scene.mode or '')|tojson }};
+/* Names whose entry is marked "keep out of the pinned cast", lowercased. The rail's tiles drop
+   them; the message's own cast strip and the beat colours are untouched. */
+const UNPINNED = {{ (unpinned if unpinned is defined else [])|tojson }};
+/* Who is actually on stage in this scene — `scene.present`, the ticked list from scene creation.
+   Empty means the whole cast is available, in which case nobody is marked off-stage. */
+const PRESENT = ({{ (scene.present or '')|tojson }} || "")
+  .split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+/* Stream diagnostics (`?debug=1`). Read here rather than in the pending-turn block because
+   the composer is built before a turn exists, and the flag has to survive the send: the
+   composer posts, the server redirects to `?job=N`, and without carrying it the panel would
+   be built for the one turn it is not watching. */
+const STREAM_DEBUG = new URLSearchParams(location.search).has("debug");
+
+/* The avatar wash's silhouette and corner, mirrored from `speech.wash_for` so a streamed beat
+   and its server-rendered twin pick the same mask. The mix must match the server's exactly:
+   same multiplier, same 32-bit mask, same modulus order. */
+const WASH_SHAPES = ["star", "circle", "blob", "hexagon", "heart", "diamond"];
+function washFor(name) {
+  const key = (name || "").trim().toLowerCase();
+  if (!key) return { shape: "", side: "left" };
+  let total = 5381; /* DJB2 offset — the same seed `speech._mix` uses. */
+  for (let i = 0; i < key.length; i++) {
+    /* `>>> 0` keeps the value unsigned, matching Python's non-negative mix; `& 0xFFFFFFFF`
+       alone yields a signed int in JS and would go negative past 2^31, skewing the modulus. */
+    total = ((total * 33 + key.charCodeAt(i)) & 0xFFFFFFFF) >>> 0;
+  }
+  const shape = WASH_SHAPES[total % WASH_SHAPES.length];
+  const side = Math.floor(total / WASH_SHAPES.length) % 2 === 0 ? "left" : "right";
+  return { shape, side };
+}
 
 function face(name) {
   const img = document.createElement("img");
@@ -627,15 +889,25 @@ function castStrip(names) {
    there is one; a plate is only added where a tag named somebody and the strip holds more
    than one, since otherwise the strip directly above already says it.
 
-   The header portrait is the section's own face, and it is a real `<img>` — the same picture
-   the `--avatar` ghost washes across the section, but visible at plate scale. It is skipped
-   for a state block, which is machine output and belongs to nobody. */
-function beat(seg) {
+   The portrait is that speaker's own face as a real `<img>` in the beat's first column. A
+   state block owns nobody and gets none. */
+function beat(seg, prevOwner) {
   const list = seg.cast || [];
   const solo = list.length === 1 ? list[0] : "";
-  const owner = seg.name || solo;
+  /* An untagged beat borrows a speaker exactly as the server template does: the only name on
+     the cast line, or — when the line holds several — the one non-player name left once the
+     scene's current player is dropped. Streaming without this left untagged beats plain grey
+     until the finished markup swapped in and tinted them. */
+  const playerLow = (SCENE_PLAYER || "").toLowerCase();
+  const playing = SCENE_MODE === "character" && !!playerLow;
+  const others = playing
+    ? list.filter((n) => (n || "").toLowerCase() !== playerLow)
+    : list;
+  const fallback = solo || (others.length === 1 ? others[0] : "");
+  const owner = seg.name || fallback;
   const el = document.createElement("div");
   el.className = "beat" + (owner ? " as-char" : "");
+  el.dataset.owner = owner || "";
   /* The speaker rides into the DOM as `data-kind` unchanged, so a `[set_state]` block survives
      the stream as a state beat and does not lose its styling on the way in. `data-side` is
      chosen by the server from the speaker's name, so a live beat and its saved twin arrive
@@ -645,13 +917,29 @@ function beat(seg) {
   const who = (owner || "").toLowerCase();
   if (colors[who]) el.style.setProperty("--who", colors[who]);
   if (FONTS[who]) el.style.setProperty("--font", FONTS[who]);
-  /* The same `--avatar` the template writes, so a beat rebuilt here — a player turn repainted
-     on a point-of-view switch — keeps the face the server's markup would have hung behind it.
-     The quotes are safe to type into the value: `encodeURIComponent` has already turned any
-     quote in the name into `%22`. */
+  /* The portrait is a real <img> in its own grid column beside the prose, so a face whose
+     file is missing simply drops out instead of leaving an empty coloured plate behind.
+     Consecutive paragraphs from the same owner share one face: the portrait is only drawn
+     when the speaker differs from the beat before it (or there is no beat before it). The
+     server template applies the identical rule, so a streamed reply and its saved twin
+     look the same. */
+  const repeat = owner && prevOwner && owner.toLowerCase() === String(prevOwner).toLowerCase();
   if (owner) {
-    const src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(owner);
-    el.style.setProperty("--avatar", 'url(\"' + src + '\")');
+    /* The wash keeps the portrait column reserved on a repeat beat, so the prose stays
+       aligned under the paragraph that carried the face; only the <img> itself is skipped. */
+    const wash = washFor(owner);
+    el.dataset.washShape = wash.shape;
+    el.dataset.washSide = wash.side;
+    if (!repeat) {
+      const img = document.createElement("img");
+      img.className = "beat-portrait";
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(owner);
+      img.addEventListener("error", () => img.remove());
+      el.append(img);
+    }
   }
 
   if (seg.speaker === "state") {
@@ -661,14 +949,12 @@ function beat(seg) {
     el.append(tag);
   }
 
-  const plate = seg.name && list.length > 1 ? seg.name : "";
+  /* The name plate follows the portrait's run rule: consecutive beats from the same speaker
+     print their name once, so a spoken line and its aside do not stack the same label down the
+     page. Sleep-talk keeps its moon even mid-run. */
+  const plate = seg.name && list.length > 1 && (!repeat || seg.asleep) ? seg.name : "";
   const head = document.createElement("div");
   head.className = "beat-head";
-  if (owner && seg.speaker !== "state") {
-    const img = face(owner);
-    img.className = "avatar beat-face";
-    head.append(img);
-  }
   if (plate) {
     const label = document.createElement("span");
     label.className = "who";
@@ -697,6 +983,8 @@ function beat(seg) {
     const wrap = document.createElement("span");
     if (quoted) wrap.className = "q";
     else if (action) wrap.className = "act";
+    else if (part.fx) wrap.className = "nn";
+    if (part.fx) wrap.dataset.fx = part.fx;
     if (quoted) {
       if (part.html) wrap.innerHTML = "\u201c" + part.text + "\u201d";
       else wrap.textContent = "\u201c" + part.text + "\u201d";
@@ -705,7 +993,7 @@ function beat(seg) {
     } else {
       wrap.textContent = part.text;
     }
-    if (quoted || action || part.html) body.append(wrap);
+    if (quoted || action || part.html || part.fx) body.append(wrap);
     else body.append(document.createTextNode(part.text));
   }
   el.append(body);
@@ -728,6 +1016,10 @@ const NEAR_BOTTOM = 120;
 const scroller = document.scrollingElement || document.documentElement;
 let stick = true;
 let userMoved = false;
+/* True while a reply is streaming into this page. The stage grows with every paragraph and
+   the reader must be able to sit on any line they like: nothing drags the viewport while
+   a turn is live, however tall the page gets. */
+let liveTurn = false;
 
 const atBottom = () =>
   scroller.scrollHeight - scroller.scrollTop - window.innerHeight <= NEAR_BOTTOM;
@@ -787,7 +1079,7 @@ function watchStage() {
   const stage = document.querySelector(".stage");
   if (!stage) return;
   if (watcher) watcher.disconnect();
-  watcher = new ResizeObserver(() => requestAnimationFrame(() => { if (stick) jump(); }));
+  watcher = new ResizeObserver(() => requestAnimationFrame(() => { if (stick && !liveTurn) jump(); }));
   watcher.observe(stage);
 }
 
@@ -809,6 +1101,19 @@ watchStage();
    Growth is capped at a share of the viewport rather than at a pixel figure, because the
    useful ceiling is how much of the screen a draft may take — a fixed number is cramped on a
    phone and pointless on a desktop. Past the cap the box scrolls instead. */
+/* Keep the debug flag on the turn it is meant to watch (see STREAM_DEBUG above).
+
+   `getAttribute`/`setAttribute` rather than `form.action`: the send buttons carry
+   `name="action"`, and `HTMLFormElement` is [LegacyOverrideBuiltIns] — a named control
+   shadows the form's own `action` property, so `form.action` returned the button element and
+   `.includes` threw on every page load. The attribute cannot be shadowed. */
+if (STREAM_DEBUG) {
+  const form = document.getElementById("composer");
+  if (form) {
+    const url = form.getAttribute("action") || "";
+    form.setAttribute("action", url + (url.includes("?") ? "&" : "?") + "debug=1");
+  }
+}
 const composerBox = document.querySelector(".composer textarea");
 const dock = document.querySelector(".dock");
 
@@ -890,7 +1195,12 @@ function paintUser(mid, segments) {
   const frag = document.createDocumentFragment();
   const strip = castStrip(segments[0].cast || []);
   if (strip) frag.append(strip);
-  for (const seg of segments) frag.append(beat(seg));
+  let prevOwner = "";
+  for (const seg of segments) {
+    const el = beat(seg, prevOwner);
+    prevOwner = el.dataset.owner || "";
+    frag.append(el);
+  }
   msg.replaceChildren(frag);
   if (tools) msg.append(tools);
 }
@@ -899,6 +1209,11 @@ function applyPov(d) {
   const playing = d.mode === "character" && d.player;
   const who = (d.player || "").toLowerCase();
   let named = false;
+  /* Keep the live beat builder's view of the mode/player in step: an untagged streamed beat
+     borrows the same non-player cast name the server template would, so a switch mid-scene
+     changes how the next streamed reply is tinted too. */
+  SCENE_PLAYER = d.player || "";
+  SCENE_MODE = d.mode || "";
 
   povBox.classList.toggle("playing", !!playing);
   /* Narrating is its own state and the trigger has to show it: "nobody is being played" and
@@ -970,6 +1285,56 @@ document.addEventListener("submit", async (e) => {
   }
 });
 
+/* "Previously, on …": the scene recap as a card that can be dismissed for good. The choice is
+   per scene in localStorage; `recapSync` re-applies it after a stage swap, because finish()
+   rebuilds the transcript markup and the fresh card would otherwise come back. */
+const RECAP_KEY = "recap-off-{{ scene.id }}";
+function recapSync() {
+  const card = document.getElementById("recap");
+  if (!card) return;
+  let off = false;
+  try { off = localStorage.getItem(RECAP_KEY) === "1"; } catch (e) {}
+  card.hidden = off;
+  const btn = card.querySelector(".recap-x");
+  if (btn && !btn.dataset.wired) {
+    btn.dataset.wired = "1";
+    btn.addEventListener("click", () => {
+      card.hidden = true;
+      try { localStorage.setItem(RECAP_KEY, "1"); } catch (e) {}
+    });
+  }
+}
+window.recapSync = recapSync;
+recapSync();
+
+/* A guide turn dims behind a blur five seconds after it was sent: the direction is given and
+   the writer should not have to keep reading it back over the prose. Clicking the message
+   brings it out again — the edit form hangs off the same message row, so the way to fix a
+   direction is the same click that lets you read it. `guideBlurSync` re-wires a stage swapped
+   in by finish(), where every fresh row has forgotten it was already wired. */
+(function guideBlur() {
+  const BLUR_AFTER = 5000;
+  function wire(msg) {
+    if (msg.dataset.guideWired) return;
+    msg.dataset.guideWired = "1";
+    const age = Number(msg.dataset.guideAge || "0") * 1000;
+    const wait = Math.max(0, BLUR_AFTER - age);
+    if (wait <= 0) msg.classList.add("guide-blur");
+    else setTimeout(() => { if (!msg.dataset.guideOpen) msg.classList.add("guide-blur"); }, wait);
+    msg.addEventListener("click", (ev) => {
+      if (!msg.classList.contains("guide-blur")) return;
+      if (ev.target.closest("a, button, input, textarea, summary, form, details")) return;
+      msg.classList.remove("guide-blur");
+      msg.dataset.guideOpen = "1";
+    });
+  }
+  function sync() {
+    document.querySelectorAll(".msg.guide[data-guide-age]").forEach(wire);
+  }
+  window.guideBlurSync = sync;
+  sync();
+})();
+
 const sceneFold = document.getElementById("scene-fold");
 const wideHead = window.matchMedia("(min-width: 561px)");
 const syncHead = () => { sceneFold.open = wideHead.matches; };
@@ -1002,6 +1367,7 @@ document.addEventListener("keydown", (e) => {
 const genBox = document.getElementById("gen");
 const genText = document.getElementById("gen-label");
 const sendBtn = document.getElementById("send-btn");
+const composerForm = document.getElementById("composer");
 document.getElementById("composer").addEventListener("submit", (e) => {
   const action = e.submitter ? e.submitter.value : "send";
   if (action === "add") return;
@@ -1010,6 +1376,62 @@ document.getElementById("composer").addEventListener("submit", (e) => {
   genBox.hidden = false;
   sendBtn.disabled = true;
 });
+
+/* Desktop composer ergonomics: the cursor is already in the box and Enter sends.
+
+   Autofocus is done here rather than with the `autofocus` attribute on the textarea, because
+   that fires on phones too and raises the keyboard for a message nobody has started writing.
+   This is gated on a fine pointer, so a touch device is left alone.
+
+   Enter sends (the same as pressing Send, empty box and all), while Shift+Enter or
+   Ctrl/Cmd+Enter still insert a newline — the textarea's own default, left untouched. */
+const desktopPointer = !window.matchMedia
+  || window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
+function focusComposer() {
+  if (!desktopPointer || !composerBox) return;
+  if (document.activeElement === composerBox) return;
+  try { composerBox.focus({ preventScroll: true }); } catch (e) { composerBox.focus(); }
+  const end = composerBox.value.length;
+  try { composerBox.setSelectionRange(end, end); } catch (e) { /* no selection on this element */ }
+}
+window.focusComposer = focusComposer;
+focusComposer();
+addEventListener("pageshow", focusComposer);
+
+if (composerBox) {
+  composerBox.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter") return;
+    /* A composition run (IME) owns its Enter — it commits the candidate, it does not send. */
+    if (ev.isComposing || ev.keyCode === 229) return;
+    if (ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    /* While a reply is still generating the send button is disabled — leave Enter to the
+       textarea then, so a newline still works and the keystroke is not swallowed. */
+    if (sendBtn.disabled) return;
+    ev.preventDefault();
+    if (typeof composerForm.requestSubmit === "function") {
+      composerForm.requestSubmit(sendBtn);
+    } else {
+      composerForm.submit();
+    }
+  });
+}
+
+// Per-turn cast pin: the ticked names ride on the composer submit as `cast_pin`, so the
+// badge on the 🎭 trigger has to show how many are armed while the menu is shut.
+const pinBoxes = Array.from(document.querySelectorAll('input[name="cast_pin"][form="composer"]'));
+const pinBadge = document.getElementById("pin-badge");
+const povDetails = document.querySelector("details.pov");
+function syncPin() {
+  const n = pinBoxes.filter((b) => b.checked).length;
+  if (pinBadge) {
+    pinBadge.hidden = !n;
+    pinBadge.textContent = n;
+  }
+  if (povDetails) povDetails.classList.toggle("pinned", n > 0);
+}
+pinBoxes.forEach((b) => b.addEventListener("change", syncPin));
+syncPin();
 </script>
 
 {% if pending %}
@@ -1019,16 +1441,88 @@ const jobState = "{{ pending.status }}";
 const pendingMid = {{ pending.message_id or "null" }};
 const genToast = document.getElementById("gen");
 const genLabel = document.getElementById("gen-label");
+const genStar = document.getElementById("gen-star");
 const live = document.getElementById("live");
 
-/* No streaming. The turn is held as a "Generating…" placeholder and the whole reply appears
-   in one piece when it is done: `finish()` below fetches the finished page and swaps the
-   transcript in, so the reader never watches a half-written paragraph grow and never sees
-   the beats of a line that is still being decided. The stream is still opened, because `done`
-   and `error` are the two things it is needed for; only its `segments` events go unpainted.
+/* The star pulses while the turn is in flight and spins once prose is actually landing. The
+   gateway prefills for ten to twenty seconds before the first delta, so without the pulse a
+   live turn looks identical to a dead one. Each chunk re-arms the spin; a long quiet stretch
+   drops back to the pulse rather than leaving the star frozen or spinning over nothing. */
+let starTimer = 0;
+function stirStar() {
+  if (!genStar) return;
+  genStar.classList.remove("waiting");
+  genStar.classList.add("spin");
+  clearTimeout(starTimer);
+  starTimer = setTimeout(() => {
+    if (closed || !genStar) return;
+    genStar.classList.remove("spin");
+    genStar.classList.add("waiting");
+  }, 4000);
+}
 
-   The target is still resolved, because a failed turn leaves whatever half-arrived on screen
-   and a pending regenerate has to know which message to clean up after. */
+/* Streaming has begun: collapse the toast to just its Stop button. The reply arriving on the
+   page is the progress display, so a floating "✦ Generating…" pill on top of it says the
+   opposite of what is happening. */
+function markStreaming() {
+  if (!genToast || closed) return;
+  if (genToast.classList.contains("streaming")) return;
+  genToast.classList.add("streaming");
+  clearTimeout(starTimer);
+  if (genStar) genStar.classList.remove("spin", "waiting");
+}
+
+/* Stream diagnostics, off unless the page is opened as `?debug=1`. The panel is deliberately
+   plain: one line per event with the turn's clock beside it, so a reply that stalls before its
+   first paragraph and a reply whose paragraphs are not reaching the page read as two different
+   things. Every line is mirrored to the console under `[dreamloom:stream]`. */
+const DEBUG = STREAM_DEBUG;
+const dbgStart = performance.now();
+const dbgStamp = () => ((performance.now() - dbgStart) / 1000).toFixed(2) + "s";
+let dbgBox = null;
+let dbgLog = null;
+
+function dbgPanel() {
+  if (!DEBUG || dbgBox) return;
+  dbgBox = document.createElement("div");
+  dbgBox.className = "dbg";
+  dbgBox.id = "dbg";
+  const head = document.createElement("div");
+  head.className = "dbg-head";
+  head.textContent = "stream debug · job #" + jobId;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "link";
+  close.textContent = "✕";
+  close.setAttribute("aria-label", "Close stream debug");
+  close.addEventListener("click", () => dbgBox.remove());
+  head.append(close);
+  dbgLog = document.createElement("div");
+  dbgLog.className = "dbg-log";
+  dbgBox.append(head, dbgLog);
+  document.body.append(dbgBox);
+}
+
+function dbg(line) {
+  console.debug("[dreamloom:stream] " + dbgStamp() + " " + line);
+  if (!DEBUG) return;
+  dbgPanel();
+  const row = document.createElement("div");
+  row.className = "dbg-row";
+  row.textContent = dbgStamp() + "  " + line;
+  dbgLog.append(row);
+  while (dbgLog.childElementCount > 40) dbgLog.firstElementChild.remove();
+  dbgLog.scrollTop = dbgLog.scrollHeight;
+}
+
+/* The turn paints live. Each `segments` event carries the reply parsed up to the last
+   paragraph break, and `paintLive` below diffs the beats against what is already on screen
+   and fades in only the new ones. `finish()` still swaps in the server's markup when the turn
+   closes, both to pick up the tools strip and to settle the last beat; the signature diff
+   means the beats that already streamed are not re-dealt.
+
+   The target is resolved first: a regenerate paints into the existing message row, and a
+   fresh turn paints into the placeholder bubble. */
 let target = pendingMid ? document.querySelector('.msg[data-mid="' + pendingMid + '"]') : null;
 if (target) {
   live.hidden = true;
@@ -1040,15 +1534,286 @@ if (target) {
    running job lands on the start of the message it is filling in. `stick` goes off with it: a
    reply arriving below the fold must not drag the view off the sentence it just wrote. */
 stick = false;
+liveTurn = true;
+/* Scroll anchoring would still move the page under the reader when a beat lands above the
+   anchor node (the cast strip is prepended, the typing hint rides the end of the target).
+   Off for the length of the turn; the settled markup gets the default back. */
+const liveStage = document.querySelector(".stage");
+if (liveStage) liveStage.style.overflowAnchor = "none";
 toStartSoon(target);
 watchStage();
 
 let closed = false;
 
+/* Streaming paint. `segments` is the whole reply parsed so far; the server publishes only at
+   a paragraph break, so each event carries finished beats and never half a sentence. Beats
+   already on screen are matched by their signature and left alone — only the new ones fade
+   in over three seconds, one paragraph after another, until the reply is finished. */
+const SEP = String.fromCharCode(31);
+const beatSig = (seg) => (seg.speaker || "") + SEP + (seg.name || "") + SEP +
+  (seg.parts || [{ text: seg.text, quoted: false }])
+    .map((p) => (p.quoted ? "q" : p.action ? "a" : "") + (p.text || ""))
+    .join(SEP);
+
+/* Paragraph pacing. The gateway can hand over a whole reply in a second or two and the
+   server publishes every finished beat as soon as it lands, so several paragraphs arrive in
+   the same SSE frame and used to be painted in one go — the reply appeared all at once
+   however much of it streamed. The beats are queued and revealed one at a time here at a
+   readable pace, so a fast reply is still read paragraph by paragraph rather than snapping
+   in, and the view stays on the first paragraph instead of chasing the foot of the page. */
+let latest = [];          /* newest full segment list from the server */
+let shown = [];           /* beats actually on screen: { sig, el } */
+let primed = false;
+let quietFirst = target !== live;
+let revealTimer = 0;
+let revealAt = 0;         /* when the next paragraph is allowed to start, as performance.now() */
+let streamOver = false;   /* the job's `done` arrived; finish once the queue drains */
+/* A paragraph is mid-reveal until this timestamp. A new `segments` frame arriving while one is
+   still being written out must wait rather than start the next: the reply is read one
+   paragraph at a time, never two at once. */
+let typingUntil = 0;
+
+/* The account's stream pace: 1 is the plain wording speed and higher is deliberately slower,
+   so a fast gateway still reads paragraph by paragraph. Every delay below is multiplied by
+   it, which is what makes the pace a per-user dial rather than a constant. */
+const STREAM_PACE = Math.max(0.5, Math.min(6, Number(window.STREAM_SPEED) || 1.5));
+
+const REVEAL_FIRST = Math.round(650 * STREAM_PACE); /* ms before the first paragraph appears */
+const REVEAL_STEP = 750;  /* ms between paragraphs, before the pace */
+const REVEAL_MAX = 1600;  /* cap so a long paragraph does not stall the turn */
+
+function beatLen(seg) {
+  return (seg.parts || [{ text: seg.text || "" }])
+    .map((p) => p.text || "").join(" ").length;
+}
+
+function syncCast(segments) {
+  const cast = (segments[0] && segments[0].cast) || [];
+  const castKey = cast.join(SEP);
+  const strip = target.querySelector(":scope > .msg-cast");
+  if (!cast.length) {
+    if (strip) strip.remove();
+  } else if (!strip || strip.dataset.castKey !== castKey) {
+    const fresh = castStrip(cast);
+    if (fresh) {
+      fresh.dataset.castKey = castKey;
+      if (strip) strip.replaceWith(fresh);
+      else target.prepend(fresh);
+    }
+  }
+}
+
+/* A `segments` frame only updates what is queued; `pump` is what actually paints, one beat at
+   a time. The server may push a new, longer list while the queue is still draining — the
+   prefix diff below keeps what is already on screen and reveals the rest in order. */
+function paintLive(segments) {
+  if (closed || !segments) return;
+  stirStar();
+  /* Streaming switched off: nothing is painted until the turn lands, when finish() swaps the
+     whole reply in at once. `latest` stays empty so the `done` pump falls straight through to
+     finish() instead of revealing a single queued paragraph. The toast keeps its label too —
+     collapsing it to a bare Stop button would read as an empty wait. */
+  if (!window.STREAM_REPLY) { latest = []; return; }
+  if (segments.length) markStreaming();
+  latest = segments;
+  for (const p of target.querySelectorAll(".gen-placeholder")) p.remove();
+  if (!primed) {
+    primed = true;
+    /* A reload into a running job arrives with the partial prose already in the markup;
+       clearing it lets the first event redraw the same beats without doubling them. */
+    if (target !== live) {
+      for (const el of target.querySelectorAll(":scope > .beat, :scope > .msg-cast")) el.remove();
+    }
+  }
+  if (latest.length) syncCast(latest);
+  pump();
+}
+
+/* Write the newest paragraph out a character at a time.
+
+   A streamed reply used to fade in over three seconds, which reads as a paragraph dissolving
+   rather than as someone speaking. Splitting the beat into per-character spans lets one CSS
+   delay formula do the staggering; nothing here runs on a timer and nothing touches text
+   after the paint.
+
+   Only the beat that just arrived is touched, and only when it is being revealed live. The
+   split is temporary: finish() replaces the whole stage with the server's own markup, so the
+   spans never reach a settled transcript. Returns how long the reveal takes, in ms, so pump
+   can hold the next paragraph until this one has landed. */
+const TYPE_CEIL = 2600;   /* longest a paragraph may take to write itself out */
+const TYPE_STEP = 16;     /* ms per character, before the ceiling squeezes it */
+
+function typeBeat(el) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => ((n.nodeValue || "").trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  let total = 0;
+  for (const node of nodes) total += node.nodeValue.length;
+  if (!total) return 0;
+
+  /* The slowest part of a long paragraph is the ceiling, so the per-character step shrinks to
+     fit rather than the reveal running on for half a minute. Spaces are kept as plain text
+     but still advance the index, so word gaps do not stutter. */
+  const step = Math.max(6, Math.min(TYPE_STEP, TYPE_CEIL / total)) * STREAM_PACE;
+  let i = 0;
+  for (const node of nodes) {
+    const frag = document.createDocumentFragment();
+    for (const ch of node.nodeValue) {
+      if (ch === " " || ch === "\n") { frag.append(document.createTextNode(ch)); i++; continue; }
+      const sp = document.createElement("span");
+      sp.className = "tw";
+      sp.style.setProperty("--i", i++);
+      sp.textContent = ch;
+      frag.append(sp);
+    }
+    node.replaceWith(frag);
+  }
+  el.classList.add("typing");
+  el.style.setProperty("--step", step.toFixed(2) + "ms");
+  return Math.round(total * step);
+}
+
+/* Fold the typing spans back into plain prose once a paragraph has finished writing itself.
+
+   Until then every letter is its own element, so nothing downstream (sentence detection for
+   the translation overlay, the text effects, copying) can see a whole sentence. This runs at
+   the end of the paragraph's own reveal and hands the settled beat to the translation
+   overlay, so a line in another language can be read while the reply is still streaming. */
+function settleBeat(el, translate) {
+  if (!el || !el.isConnected) return;
+  el.classList.remove("typing");
+  el.style.removeProperty("--step");
+  el.querySelectorAll("span.tw").forEach((sp) => {
+    sp.replaceWith(document.createTextNode(sp.textContent || ""));
+  });
+  el.normalize();
+  if (translate && window.TranslateOverlay && typeof window.TranslateOverlay.scan === "function") {
+    window.TranslateOverlay.scan(el);
+  }
+}
+
+/* The server says who the turn is about to attribute its next beat to (see `_hint_for`),
+   so the dead air between paragraphs is spent in the right person's mouth: their face and
+   three dots under the last finished beat. Removal is by emptiness - an empty name clears
+   the indicator, which is what the server sends once a paragraph lands. */
+let hintEl = null;
+function showHint(name) {
+  if (closed || !window.STREAM_REPLY) return;
+  name = (name || "").trim();
+  if (!name) {
+    if (hintEl) { hintEl.remove(); hintEl = null; }
+    return;
+  }
+  if (hintEl && hintEl.dataset.name === name) return;
+  if (!hintEl) {
+    hintEl = document.createElement("div");
+    hintEl.className = "beat next-hint";
+    target.append(hintEl);
+  }
+  hintEl.dataset.name = name;
+  hintEl.replaceChildren();
+  const who = (name || "").toLowerCase();
+  if (colors[who]) hintEl.style.setProperty("--who", colors[who]);
+  const face = document.createElement("img");
+  face.className = "hint-face";
+  face.alt = "";
+  face.src = "/avatars/" + WORLD_ID + "?name=" + encodeURIComponent(name);
+  face.addEventListener("error", () => face.remove());
+  const label = document.createElement("span");
+  label.className = "hint-who";
+  label.textContent = name;
+  const dots = document.createElement("span");
+  dots.className = "hint-dots";
+  dots.setAttribute("aria-label", name + " is writing");
+  dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
+  hintEl.append(face, label, dots);
+}
+
+function pump() {
+  if (closed) return;
+  clearTimeout(revealTimer);
+  revealTimer = 0;
+  const sigs = latest.map(beatSig);
+  /* Beats already painted are frozen. A later frame can carry a reworded list — the cast-line
+     repair rewrites the reply server-side, a template edit can shift a signature — and the old
+     prefix diff popped mismatched beats off the screen and re-revealed them, which reads as the
+     stream overwriting text the reader has already read. Nothing shown is ever removed here;
+     only the tail beyond what is on screen is painted. A frame that diverges from the painted
+     prefix simply appends nothing until the next one lines up, and the turn still settles: the
+     `done` frame calls finish(), which swaps in the server's own markup for the whole reply. */
+  if (shown.length < sigs.length) {
+    /* One paragraph at a time, strictly. While the paragraph on screen is still being written
+       out, or the pause scheduled after it has not run out yet, a frame that has just arrived
+       waits for the scheduled next beat instead of cutting the pause short — a fast gateway
+       that publishes two paragraphs in one breath still reads as one after another. */
+    const now = performance.now();
+    const wait = Math.max(revealAt - now, typingUntil - now);
+    if (wait > 0) {
+      revealTimer = setTimeout(pump, wait + 30);
+      return;
+    }
+    const i = shown.length;
+    const prevEl = i > 0 ? shown[i - 1].el : null;
+    const el = beat(latest[i], prevEl ? (prevEl.dataset.owner || "") : "");
+    el.dataset.sig = sigs[i];
+    let typed = 0;
+    /* A beat that resumes from a reload was already read on screen; typing it again would
+       replay the whole reply. Only a beat arriving live gets the session. */
+    if (!quietFirst) typed = typeBeat(el);
+    target.append(el);
+    shown.push({ sig: sigs[i], el });
+    /* Once this paragraph has finished writing itself out, fold the per-character spans back
+       into plain prose and hand it to the translation overlay, so a line in another language
+       can be read while the reply is still streaming. */
+    if (typed) {
+      typingUntil = performance.now() + typed + 60;
+      setTimeout(() => { if (!closed) settleBeat(el, true); }, typed + 60);
+    } else {
+      typingUntil = 0;
+    }
+    quietFirst = false;
+    stirStar();
+    if (typeof window.castPinSync === "function") window.castPinSync();
+    /* The typing indicator belongs under the newest beat, so it rides to the end. */
+    if (hintEl) target.append(hintEl);
+    dbg("reveal " + (i + 1) + " / " + sigs.length + " · len=" + beatLen(latest[i])
+      + " · onscreen=" + shown.length);
+    /* Hold the next paragraph until this one has finished writing itself, so a fast reply
+       does not stack two half-written paragraphs on top of each other. */
+    /* The typing time in `typed` is already paced, so only the idle half is scaled here. */
+    const gap = Math.max(
+      typed + Math.round(320 * STREAM_PACE),
+      Math.min(REVEAL_MAX, REVEAL_STEP + Math.round(beatLen(latest[i]) * 3)) * STREAM_PACE
+    );
+    const delay = shown.length === 1 ? REVEAL_FIRST : gap;
+    revealAt = performance.now() + delay;
+    revealTimer = setTimeout(pump, delay);
+    return;
+  }
+  quietFirst = false;
+  if (streamOver) finish();
+}
+
 function settle() {
   closed = true;
+  clearTimeout(starTimer);
+  clearTimeout(revealTimer);
+  typingUntil = 0;
+  revealAt = 0;
+  if (genToast) genToast.classList.remove("streaming");
+  if (hintEl) { hintEl.remove(); hintEl = null; }
+  if (genStar) genStar.classList.remove("spin", "waiting");
   genToast.hidden = true;
   document.getElementById("send-btn").disabled = false;
+  liveTurn = false;
+  const settledStage = document.querySelector(".stage");
+  if (settledStage) settledStage.style.overflowAnchor = "";
+  /* `stick` stays off through the settle. finish() swaps the stage on the next tick, and
+     handing following back here let the ResizeObserver that swap armed call jump() and snap
+     the page to the newest line the moment the reply finished. finish() gives it back after
+     the swap instead. */
 }
 
 function fail(message) {
@@ -1059,6 +1824,7 @@ function fail(message) {
      seconds look like it had never been written. Only the "Generating…" placeholder is swept
      out, and the empty placeholder bubble hides itself through `.msg.streaming:empty`. */
   for (const p of target.querySelectorAll(".gen-placeholder")) p.remove();
+  genToast.classList.remove("streaming");
   genToast.hidden = false;
   genToast.classList.add("bad");
   genLabel.textContent = "Generation failed: " + (message || "unknown error");
@@ -1088,9 +1854,45 @@ function fail(message) {
 
    The switch strip is outside the stage and so is untouched by the swap. It is not spent by a
    turn any more either, so it simply stays on screen — which is the point of it. */
+/* The status bar is outside the stage, so swapping the transcript leaves the clock stale:
+   a turn that called set_state and moved the scene to evening would still read "late morning"
+   in the header. Copy the fresh values across rather than replacing the bar, because the bar
+   owns the drawer button's listener and the fold state. */
+function syncHeader(doc) {
+  const bar = document.querySelector(".scene-bar");
+  const freshBar = doc.querySelector(".scene-bar");
+  if (!bar || !freshBar) return;
+  const copy = (selector) => {
+    const a = bar.querySelectorAll(selector);
+    const b = freshBar.querySelectorAll(selector);
+    a.forEach((el, i) => {
+      if (b[i] && el.textContent !== b[i].textContent) el.textContent = b[i].textContent;
+    });
+  };
+  copy("#scene-title");
+  copy(".state-glance .glance .val");
+  copy(".state-grid dd");
+  copy("#pov-state");
+  const hide = bar.querySelector(".state-grid .spoiler");
+  if (hide && freshBar.querySelector(".state-grid .spoiler")) {
+    /* An agenda that was invented and has since been typed by hand stops being a spoiler. */
+    const freshAgenda = freshBar.querySelector(".state-grid dd:nth-of-type(2)");
+  }
+}
+
+/* A one-shot breath of light when the hour changes, so the wash settles instead of snapping. */
+function flashWash() {
+  const root = document.documentElement;
+  root.classList.remove("wash-flash");
+  void root.offsetWidth;
+  root.classList.add("wash-flash");
+  setTimeout(() => root.classList.remove("wash-flash"), 1300);
+}
+
 async function finish() {
   if (closed) return;
   settle();
+  dbg("finish · swapping the stage in");
   try {
     const r = await fetch(location.pathname, { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -1103,9 +1905,40 @@ async function finish() {
        flicker for the sake of one new reply. `replayed` settles all of it; only the message
        that just landed keeps its entrance. */
     fresh.classList.add("replayed");
+    /* The clock wash the stage carries before the swap, so a turn that moved the hour can be
+       told apart from one that did not. */
+    const oldWash = here.dataset.wash || "";
+    /* The turn ending is not a reason to move the reader: they have been watching this reply
+       arrive and the swap keeps the page the same height. Read the scroll position before the
+       subtree is replaced and put it back after, instead of snapping anywhere. */
+    stick = false;
+    const keepY = scroller.scrollTop;
     here.replaceWith(fresh);
+    /* Put back any translation overlays the reader had open — including ones that appeared
+       while this reply was still streaming. The finished markup is the server's own and
+       carries no overlay spans, so without this they would vanish at the moment the turn
+       closes. Every translation involved is already cached client-side, so it costs nothing. */
+    if (window.TranslateOverlay && typeof window.TranslateOverlay.restore === "function") {
+      window.TranslateOverlay.restore(fresh);
+    }
+    syncHeader(doc);
+    if (window.recapSync) window.recapSync();
+    if (window.guideBlurSync) window.guideBlurSync();
+    if ((fresh.dataset.wash || "") !== oldWash) flashWash();
     watchStage();
     history.replaceState(history.state, "", location.pathname);
+    /* Put the reader back exactly where they were before the swap — no jump to the new
+       message, and no snapping to the foot of the page when the message is shorter than the
+       viewport and scrolling to its top would clamp to the maximum. */
+    scrollToY(keepY);
+    /* Hand the flag back to the reader only once the swap has settled. Setting it in the same
+       frame let the ResizeObserver the swap just armed fire jump() two frames later and snap
+       the page to the foot the instant the reply finished — the end-of-stream jump. Two
+       frames is enough for the swap's own layout and that observer callback to pass with
+       `stick` still off. */
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      stick = atBottom();
+    }));
 
     /* The reply is the message this job was writing; failing that — a turn whose message row
        was still being created when the page loaded — the last real one in the fresh stage. The
@@ -1113,20 +1946,41 @@ async function finish() {
     const landed = (pendingMid && fresh.querySelector('.msg[data-mid="' + pendingMid + '"]'))
       || Array.from(fresh.querySelectorAll(".msg")).filter((n) => n.id !== "live").pop();
     if (landed) {
-      landed.classList.add("fresh");
-      /* A reply is read beat by beat, so it arrives that way too: each beat a step after the
-         last, capped so a long turn costs less than a paragraph's worth of waiting. The delay
-         is set on the beat and picked up by the bubble inside it. */
-      Array.from(landed.querySelectorAll(".beat")).forEach((b, i) => {
-        b.style.setProperty("--d", Math.min(i * 90, 900) + "ms");
-      });
+      const beats = Array.from(landed.querySelectorAll(".beat"));
+      const done = shown.length;
+      /* Whatever already streamed has been read; re-dealing that entrance is a flicker. Only
+         the beats that never streamed — or the whole message when the stream painted nothing —
+         get the step-in. The delay is set on the beat and picked up by the bubble inside it. */
+      if (!done) {
+        landed.classList.add("fresh");
+        beats.forEach((b, i) => b.style.setProperty("--d", Math.min(i * 90, 900) + "ms"));
+      } else {
+        beats.slice(done).forEach((b, i) => {
+          b.classList.add("fresh");
+          b.style.setProperty("--d", Math.min(i * 90, 450) + "ms");
+        });
+      }
     }
-    stick = false;
-    if (landed) toStartSoon(landed);
-    else jump();
+    /* A reply that just landed is performed, not just appended: hand it to the beat player so
+       each statement arrives as its own balloon. Deferred past this frame so the stage swap and
+       scroll settle first, and skipped when the browser can't run it. */
+    /* The reply that just finished streaming is handed to the beat player to perform. With
+       auto-open on, `perform` opens the stage at this reply's first beat and lets it play;
+       with the flag off it is a no-op and the chat transcript already holds the whole turn. */
+    if (landed && landed.classList.contains("assistant") && window.BeatPlayer) {
+      if (typeof window.BeatPlayer.perform === "function") {
+        window.BeatPlayer.perform(pendingMid);
+      } else {
+        window.BeatPlayer.offer();
+      }
+    }
   } catch (err) {
-    console.warn("[dreamloom] could not settle the turn in place — reloading", err);
-    location.reload();
+    /* A failed settle fetch (a template half-saved while the turn ran, a transient 500) must
+       not throw away the reply that already streamed. Keep what is on screen; a reload would
+       re-render the transcript and flash the whole turn away. Only a page where nothing
+       streamed at all still reloads, so the stored reply can be read. */
+    console.warn("[dreamloom] could not settle the turn in place", err);
+    if (!shown.length) location.reload();
   }
 }
 
@@ -1139,7 +1993,7 @@ async function probe() {
     const d = await r.json();
     if (d.status === "error") { fail(d.message); return true; }
     if (d.status === "cancelled") { finish(); return true; }
-    if (d.status === "done") { finish(); return true; }
+    if (d.status === "done") { streamOver = true; pump(); return true; }
   } catch (err) {
     console.warn("[dreamloom] status probe failed for job " + jobId, err);
   }
@@ -1164,9 +2018,13 @@ async function stop() {
   if (stopping || closed) return;
   stopping = true;
   stopBtn.disabled = true;
+  genToast.classList.remove("streaming");
   genToast.hidden = false;
   genToast.classList.remove("bad");
   genLabel.textContent = "Stopping…";
+  /* No more chunks will be painted, so the star stops rather than spinning on a dead stream. */
+  clearTimeout(starTimer);
+  if (genStar) genStar.classList.remove("spin", "waiting");
 
   let ok = true;
   try {
@@ -1202,14 +2060,57 @@ if (jobState === "error") {
 } else if (jobState === "cancelled") {
   finish();
 } else {
-  const source = new EventSource("/jobs/" + jobId + "/stream");
-  source.addEventListener("done", () => { source.close(); finish(); });
+  /* The turn is live and the first delta may be twenty seconds away: signal life now. */
+  if (genStar) genStar.classList.add("waiting");
+  dbg("open job " + jobId + " · state=" + jobState + " · target=" +
+    (target === live ? "live" : "msg #" + pendingMid));
+  const source = new EventSource("/jobs/" + jobId + "/stream" + (DEBUG ? "?debug=1" : ""));
+  source.addEventListener("open", () => dbg("connected"));
+  source.addEventListener("segments", (e) => {
+    let data;
+    try { data = JSON.parse(e.data); } catch (err) { dbg("bad segments frame: " + e.data.slice(0, 80)); return; }
+    const segs = data.segments || [];
+    const st = data.stats || {};
+    dbg("segments #" + (st.sent != null ? st.sent : "?")
+      + " · chars=" + (st.chars != null ? st.chars : "?")
+      + " · beats=" + segs.length
+      + (st.at != null ? " · server@" + st.at + "s" : "")
+      + (st.beats != null && st.beats !== segs.length ? " · server beats=" + st.beats : ""));
+    paintLive(segs);
+    showHint(data.hint || "");
+  });
+  source.addEventListener("hint", (e) => {
+    let d;
+    try { d = JSON.parse(e.data); } catch (err) { return; }
+    dbg("hint · " + (d.name || "(clear)"));
+    showHint(d.name || "");
+  });
+  source.addEventListener("done", (e) => {
+    dbg("done " + (e.data || "{}") + " · shown=" + shown.length + " beats");
+    source.close();
+    /* The turn is finished on the server; the queued paragraphs are still being revealed.
+       `pump` calls `finish()` once the last beat has been painted. */
+    streamOver = true;
+    showHint("");
+    pump();
+  });
   source.addEventListener("error", (e) => {
-    if (!e.data) return;
+    if (!e.data) { dbg("stream error (no payload — reconnecting)"); return; }
+    dbg("error " + e.data.slice(0, 120));
     source.close();
     fail(JSON.parse(e.data).message);
   });
   probe();
+  /* With streaming off nothing is painted, so the stream's `done` frame is the only thing
+     that ends the wait. A stream that dies before it left the page on "Generating…" until
+     Stop was pressed. Poll the job directly as well, so the reply always lands the moment
+     the turn really ends. */
+  if (!window.STREAM_REPLY) {
+    const watch = setInterval(async () => {
+      if (closed) { clearInterval(watch); return; }
+      if (await probe()) clearInterval(watch);
+    }, 1200);
+  }
 }
 </script>
 {% endif %}
@@ -1248,14 +2149,21 @@ if (jobState === "error") {
      is case-insensitive (names are lowercased on insert and lookup). */
   const failed = new Set();
 
-  /* The cast from the last message that has a cast line. */
+  /* Entries marked "keep out of the pinned cast", lowercased like `failed` and skipped the
+     same way, so a walk-on on the cast line never claims a tile. */
+  const unpinnedSet = new Set((UNPINNED || []).map((n) => String(n).toLowerCase()));
+
+  /* The cast from the last AI message that has a cast line. A player or guide turn is
+     skipped, so sending a message never reshuffles the pinned faces — they hold until
+     the next reply lands. */
   const lastCast = () => {
-    const msgs = document.querySelectorAll('.msg');
+    const msgs = document.querySelectorAll('.msg:not(.user)');
     for (let i = msgs.length - 1; i >= 0; i--) {
       const cast = msgs[i].querySelector('.msg-cast');
       if (cast) {
         return Array.from(cast.querySelectorAll('.cast-face .who'))
-          .map(el => el.textContent.trim());
+          .map(el => el.textContent.trim())
+          .filter((name) => !unpinnedSet.has(name.toLowerCase()));
       }
     }
     return [];
@@ -1278,6 +2186,11 @@ if (jobState === "error") {
     b.className = 'cast-pin-face';
     b.title = name;
     b.setAttribute('aria-label', name);
+    if (PRESENT.length && !PRESENT.includes(name.toLowerCase())) {
+      b.classList.add('away');
+      b.title = name + ' · off stage';
+      b.setAttribute('aria-label', name + ' (off stage)');
+    }
     if (color) b.style.setProperty('--who', color);
     const img = document.createElement('img');
     img.className = 'avatar';
@@ -1300,17 +2213,24 @@ if (jobState === "error") {
      has already failed. The `syncing` flag stops the MutationObserver from re-triggering
      sync() while sync() itself is modifying the rail. */
   let syncing = false;
+  let shownKey = "";
   const sync = () => {
+    const names = lastCast().filter((name) => !failed.has(name.toLowerCase()));
+    const key = names.map((n) => n.toLowerCase()).join("\u0001");
+    /* Same cast, same rail: rebuilding for the same faces only re-fetches and flickers the
+       avatars, which would otherwise happen once per streamed paragraph. */
+    if (key === shownKey && rail.childElementCount === names.length) return;
+    shownKey = key;
     syncing = true;
     rail.replaceChildren();
-    for (const name of lastCast()) {
-      if (failed.has(name.toLowerCase())) continue;
-      rail.appendChild(faceFor(name, colorFor(name)));
-    }
+    for (const name of names) rail.appendChild(faceFor(name, colorFor(name)));
     syncing = false;
   };
 
   sync();
+  /* The turn painter calls this once per streamed paragraph — and only once one has landed,
+     so the pinned faces never move ahead of the prose. */
+  window.castPinSync = sync;
   let t = 0;
   new MutationObserver(() => {
     if (syncing) return;
@@ -1321,5 +2241,61 @@ if (jobState === "error") {
 </script>
 {% endif %}
 
+<script>
+(function copyPrompt() {
+  const btn = document.getElementById("copy-last-prompt");
+  const holder = document.getElementById("last-prompt-data");
+  if (!btn || !holder) return;
+  let text = "";
+  try { text = JSON.parse(holder.textContent || "\"\""); } catch (e) { text = holder.textContent || ""; }
+
+  async function copy(value) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try { await navigator.clipboard.writeText(value); return true; } catch (e) { /* fall through */ }
+    }
+    const box = document.createElement("textarea");
+    box.value = value;
+    box.setAttribute("readonly", "");
+    box.style.position = "fixed";
+    box.style.opacity = "0";
+    box.style.left = "-9999px";
+    document.body.appendChild(box);
+    box.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    box.remove();
+    return ok;
+  }
+
+  btn.addEventListener("click", async () => {
+    if (!text) {
+      if (window.toast) toast("Nothing to copy — nothing generated yet.", "error");
+      return;
+    }
+    const ok = await copy(text);
+    if (window.toast) toast(ok ? "Last prompt copied." : "Copy failed — open \"View it here\" to select it.", ok ? undefined : "error");
+  });
+})();
+</script>
+
+<script>
+(function goalQuick() {
+  const form = document.getElementById("goal-form");
+  if (!form) return;
+  const sel = document.getElementById("goal-name");
+  const input = document.getElementById("goal-input");
+  if (!sel || !input) return;
+  const store = {{ goal_for|tojson }};
+  const key = () => (sel.value || "").toLowerCase();
+  sel.addEventListener("change", () => { input.value = store[key()] || ""; });
+  form.addEventListener("submit", () => { store[key()] = input.value.trim(); });
+})();
+</script>
+
 <script src="/static/pins.js" defer></script>
+<script src="/static/cues.js" defer></script>
+<script src="/static/textfx.js" defer></script>
+<script src="/static/translate.js" defer></script>
+<script src="/static/beatplayer.js" defer></script>
+<script src="/static/bgjobs.js" defer></script>
 {% endblock %}

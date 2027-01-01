@@ -1,0 +1,269 @@
+/* The Characters room — the cast, quick-editable in one place.
+
+   Sits on the TVA amber palette beside the timeline desk, the Writer and the builder. Each
+   character is one card: face and name at the top, the prompt-reading fields as autosaving
+   forms, and the rest of the fields folded away under “More fields & face”. */
+
+body.ch-page main { max-width: 1180px; }
+
+.ch { display: grid; gap: 0.85rem; }
+
+/* ---------- header ---------- */
+
+.ch-head { display: grid; gap: 0.3rem; }
+.ch-kicker {
+  margin: 0;
+  font-family: var(--tva-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.18em;
+  color: var(--tva-muted);
+  text-transform: uppercase;
+}
+.ch-head h1 {
+  margin: 0;
+  font-family: var(--tva-mono);
+  font-size: 1.5rem;
+  letter-spacing: 0.1em;
+  color: var(--tva-accent);
+  text-shadow: 0 0 22px var(--tva-glow);
+}
+.ch-sub { margin: 0.15rem 0 0; max-width: 74ch; font-size: 0.78rem; line-height: 1.55; color: var(--tva-text); }
+.ch-meta {
+  margin: 0.25rem 0 0;
+  font-family: var(--tva-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  color: var(--tva-muted);
+}
+.ch-meta a { color: var(--tva-accent); }
+
+.ch-alert {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.76rem;
+  border: 1px solid var(--tva-line);
+}
+.ch-alert.error { color: var(--tva-warn); border-color: var(--tva-warn); background: rgba(255, 90, 60, 0.1); }
+.ch-alert.ok { color: #b6e37a; border-color: var(--tva-line); background: rgba(150, 200, 90, 0.07); }
+
+/* ---------- search ---------- */
+
+.ch-tools { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.ch-search-wrap {
+  display: flex; align-items: center; gap: 0.4rem;
+  flex: 1 1 18rem; min-width: 0;
+  padding: 0.32rem 0.6rem;
+  border: 1px solid var(--tva-line);
+  background: rgba(8, 5, 2, 0.6);
+}
+.ch-search-wrap:focus-within { border-color: var(--tva-accent); }
+.ch-search-wrap .ico { flex: none; color: var(--tva-muted); }
+.ch-search {
+  flex: 1; min-width: 0; border: none; background: transparent;
+  color: var(--tva-text); font-family: var(--tva-mono); font-size: 0.8rem;
+}
+.ch-search:focus { outline: none; box-shadow: none; }
+.ch-found { font-family: var(--tva-mono); letter-spacing: 0.05em; }
+
+/* ---------- cards ---------- */
+
+.ch-list { display: grid; gap: 0.75rem; }
+
+.ch-card {
+  border: 1px solid var(--tva-line);
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 176, 58, 0.03) 0 1px, transparent 1px 22px),
+    linear-gradient(180deg, rgba(20, 14, 6, 0.78), rgba(9, 6, 3, 0.9));
+  padding: 0.7rem 0.85rem;
+  display: grid;
+  gap: 0.6rem;
+  scroll-margin-top: 5rem;
+}
+.ch-card[hidden] { display: none; }
+
+.ch-card-head { display: flex; align-items: flex-start; gap: 0.65rem; }
+.ch-face {
+  flex: none; width: 3.1rem; height: 3.1rem;
+  border-radius: 10px; object-fit: cover; display: block;
+  border: 1px solid var(--tva-line-strong);
+  background: rgba(6, 3, 2, 0.6);
+}
+.ch-face-blank {
+  display: grid; place-items: center;
+  font-family: var(--tva-mono); font-size: 1.2rem; color: var(--tva-muted);
+}
+.ch-name { flex: 1; min-width: 0; }
+.ch-name h2 {
+  margin: 0; font-family: var(--tva-mono); font-size: 1rem;
+  letter-spacing: 0.04em; overflow-wrap: anywhere;
+}
+.ch-name h2 a { color: var(--tva-accent); text-decoration: none; }
+.ch-name h2 a:hover { text-decoration: underline; }
+.ch-tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.3rem 0 0; }
+.ch-tag {
+  font-family: var(--tva-mono); font-size: 0.6rem; letter-spacing: 0.08em;
+  text-transform: uppercase; padding: 0.05rem 0.4rem;
+  border: 1px solid var(--tva-line); color: var(--tva-muted);
+}
+.ch-imp-always { color: #ffd9a3; border-color: rgba(255, 180, 90, 0.5); background: rgba(255, 180, 90, 0.12); }
+.ch-imp-high { color: var(--tva-accent-2); border-color: rgba(255, 122, 60, 0.45); }
+.ch-imp-low { opacity: 0.75; }
+.ch-alias { text-transform: none; letter-spacing: 0; }
+.ch-open {
+  flex: none; font-family: var(--tva-mono); font-size: 0.68rem;
+  color: var(--tva-muted); text-decoration: none; white-space: nowrap;
+}
+.ch-open:hover { color: var(--tva-accent); }
+
+/* ---------- fields ---------- */
+
+.ch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.5rem 0.7rem;
+}
+.ch-field { display: grid; gap: 0.15rem; min-width: 0; }
+.ch-field-wide { grid-column: 1 / -1; }
+.ch-field label {
+  font-family: var(--tva-mono); font-size: 0.6rem; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--tva-muted);
+}
+.ch-field input,
+.ch-field textarea,
+.ch-field select {
+  font-family: var(--tva-mono); font-size: 0.8rem; line-height: 1.5;
+  color: var(--tva-text);
+  background: rgba(8, 5, 2, 0.75);
+  border: 1px solid var(--tva-line);
+  border-radius: 3px;
+  padding: 0.35rem 0.5rem;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.ch-field input:focus,
+.ch-field textarea:focus,
+.ch-field select:focus {
+  outline: none;
+  border-color: var(--tva-accent);
+  box-shadow: 0 0 0 2px rgba(255, 176, 58, 0.16);
+}
+
+/* autosave's own note sits under the field it belongs to */
+.ch-field .save-note {
+  margin: 0.1rem 0 0;
+  font-family: var(--tva-mono); font-size: 0.58rem;
+  letter-spacing: 0.06em; color: var(--tva-muted);
+}
+.ch-field .save-note.bad { color: var(--tva-warn); }
+
+/* ---------- folded extras ---------- */
+
+.ch-more {
+  border-top: 1px dashed var(--tva-line);
+  padding-top: 0.45rem;
+}
+.ch-more > summary {
+  cursor: pointer; list-style: none;
+  font-family: var(--tva-mono); font-size: 0.64rem; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--tva-muted);
+}
+.ch-more > summary::-webkit-details-marker { display: none; }
+.ch-more > summary::before { content: "▸  "; color: var(--tva-accent); }
+.ch-more[open] > summary::before { content: "▾  "; }
+.ch-more[open] > summary { color: var(--tva-accent); }
+.ch-more > *:not(summary) { margin-top: 0.55rem; }
+
+.ch-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.5rem 0.7rem;
+}
+
+.ch-avatar {
+  border: 1px solid var(--tva-line);
+  padding: 0.55rem 0.65rem;
+  background: rgba(8, 5, 2, 0.5);
+}
+.ch-avatar .avatar-block { display: grid; gap: 0.5rem; }
+.ch-avatar .avatar.lg { width: 4.2rem; height: 4.2rem; object-fit: cover; border-radius: 10px; }
+.ch-avatar .avatar.lg.blank {
+  display: grid; place-items: center;
+  font-family: var(--tva-mono); font-size: 1.4rem; color: var(--tva-muted);
+  border: 1px solid var(--tva-line-strong); background: rgba(6, 3, 2, 0.6);
+}
+.ch-avatar input[type="file"] { font-family: var(--tva-mono); font-size: 0.68rem; color: var(--tva-muted); max-width: 100%; }
+.ch-avatar .avatar-gen textarea { min-height: 2.4rem; }
+
+.ch-empty {
+  margin: 0.4rem 0;
+  font-family: var(--tva-mono); font-size: 0.78rem; color: var(--tva-muted);
+}
+.ch-empty a { color: var(--tva-accent); }
+
+/* ---------- held (on probation) characters ---------- */
+
+.ch-held {
+  margin-top: 1.4rem;
+  padding-top: 1rem;
+  border-top: 1px dashed var(--tva-line-strong);
+  display: grid;
+  gap: 0.5rem;
+}
+/* An explicit `display` outranks the browser's [hidden] rule, so the filter's hide has to be
+   restated for both the section and its cards (the cast cards above already do this). */
+.ch-held[hidden], .ch-held-card[hidden] { display: none; }
+.ch-held-title {
+  margin: 0;
+  font-family: var(--tva-mono); font-size: 0.76rem; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--tva-muted);
+  display: flex; align-items: center; gap: 0.4rem;
+}
+.ch-held-count {
+  font-size: 0.62rem; padding: 0.02rem 0.4rem;
+  border: 1px solid var(--tva-line); color: var(--tva-accent);
+}
+.ch-held-note {
+  margin: 0; max-width: 78ch;
+  font-size: 0.72rem; line-height: 1.5; color: var(--tva-muted);
+}
+.ch-held-list { display: grid; gap: 0.6rem; }
+.ch-held-card {
+  border: 1px dashed var(--tva-line);
+  background: rgba(8, 5, 2, 0.45);
+  padding: 0.6rem 0.7rem;
+  display: grid; gap: 0.45rem;
+}
+.ch-held-head { display: flex; align-items: flex-start; gap: 0.6rem; }
+.ch-held-head .ch-face { flex: none; }
+.ch-held-head h3 {
+  margin: 0; font-size: 0.95rem; color: var(--tva-text);
+  font-family: var(--tva-mono); letter-spacing: 0.02em;
+}
+.ch-held-fields {
+  margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.15rem 0.6rem; font-size: 0.74rem; line-height: 1.45;
+}
+.ch-held-fields dt {
+  font-family: var(--tva-mono); font-size: 0.62rem; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--tva-muted); padding-top: 0.12rem;
+}
+.ch-held-fields dd { margin: 0; color: var(--tva-text); min-width: 0; overflow-wrap: anywhere; }
+.ch-held-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.ch-held-drop { color: var(--tva-muted); }
+.ch-held-drop:hover { color: var(--tva-warn); }
+
+@media (max-width: 620px) {
+  .ch-held-fields { grid-template-columns: minmax(0, 1fr); }
+  .ch-held-fields dt { padding-top: 0.35rem; }
+}
+
+@media (max-width: 620px) {
+  .ch-card-head { flex-wrap: wrap; }
+  .ch-open { width: 100%; }
+  .ch-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ch-card { scroll-behavior: auto; }
+}

@@ -105,11 +105,17 @@
         <td>
           <input name="name_{{ i }}" value="{{ e.name }}">
           <input name="keywords_{{ i }}" value="{{ e.keywords }}" placeholder="keywords">
+          <label class="inline tiny-label" title="Always in the prompt, or only when a keyword turns up">
+            <select name="trigger_{{ i }}">
+              <option value="always"{% if (e.trigger or 'always') != 'keywords' %} selected{% endif %}>always</option>
+              <option value="keywords"{% if e.trigger == 'keywords' %} selected{% endif %}>when mentioned</option>
+            </select>
+          </label>
         </td>
         <td>
           {% for key in keys_by_kind.get(row_kind, []) %}
             <label class="tiny-label">{{ field_labels[key].label }}
-              {% if field_labels[key].kind == 'text' %}
+              {% if field_labels[key].kind in ('text', 'date') %}
                 <input name="{{ key }}_{{ i }}" value="{{ vals.get(key, '') }}">
               {% else %}
                 <textarea name="{{ key }}_{{ i }}" rows="3">{{ vals.get(key, '') }}</textarea>

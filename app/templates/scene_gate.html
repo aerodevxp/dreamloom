@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+{% block title %}Entering {{ scene.title }} · {{ world.name }}{% endblock %}
+{% block body %}
+<p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a> · <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">{{ timeline.title }}</a></p>
+
+<section class="card gate">
+  <h1>{{ scene.title }}</h1>
+  <p class="muted tiny">{{ scene.when_at or 'time unset' }}{% if scene.location %} · {{ scene.location }}{% endif %}</p>
+  {% if scene.brief %}<p class="muted">{{ scene.brief }}</p>{% endif %}
+
+  <div class="gate-status" id="gate-status">
+    <div class="bar"><div class="bar-fill pulse"></div></div>
+    <p class="muted tiny" id="gate-line">Setting the scene — writing the context…</p>
+  </div>
+
+  <div class="wg gate-quiz" id="gate-quiz" hidden></div>
+
+  <div class="gate-go" id="gate-go" hidden>
+    <p class="ok" id="gate-go-line">Ready.</p>
+    <a class="button" id="gate-enter" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}">Enter the scene</a>
+  </div>
+
+  {# A failed or very slow opening must never trap the reader on the gate: if the poll gives
+     up waiting, this offers the way in without the opening. The scene stands without one and
+     the drawer's box can write it by hand. #}
+  <p class="muted tiny" id="gate-skip" hidden>
+    The context is taking longer than usual —
+    <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}">enter the scene anyway</a>.
+  </p>
+</section>
+
+<script>
+const WORLD = {{ world.id }};
+const SCENE = {{ scene.id }};
+const ENTER_URL = "/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}";
+const QUIZ_ON = {{ 'true' if quiz_on else 'false' }};
+
+const statusEl = document.getElementById("gate-status");
+const lineEl = document.getElementById("gate-line");
+const quizEl = document.getElementById("gate-quiz");
+const goEl = document.getElementById("gate-go");
+const goLine = document.getElementById("gate-go-line");
+const skipEl = document.getElementById("gate-skip");
+
+let introReady = false;
+let quizSettled = !QUIZ_ON;
+let leaving = false;
+let tried = 0;
+let quizPoll = 0;
+
+function leave() {
+  if (leaving) return;
+  leaving = true;
+  setTimeout(function () { location.replace(ENTER_URL); }, 800);
+}
+
+function refreshGo() {
+  if (!introReady) { goEl.hidden = true; return; }
+  skipEl.hidden = true; /* the opening landed — the wait fallback no longer applies */
+  goEl.hidden = false;
+  if (quizSettled) {
+    statusEl.hidden = true;
+    goLine.textContent = "The context is written. Entering the scene…";
+    leave();
+  } else {
+    goLine.textContent = "The context is written — answer the question above to go in.";
+  }
+}
+
+/* --- the opening ---------------------------------------------------------- */
+
+function pollReady() {
+  fetch("/worlds/" + WORLD + "/timelines/{{ timeline.id }}/scenes/" + SCENE + "/ready",
+        { cache: "no-store" })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      tried += 1;
+      if (d && d.ready) {
+        introReady = true;
+        refreshGo();
+        return;
+      }
+      if (d && d.stage) lineEl.textContent = d.stage;
+      if (d && d.status === "error") {
+        lineEl.textContent = "The context could not be written — go in and write it yourself, or try again.";
+        skipEl.hidden = false;
+        return;
+      }
+      if (d && d.status === "done" && !d.ready) {
+        lineEl.textContent = "The context came back empty — go in and write it yourself.";
+        skipEl.hidden = false;
+        return;
+      }
+      if (tried === 22) {
+        lineEl.textContent = (d && d.stage) || "Still writing the context — this can take a moment.";
+      }
+      if (tried >= 40) {
+        skipEl.hidden = false;
+      }
+      setTimeout(pollReady, 1500);
+    })
+    .catch(function () { setTimeout(pollReady, 2000); });
+}
+
+/* --- the question --------------------------------------------------------- */
+
+function showQuiz(q) {
+  quizEl.hidden = false;
+  quizEl.replaceChildren();
+
+  const head = document.createElement("div");
+  head.className = "wg-head";
+  const t = document.createElement("span");
+  t.className = "wg-title";
+  t.textContent = "World quiz";
+  const who = document.createElement("span");
+  who.className = "wg-score";
+  who.textContent = q.entity_name || "";
+  head.append(t, who);
+
+  const stem = document.createElement("p");
+  stem.className = "wg-quiz-q";
+  stem.textContent = q.question;
+
+  const list = document.createElement("div");
+  list.className = "wg-quiz-choices";
+
+  const note = document.createElement("p");
+  note.className = "wg-hint wg-quiz-note";
+  note.textContent = "One question before you go in — pick the answer that fits. It becomes a settled fact about " + (q.entity_name || "them") + ".";
+
+  const buttons = [];
+  (q.choices || []).forEach(function (text, i) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "wg-choice";
+    b.textContent = text;
+    b.addEventListener("click", function () {
+      buttons.forEach(function (x, k) { x.disabled = true; if (k === i) x.classList.add("picked"); });
+      note.textContent = "Settling…";
+      fetch("/worlds/" + WORLD + "/quiz/" + q.id + "/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ choice: i }),
+      })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !d.ok) {
+            note.textContent = "That did not save — pick again.";
+            buttons.forEach(function (x) { x.disabled = false; });
+            return;
+          }
+          note.textContent = d.saved === false
+            ? "Noted, but the entry could not be updated."
+            : "Settled — written onto " + (q.entity_name || "the entry") + ".";
+          quizSettled = true;
+          refreshGo();
+        })
+        .catch(function () {
+          note.textContent = "That did not save — pick again.";
+          buttons.forEach(function (x) { x.disabled = false; });
+        });
+    });
+    buttons.push(b);
+    list.append(b);
+  });
+
+  const foot = document.createElement("div");
+  foot.className = "wg-quiz-foot";
+  const skip = document.createElement("button");
+  skip.type = "button";
+  skip.className = "wg-link";
+  skip.textContent = "Skip";
+  skip.addEventListener("click", function () {
+    buttons.forEach(function (x) { x.disabled = true; });
+    fetch("/worlds/" + WORLD + "/quiz/" + q.id + "/skip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ regen: false }),
+    }).then(function () {
+      note.textContent = "Discarded.";
+      quizSettled = true;
+      refreshGo();
+    });
+  });
+  const later = document.createElement("button");
+  later.type = "button";
+  later.className = "wg-link";
+  later.textContent = "Ask me again later";
+  later.title = "Skip now; it comes back with fresh choices after a later reply";
+  later.addEventListener("click", function () {
+    buttons.forEach(function (x) { x.disabled = true; });
+    fetch("/worlds/" + WORLD + "/quiz/" + q.id + "/skip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ regen: true }),
+    }).then(function () {
+      note.textContent = "Set aside — it comes back later with fresh choices.";
+      quizSettled = true;
+      refreshGo();
+    });
+  });
+  const nuke = document.createElement("button");
+  nuke.type = "button";
+  nuke.className = "wg-link";
+  nuke.textContent = "Remove that text";
+  nuke.title = "Delete the entry text this question grew out of, and discard the question";
+  nuke.addEventListener("click", function () {
+    buttons.forEach(function (x) { x.disabled = true; });
+    fetch("/worlds/" + WORLD + "/quiz/" + q.id + "/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        note.textContent = d && d.removed
+          ? "Deleted from " + (q.entity_name || "the entry") + " and discarded."
+          : "Discarded — nothing in the entry matched that line.";
+        quizSettled = true;
+        refreshGo();
+      })
+      .catch(function () {
+        note.textContent = "That did not go through — try again.";
+        buttons.forEach(function (x) { x.disabled = false; });
+      });
+  });
+  foot.append(skip, later, nuke);
+
+  quizEl.append(head, stem, list, note, foot);
+}
+
+function pollQuiz() {
+  if (!QUIZ_ON) return;
+  if (quizSettled) return;
+  fetch("/worlds/" + WORLD + "/quiz/next?scene=" + SCENE, { cache: "no-store" })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (d && d.id) { showQuiz(d); return; }
+      quizPoll += 1;
+      if (quizPoll >= 5) { quizSettled = true; refreshGo(); return; }
+      setTimeout(pollQuiz, 1600);
+    })
+    .catch(function () {
+      quizPoll += 1;
+      if (quizPoll >= 5) { quizSettled = true; refreshGo(); return; }
+      setTimeout(pollQuiz, 1800);
+    });
+}
+
+pollReady();
+setTimeout(pollQuiz, 400);
+</script>
+{% endblock %}

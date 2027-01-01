@@ -1,0 +1,247 @@
+/* Prose mode — a scene as one continuous document, the NovelAI / Mikupad shape.
+
+   Deliberately not the chat bubble column: a single measured prose page, a serif body,
+   a small dock at the foot with Continue / Stop / Undo. It reuses the app's own palette
+   variables so it belongs beside the chat view it toggles from. */
+
+/* The editor owns the viewport from under the nav down: the page itself never scrolls, only
+   the textarea does. Selectors carry both `.rp` and `.rp-prose` because prose.css is linked
+   inside {% block head %}, which base.html renders BEFORE style.css — the `body.rp main`
+   rules in style.css would otherwise beat an equal-specificity `body.rp-prose main`. */
+body.rp.rp-prose {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+body.rp.rp-prose nav { flex: none; }
+body.rp.rp-prose main {
+  flex: 1 1 auto;
+  display: flex;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+body.rp.rp-prose main::before { display: none; }
+/* A toast pinned to the top would sit on the prose header bar; pin it above the dock. */
+body.rp.rp-prose .toast { top: auto; bottom: calc(4.4rem + env(safe-area-inset-bottom)); }
+
+.pr-wrap {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  /* A hair of inset so the bar and paper float on the aurora instead of touching the edges. */
+  padding: 0.5rem 0.8rem 0.6rem;
+}
+
+/* ---------- header bar ---------- */
+
+/* Static, not sticky: in the full-viewport editor the bar is a grid row, so a sticky
+   offset would push it out of its row and leave a dead band under the nav. */
+.pr-bar {
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 0.6rem;
+  background: rgba(6, 3, 12, 0.72);
+  backdrop-filter: blur(90px);
+  -webkit-backdrop-filter: blur(90px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.pr-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 10px;
+  text-decoration: none;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 1.1rem;
+  flex: 0 0 auto;
+}
+.pr-back:hover { border-color: var(--line-strong); }
+
+.pr-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.pr-sub {
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pr-view-toggle {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.pr-view-toggle form { margin: 0; }
+.pr-view-btn {
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+.pr-view-btn:hover { color: var(--text); border-color: var(--line-strong); }
+.pr-view-btn.on {
+  color: #14081f;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---------- the paper ---------- */
+
+/* The page takes everything between the bar and the dock, and only the textarea scrolls —
+   the same shape as a document window, with the bar and the Continue dock pinned. */
+.pr-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0.7rem;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pr-paper {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1.1rem 1.2rem;
+}
+
+.pr-body {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  overflow-y: auto;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--serif);
+  font-size: 1.02rem;
+  line-height: 1.75;
+  letter-spacing: 0.005em;
+  tab-size: 2;
+}
+.pr-body::placeholder { color: var(--muted); opacity: 0.7; }
+
+/* ---------- the dock ---------- */
+
+.pr-dock {
+  /* Static grid row beneath the paper — the page does not scroll, only the textarea does. */
+  padding: 0;
+}
+
+.pr-dock-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.6rem;
+  background: rgba(6, 3, 12, 0.82);
+  backdrop-filter: blur(90px);
+  -webkit-backdrop-filter: blur(90px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.pr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--accent);
+  color: #14081f;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pr-btn:hover { filter: brightness(1.08); }
+.pr-btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+.pr-btn.ghost {
+  background: var(--panel);
+  color: var(--text);
+  border-color: var(--line);
+  font-weight: 500;
+}
+.pr-btn.ghost:hover { border-color: var(--line-strong); }
+
+.pr-key {
+  font-size: 0.66rem;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+
+.pr-status {
+  margin-left: 0.2rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.pr-status.bad { color: var(--danger); }
+
+/* A live continuation streamed below the page while it arrives. */
+.pr-stream {
+  /* Appended inside the paper, which is a column flex box now: the arrival box must not
+     steal height from the textarea, so it is fixed-size and scrolls on its own. */
+  flex: 0 0 auto;
+  margin-top: 0.6rem;
+  max-height: 38%;
+  overflow-y: auto;
+  padding: 0.6rem 0.8rem;
+  border-left: 2px solid var(--accent);
+  background: rgba(183, 156, 248, 0.07);
+  color: var(--text);
+  font-family: var(--serif);
+  font-size: 1.02rem;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.pr-stream[hidden] { display: none; }

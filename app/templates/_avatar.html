@@ -14,15 +14,19 @@
   {% endif %}
 
   <form method="post" action="{{ avatar_action }}" enctype="multipart/form-data">
+    {% if avatar_back is defined %}<input type="hidden" name="back" value="{{ avatar_back }}">{% endif %}
     <input type="file" name="file" aria-label="Upload an avatar for {{ label }}"
            accept="image/png,image/jpeg,image/webp,image/gif">
     <button class="ghost">Upload</button>
     {% if avatar %}
+      <button type="button" class="ghost" data-reframe
+              title="Crop this avatar to a square">Reframe</button>
       <button class="link" type="submit" formaction="{{ avatar_action }}/remove" formnovalidate>remove</button>
     {% endif %}
   </form>
 
   <form method="post" action="{{ avatar_action }}/generate" class="avatar-gen">
+    {% if avatar_back is defined %}<input type="hidden" name="back" value="{{ avatar_back }}">{% endif %}
     <textarea name="prompt" rows="2" aria-label="Image prompt for this avatar"
               placeholder="Image prompt — blank or short is expanded from the entry">{{ avatar_prompt }}</textarea>
     <button class="ghost"{% if not avatar_ai %} title="IMAGE_MODEL is not set"{% endif %}>
@@ -30,6 +34,30 @@
       {%- else %}{% if avatar_ai %}Generate{% else %}Generate (not configured){% endif %}{% endif -%}
     </button>
   </form>
+
+  {% if avatar %}
+  {# The square cropper. Built once per block and opened by reframe.js; the geometry and
+     the crop-to-blob live there, this is only the frame it hangs on. #}
+  <dialog class="reframe-dialog" data-reframe-dialog
+          data-action="{{ avatar_action }}" data-src="/thumbs/{{ avatar }}"
+          aria-label="Reframe {{ label }}'s avatar">
+    <h2>Reframe avatar</h2>
+    <div class="reframe-stage" tabindex="0"
+         aria-label="Drag to move the picture, or use the arrow keys">
+      <img alt="" draggable="false">
+    </div>
+    <label class="reframe-zoom">Zoom
+      <input type="range" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
+    </label>
+    <p class="muted tiny">Drag the picture — or nudge it with the arrow keys — and zoom to
+      bring the face in closer. Saving replaces the stored avatar with this square crop; the
+      original framing is gone afterwards.</p>
+    <div class="reframe-actions">
+      <button type="button" class="ghost" data-reframe-cancel>Cancel</button>
+      <button type="button" data-reframe-save>Save square</button>
+    </div>
+  </dialog>
+  {% endif %}
 
   <p class="muted tiny">
     PNG, JPEG, GIF or WebP, up to 8 MB. Under 100 words the box is treated as a stub and

@@ -16,7 +16,10 @@
   <p class="muted">Working out where this one falls, what it is called and what it is for. The job runs on the server — closing this page loses nothing, and the scene opens the moment it is ready.</p>
   <div class="bar"><div class="bar-fill pulse"></div></div>
   <p class="muted state-line" id="line">…</p>
-  <p class="muted tiny">Job #{{ job.id }}</p>
+  <p class="muted tiny">Job #{{ job.id }} · <span class="job-eta" data-wait-job="{{ job.id }}"></span></p>
+  <form method="post" id="draft-stop" action="/worlds/{{ world.id }}/scenes-draft/{{ job.id }}/cancel">
+    <button class="link stop" id="draft-stop-btn" title="Cancel — no scene is made">Cancel</button>
+  </form>
 </section>
 
 <script>
@@ -72,6 +75,23 @@ async function poll() {
   }
   clearInterval(cycle);
   location.replace(location.pathname);
+}
+
+/* Cancel goes through fetch, not a navigation: a plain form post would rebuild the page in
+   the middle of the job's last poll and swallow the "Stopping…" state. */
+const stopForm = document.getElementById("draft-stop");
+if (stopForm) {
+  stopForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("draft-stop-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Stopping…"; }
+    try {
+      await fetch(stopForm.action, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+    } catch (err) { /* the poll below still settles the page */ }
+  });
 }
 
 poll();

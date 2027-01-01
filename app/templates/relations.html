@@ -242,7 +242,7 @@
   <h2>Reading the cast…</h2>
   <p class="muted">The model is reading each character's description and looking for relationships — family, friends, rivals, enemies, mentors. This runs on the server — closing the page loses nothing, and the map updates the moment it lands.</p>
   <div class="bar"><div class="bar-fill pulse"></div></div>
-  <p class="muted tiny">Job #{{ pending.id }}</p>
+  <p class="muted tiny">Job #{{ pending.id }} · <span class="job-eta" data-wait-job="{{ pending.id }}"></span></p>
 </section>
 {% endif %}
 

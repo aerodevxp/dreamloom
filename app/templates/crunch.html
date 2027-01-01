@@ -28,7 +28,7 @@
   {% if pending %}
     <p class="muted">Reading {{ pending.total }} entr{{ 'y' if pending.total == 1 else 'ies' }}… this takes a moment.</p>
     <div class="bar"><div class="bar-fill pulse"></div></div>
-    <p class="muted tiny">Job #{{ pending.id }}. The page reloads with its proposals when it lands.</p>
+    <p class="muted tiny">Job #{{ pending.id }} · <span class="job-eta" data-wait-job="{{ pending.id }}"></span>. The page reloads with its proposals when it lands.</p>
   {% else %}
     <p class="muted tiny">The model is shown every entry's id, kind, name and a short snippet, and returns the ones that are the same subject. Its groups appear below alongside the mechanical ones.</p>
     <form method="post" action="/worlds/{{ world.id }}/crunch/ask">

@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+{% block title %}Entry manager · {{ world.name }}{% endblock %}
+{% block bodyclass %}tva wm{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/entities.css">
+<link rel="stylesheet" href="/static/manager.css">
+<div class="tva">
+<p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+
+{% set icons = {'npc': '🎭', 'location': '📍', 'faction': '⚔', 'item': '🗝', 'lore': '📖', 'rule': '⚖'} %}
+{% set labels = {'npc': 'Cast', 'location': 'Locations', 'faction': 'Factions', 'item': 'Items', 'lore': 'Lore', 'rule': 'Rules'} %}
+
+{% if merged or dropped %}
+<section class="card mgr-banner">
+  <p class="ok">
+    {% if merged %}Merged {{ merged }} duplicate group{{ '' if merged == 1 else 's' }}.{% endif %}
+    {% if dropped %} Dropped {{ dropped }} dead entr{{ 'y' if dropped == 1 else 'ies' }}.{% endif %}
+  </p>
+</section>
+{% endif %}
+
+<section class="card mgr-head">
+  <h1>Entry manager</h1>
+  <p class="muted tiny">Every entry in this world, with its health at a glance — what is filled, what is missing, who has a face, and which entries are always sent. Filter, sort, tick a set and act on all of them at once. Importance, trigger and keywords can be changed right in the table.</p>
+  <div class="mgr-stats">
+    <span class="mgr-stat"><strong>{{ stats.total }}</strong> entries</span>
+    {% for ks in kind_stats %}
+      <span class="mgr-stat"><span class="kind-mark kind-{{ ks.kind }}" aria-hidden="true">{{ icons[ks.kind] }}</span>{{ labels[ks.kind] }} <strong>{{ ks.count }}</strong></span>
+    {% endfor %}
+    <span class="mgr-stat{% if stats.incomplete %} warn{% endif %}">incomplete <strong>{{ stats.incomplete }}</strong></span>
+    <span class="mgr-stat{% if stats.no_avatar %} warn{% endif %}">cast without a face <strong>{{ stats.no_avatar }}</strong></span>
+    <span class="mgr-stat">keyword-only <strong>{{ stats.keywords_only }}</strong></span>
+    <span class="mgr-stat">timeline-scoped <strong>{{ stats.scoped }}</strong></span>
+    {% if duplicates %}<span class="mgr-stat warn">duplicate groups <strong>{{ duplicates|length }}</strong></span>{% endif %}
+    {% if debris %}<span class="mgr-stat warn">dead entries <strong>{{ debris|length }}</strong></span>{% endif %}
+  </div>
+</section>
+
+{% if coverage %}
+<section class="card mgr-panel">
+  <details>
+    <summary>Field coverage <span class="muted tiny">— which fields are blank, worst first</span></summary>
+    <div class="mgr-cov">
+    {% for c in coverage %}
+      <div class="mgr-cov-row">
+        <span class="kind-mark kind-{{ c.kind }}" aria-hidden="true">{{ icons[c.kind] }}</span>
+        <span class="mgr-cov-label">{{ c.label }}</span>
+        <span class="mgr-cov-bar" aria-hidden="true"><i style="width: {{ ((c.blank / c.total) * 100)|round|int }}%"></i></span>
+        <span class="mgr-cov-num">{{ c.blank }} / {{ c.total }}</span>
+      </div>
+    {% endfor %}
+    </div>
+  </details>
+</section>
+{% endif %}
+
+{% if duplicates or debris %}
+<section class="card mgr-panel" id="duplicates">
+  <details open>
+    <summary>Duplicates & clean-up <span class="muted tiny">
+      {%- if duplicates %} · {{ duplicates|length }} group{{ '' if duplicates|length == 1 else 's' }}{% endif -%}
+      {%- if debris %} · {{ debris|length }} dead{% endif -%}
+    </span></summary>
+    <form method="post" action="/worlds/{{ world.id }}/crunch" class="mgr-merge">
+      <input type="hidden" name="back" value="/worlds/{{ world.id }}/entries">
+      {% if duplicates %}
+      <p class="muted tiny">
+        Groups of entries that look like the same subject. Pick the survivor for each group — its
+        kind and colour stay, and the other names are kept as lookup keywords.
+      </p>
+      <fieldset class="mgr-merge-mode">
+        <legend>Merge mode</legend>
+        <label class="inline">
+          <input type="radio" name="mode" value="longest" checked>
+          Keep the survivor's text, drop the rest (safest)
+        </label>
+        <label class="inline">
+          <input type="radio" name="mode" value="union">
+          Keep the survivor's text and append the sentences only the others have
+        </label>
+      </fieldset>
+      {% for group in duplicates %}
+        {% set g = loop.index0 %}
+        <fieldset class="mgr-merge-group{% if group.cross %} crossed{% endif %}{% if group.alias %} aliased{% endif %}">
+          <legend>
+            {% if group.alias %}same name · {% endif %}{% if group.cross %}mixed kinds · {% endif %}
+            {% if group.score %}match {{ (group.score * 100)|round|int }}%{% else %}{{ group.members|length }} entries{% endif %}
+          </legend>
+          {% for member in group.members %}
+            <label class="inline mgr-merge-member">
+              <input type="radio" name="keep_{{ g }}" value="{{ member.id }}"{% if member.id == group.survivor.id %} checked{% endif %}>
+              <span>
+                <span class="muted">{{ member.kind }}</span>
+                <strong>{{ member.name }}</strong>
+                {% if member.keywords %}<span class="muted">· {{ member.keywords|truncate(80) }}</span>{% endif %}
+              </span>
+            </label>
+            <input type="hidden" name="group_{{ g }}" value="{{ member.id }}">
+          {% endfor %}
+          <label class="inline"><input type="checkbox" name="skip_{{ g }}"> leave this group alone</label>
+        </fieldset>
+      {% endfor %}
+      {% endif %}
+
+      {% if debris %}
+      <fieldset class="mgr-merge-group">
+        <legend>Dead entries ({{ debris|length }})</legend>
+        <p class="muted tiny">Tick the ones to delete. Unticked rows stay exactly as they are.</p>
+        {% for d in debris %}
+          <label class="inline">
+            <input type="checkbox" name="dead" value="{{ d.entry.id }}" checked>
+            <span>
+              <span class="muted">{{ d.entry.kind }}</span>
+              <strong>{{ d.entry.name }}</strong>
+              <span class="muted">— {{ d.why }}</span>
+            </span>
+          </label>
+        {% endfor %}
+      </fieldset>
+      {% endif %}
+
+      <div class="inline">
+        <button>Apply cleanup</button>
+        <a class="button ghost" href="/worlds/{{ world.id }}/entries">Cancel</a>
+      </div>
+    </form>
+  </details>
+</section>
+{% endif %}
+
+{% if rows %}
+<section class="card mgr" id="manager" data-manager>
+  <div class="mgr-tools">
+    <label class="entity-search-wrap">
+      <span class="ico" aria-hidden="true">⌕</span>
+      <input type="search" class="entity-search mgr-search" id="mgr-q"
+             placeholder="Search names, keywords, aliases, kinds…" autocomplete="off"
+             spellcheck="false" aria-label="Search entries" value="{{ filter_q }}">
+    </label>
+    <select id="mgr-kind" aria-label="Filter by kind">
+      <option value="">All kinds</option>
+      {% for ks in kind_stats %}
+        <option value="{{ ks.kind }}"{% if filter_kind == ks.kind %} selected{% endif %}>{{ labels[ks.kind] }} ({{ ks.count }})</option>
+      {% endfor %}
+    </select>
+    <select id="mgr-importance" aria-label="Filter by importance">
+      <option value="">Any importance</option>
+      {% for level in ['always', 'high', 'normal', 'low'] %}
+        <option value="{{ level }}"{% if filter_importance == level %} selected{% endif %}>{{ level }}</option>
+      {% endfor %}
+    </select>
+    <select id="mgr-trigger" aria-label="Filter by trigger">
+      <option value="">Any trigger</option>
+      <option value="always"{% if filter_trigger == 'always' %} selected{% endif %}>always sent</option>
+      <option value="keywords"{% if filter_trigger == 'keywords' %} selected{% endif %}>keyword-only</option>
+    </select>
+    <select id="mgr-timeline" aria-label="Filter by timeline">
+      <option value="">Any timeline</option>
+      <option value="0"{% if filter_timeline == '0' %} selected{% endif %}>World-wide</option>
+      {% for t in timelines %}
+        <option value="{{ t.id }}"{% if filter_timeline == (t.id|string) %} selected{% endif %}>{{ t.title }}</option>
+      {% endfor %}
+    </select>
+    <select id="mgr-missing" aria-label="Filter by health">
+      <option value="">Any health</option>
+      <option value="empty"{% if filter_missing == 'empty' %} selected{% endif %}>Missing an essential field</option>
+      <option value="anyfield"{% if filter_missing == 'anyfield' %} selected{% endif %}>Has a blank field</option>
+      <option value="noavatar"{% if filter_missing == 'noavatar' %} selected{% endif %}>No avatar</option>
+      <option value="nokeywords"{% if filter_missing == 'nokeywords' %} selected{% endif %}>No keywords</option>
+    </select>
+    <select id="mgr-sort" aria-label="Sort">
+      <option value="name"{% if filter_sort == 'name' %} selected{% endif %}>Sort: name</option>
+      <option value="kind"{% if filter_sort == 'kind' %} selected{% endif %}>Sort: kind</option>
+      <option value="importance"{% if filter_sort == 'importance' %} selected{% endif %}>Sort: importance</option>
+      <option value="filled"{% if filter_sort == 'filled' %} selected{% endif %}>Sort: least filled first</option>
+      <option value="id"{% if filter_sort == 'id' %} selected{% endif %}>Sort: newest first</option>
+    </select>
+    <button type="button" class="ghost" id="mgr-clear" hidden>Clear filters</button>
+    <span class="muted tiny" id="mgr-found" aria-live="polite"></span>
+  </div>
+
+  <form method="post" action="/worlds/{{ world.id }}/entries/bulk" id="bulk-form" class="mgr-bulk">
+    <span class="muted tiny"><strong id="mgr-sel-count">0</strong> selected</span>
+    <select name="action" id="mgr-action" aria-label="Bulk action">
+      <option value="importance">Set importance…</option>
+      <option value="trigger">Set trigger…</option>
+      <option value="add_keywords">Add keywords…</option>
+      <option value="pin">Pin (show on cast banner)</option>
+      <option value="unpin">Unpin (hide from cast banner)</option>
+      <option value="delete">Delete…</option>
+    </select>
+    <select name="importance_value" id="mgr-importance-value" aria-label="Importance for the bulk action">
+      {% for level in ['always', 'high', 'normal', 'low'] %}<option value="{{ level }}">{{ level }}</option>{% endfor %}
+    </select>
+    <select name="trigger_value" id="mgr-trigger-value" aria-label="Trigger for the bulk action">
+      <option value="always">always sent</option>
+      <option value="keywords">keyword-only</option>
+    </select>
+    <input name="keywords_value" id="mgr-keywords-value" placeholder="comma, separated, keywords" aria-label="Keywords to add">
+    <button class="ghost" id="mgr-apply" disabled>Apply</button>
+  </form>
+
+  <div class="mgr-scroll">
+    <table class="mgr-table">
+      <thead>
+        <tr>
+          <th scope="col"><input type="checkbox" id="mgr-all" aria-label="Select all"></th>
+          <th scope="col">Name</th>
+          <th scope="col">Kind</th>
+          <th scope="col">Importance</th>
+          <th scope="col">Trigger</th>
+          <th scope="col">Avatar</th>
+          <th scope="col">Fields</th>
+          <th scope="col">Keywords</th>
+          <th scope="col">Timeline</th>
+          <th scope="col">Links</th>
+          <th scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="mgr-body">
+      {% for r in rows %}
+        {% set e = r.e %}
+        <tr class="mgr-row"
+            data-kind="{{ r.kind }}"
+            data-kind-name="{{ labels[r.kind]|lower }}"
+            data-importance="{{ e.importance or 'normal' }}"
+            data-rank="{{ r.rank }}"
+            data-trigger="{{ r.trigger }}"
+            data-timeline="{{ e.timeline_id or 0 }}"
+            data-name="{{ (e.name or '')|lower }}"
+            data-id="{{ e.id }}"
+            data-filled="{{ r.filled }}"
+            data-empty="{{ '1' if r.incomplete else '0' }}"
+            data-anyfield="{{ '1' if r.anyfield else '0' }}"
+            data-noavatar="{{ '1' if r.kind == 'npc' and not r.has_avatar else '0' }}"
+            data-nokeywords="{{ '1' if not r.has_keywords else '0' }}"
+            data-search="{{ ((e.name or '') ~ ' ' ~ (e.keywords or '') ~ ' ' ~ (e.aliases or '') ~ ' ' ~ r.kind ~ ' ' ~ (labels[r.kind]|lower))|lower|e }}">
+          <td><input type="checkbox" class="mgr-check" name="ids" value="{{ e.id }}" form="bulk-form" aria-label="Select {{ e.name }}"></td>
+          <td class="mgr-name">
+            <a href="/worlds/{{ world.id }}/entities/{{ e.id }}">{{ e.name }}</a>
+          </td>
+          <td><span class="kind-mark kind-{{ r.kind }}" aria-hidden="true">{{ icons[r.kind] }}</span> {{ labels[r.kind] }}</td>
+          <td>
+            <form method="post" action="/worlds/{{ world.id }}/entries/{{ e.id }}/quick" class="mgr-quick">
+              <input type="hidden" name="field" value="importance">
+              <select name="value" onchange="this.form.submit()" aria-label="Importance for {{ e.name }}">
+                {% for level in ['always', 'high', 'normal', 'low'] %}
+                  <option value="{{ level }}"{% if (e.importance or 'normal') == level %} selected{% endif %}>{{ level }}</option>
+                {% endfor %}
+              </select>
+            </form>
+          </td>
+          <td>
+            <form method="post" action="/worlds/{{ world.id }}/entries/{{ e.id }}/quick" class="mgr-quick">
+              <input type="hidden" name="field" value="trigger_mode">
+              <select name="value" onchange="this.form.submit()" aria-label="Trigger for {{ e.name }}">
+                <option value="always"{% if r.trigger != 'keywords' %} selected{% endif %}>always</option>
+                <option value="keywords"{% if r.trigger == 'keywords' %} selected{% endif %}>keyword-only</option>
+              </select>
+            </form>
+          </td>
+          <td class="mgr-avatar">
+            {% if r.has_avatar %}
+              <img src="/thumbs/{{ e.avatar }}" alt="" loading="lazy" decoding="async">
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td class="mgr-fields{% if r.incomplete %} warn{% endif %}" title="Missing: {{ r.missing_labels|join(', ') or 'nothing' }}">
+            {{ r.filled }}/{{ r.total }}
+            {% if r.missing_labels %}<span class="mgr-missing">{{ r.missing_labels|join(', ') }}</span>{% endif %}
+          </td>
+          <td class="mgr-keys">
+            {% if e.keywords %}
+              {% for kw in e.keywords.split(',') if kw.strip() %}<span class="key">{{ kw.strip() }}</span>{% endfor %}
+            {% else %}<span class="muted">—</span>{% endif %}
+            <details class="mgr-keyedit">
+              <summary title="Edit keywords">✎</summary>
+              <form method="post" action="/worlds/{{ world.id }}/entries/{{ e.id }}/quick" class="mgr-keyedit-form">
+                <input type="hidden" name="field" value="keywords">
+                <input name="value" value="{{ e.keywords }}" aria-label="Keywords for {{ e.name }}">
+                <button class="ghost">Save</button>
+              </form>
+            </details>
+          </td>
+          <td>{{ r.timeline_label }}</td>
+          <td>{{ r.links }}</td>
+          <td class="mgr-actions">
+            <a href="/worlds/{{ world.id }}/entities/{{ e.id }}">edit</a>
+            <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete"
+                  onsubmit='return confirm({{ ("Delete " ~ e.name ~ "?")|tojson }})'>
+              <button class="link">delete</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted entity-empty" id="mgr-none" hidden>No entries match those filters.</p>
+</section>
+
+<script src="/static/manager.js" defer></script>
+{% else %}
+<section class="card">
+  <p class="muted">No entries in this world yet. <a href="/worlds/{{ world.id }}">Add one from the world page</a>.</p>
+</section>
+{% endif %}
+</div>
+{% endblock %}

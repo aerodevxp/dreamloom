@@ -386,6 +386,25 @@ def apply(conn, survivor_id, ids, mode="longest") -> bool:
             for key in values:
                 values[key] = union_text(values[key], other.get(key) or "")
 
-    db.update_entity(conn, survivor_id, values, keywords, color or None)
+    # Trigger mode: an always-on entry folded into a keyword-only survivor must not be
+    # silently demoted to "when mentioned" — always wins the merge. The reverse (a
+    # keyword-only duplicate joining an always-on survivor) needs no change.
+    survivor_trigger = (survivor.get("trigger_mode") or "always").lower()
+    merged_trigger = "always" if (
+        survivor_trigger != "keywords"
+        or any((o.get("trigger_mode") or "always").lower() != "keywords" for o in others)
+    ) else "keywords"
+    db.update_entity(
+        conn, survivor_id, values, keywords, color or None, trigger=merged_trigger
+    )
+    # A merge should keep the one thing text unioning cannot recreate: a face. If the
+    # survivor has no portrait, adopt the first loser's before the rows go, so the shared
+    # filename survives the delete (delete_entities skips a file still referenced elsewhere).
+    if not (survivor.get("avatar") or "").strip():
+        donor = next((o for o in others if (o.get("avatar") or "").strip()), None)
+        if donor:
+            db.set_thumb(
+                conn, "entity", survivor_id, donor["avatar"], donor.get("avatar_prompt") or ""
+            )
     db.delete_entities(conn, [o["id"] for o in others])
     return True

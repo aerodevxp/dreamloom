@@ -8,7 +8,7 @@
   {% if job.status == 'running' %}
     <p class="muted">Reading the entry… the page reloads when the model answers.</p>
     <div class="bar"><div class="bar-fill pulse"></div></div>
-    <p class="muted tiny">Job #{{ job.id }}.</p>
+    <p class="muted tiny">Job #{{ job.id }} · <span class="job-eta" data-wait-job="{{ job.id }}"></span></p>
     <script>
     /* Poll the split job, then reload once it closes. The page it reloads into is the same
        URL with the job now done, so the proposal is rendered server-side, not assembled here. */
@@ -35,7 +35,7 @@
     <label>Keywords<input name="keywords" value="{{ entity.keywords }}" autocomplete="off"></label>
     {% for f in spec %}
       <label>{{ f.label }}
-        {% if f.kind == 'text' %}
+        {% if f.kind in ('text', 'date') %}
           <input name="{{ f.key }}" value="{{ values.get(f.key, '') }}" autocomplete="off">
         {% else %}
           <textarea name="{{ f.key }}" rows="4">{{ values.get(f.key, '') }}</textarea>

@@ -1,90 +1,44 @@
-<div class="sheet-head">
+{# Fetched into the overlay sheet by worlds.js. The rail map is the same partial the standalone
+   page draws; the register under it carries the scene log and controls in compact mode. #}
+<div class="sheet-head tva">
   <div>
     <p class="crumbs">
       <a href="/worlds/{{ world.id }}">World details</a> ·
       <a href="/worlds/{{ world.id }}/timelines">standalone page</a>
     </p>
     <h2 id="sheet-title">{{ world.name }}</h2>
-    <p class="muted tiny">Each arc below runs in order. Open a scene to continue in it.</p>
+    <p class="muted tiny">Each line is an arc; forks peel off where a timeline was branched.</p>
   </div>
   <button type="button" class="ghost" data-sheet-close>✕ Close</button>
 </div>
 
 <div class="sheet-body">
-  {% if world.description %}<p class="sheet-blurb">{{ world.description }}</p>{% endif %}
-  {% if world.thumb %}
-    <img class="thumb" src="/thumbs/{{ world.thumb }}" alt="{{ world.name }} thumbnail">
-  {% endif %}
+  <div class="tva">
+    {% if world.description %}<p class="sheet-blurb">{{ world.description }}</p>{% endif %}
+    {% if world.thumb %}
+      <img class="thumb" src="/thumbs/{{ world.thumb }}" alt="{{ world.name }} thumbnail">
+    {% endif %}
 
-  <p class="muted tiny">
-    Titles stored as a broken repr are rewritten and duplicate empty arcs are collapsed, in
-    this world only. An arc with even one message is renamed, never dropped.
-    <a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a>
-  </p>
+    {% include "_tva_graph.html" %}
 
-  <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline">
-    <input name="title" placeholder="New timeline title (blank = named for you)">
-    <button>Start an arc</button>
-  </form>
-  <p class="muted tiny">A timeline is one arc; its scenes are the beats along it. The location, clock and agenda on a card are the last ones written in that arc — every scene keeps its own, and an agenda the model invented stays blurred until you open it. Branching a scene forks a new timeline from that point, so a divergence sits beside the arc it left instead of hiding inside it. The preset line names the story-writing prompt that arc sends; open the arc to change it.</p>
+  {% include "_tva_entities.html" %}
 
-  <div class="tl-list">
-  {% for t in timelines %}
-    <article class="card tl-card">
-      {% if t.thumb %}<img class="thumb sm" src="/thumbs/{{ t.thumb }}" alt="" loading="lazy">{% endif %}
-      <h3><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h3>
-      {% if t.preset_name %}
-        <p class="preset-chip">sends <a href="/worlds/{{ world.id }}/prompt#preset-{{ t.preset_id }}">{{ t.preset_name }}</a></p>
-      {% endif %}
-      <p class="state-line">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} ·
-        {% if t.agenda and t.agenda_ai %}
-          <details class="spoiler"><summary title="Generated — open to reveal">agenda</summary><span>{{ t.agenda }}</span></details>
-        {% else %}
-          {{ t.agenda or 'no agenda' }}
-        {% endif %}
-      </p>
-      <p class="world-meta">
-        <span>{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }}</span>
-        <span class="dot-sep">·</span>
-        <span>{{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}</span>
-        {% if t.parent_id %}<span class="dot-sep">·</span><span>branch</span>{% endif %}
-      </p>
+    <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline tva-start">
+      <input name="title" placeholder="New timeline title (blank = named for you)">
+      <button>Start an arc</button>
+    </form>
+    <p class="muted tiny"><a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a> — collapses empty duplicate arcs and rewrites broken-repr titles in this world only.</p>
 
-      <ol class="tl-scenes">
-      {% for s in t.scenes %}
-        <li class="tl-scene{% if s.id == t.latest_id %} latest{% endif %}">
-          <a class="tl-scene-link" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}">
-            {% if s.thumb %}<img class="thumb xs" src="/thumbs/{{ s.thumb }}" alt="" loading="lazy">{% endif %}
-            <span class="tl-scene-title">{{ s.title }}</span>
-            <span class="tl-scene-when">{% if s.opened_at %}{{ s.opened_at }}{% else %}no start time yet{% endif %}</span>
-            {% if s.when_at %}<span class="tl-scene-brief">{{ s.when_at }}</span>{% endif %}
-            {% if s.brief %}<span class="tl-scene-brief">{{ s.brief }}</span>{% endif %}
-            <span class="tl-scene-meta">{{ s.turn_count }} message{{ '' if s.turn_count == 1 else 's' }} · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
-            {% if s.summary %}<span class="tl-scene-summary">{{ s.summary }}</span>{% endif %}
-            {% if s.id == t.latest_id %}<span class="tl-scene-tag">continue here</span>{% endif %}
-          </a>
-        </li>
-      {% else %}
-        <li class="tl-scene empty-row muted tiny">No scenes yet — add the first below.</li>
+    {% if timelines %}
+    <details class="tva-register">
+      <summary>ARC REGISTER // SCENE LOG &amp; CONTROLS</summary>
+      <div class="tva-arcs">
+      {% for t in timelines %}
+        {% set compact = true %}
+        {% include "_tva_arc.html" %}
       {% endfor %}
-      </ol>
-
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes" class="inline tl-new-scene">
-        <input name="title" placeholder="New scene title (blank = the AI names it)">
-        <input name="when" placeholder="When? (blank = the AI decides)" aria-label="When does it happen?">
-        <input name="brief" placeholder="What happens? (blank = the AI decides)" aria-label="Scene brief">
-        <button class="ghost">New scene</button>
-      </form>
-
-      <div class="inline row-tools">
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
-              onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
-          <button class="link">delete timeline</button>
-        </form>
       </div>
-    </article>
-  {% else %}
-    <p class="muted">No timelines in this world yet — start one above.</p>
-  {% endfor %}
+    </details>
+    {% endif %}
   </div>
 </div>

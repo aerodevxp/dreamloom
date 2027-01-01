@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}Characters · {{ world.name }}{% endblock %}
+{% block bodyclass %}tva wm ch-page{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/characters.css">
+<div class="tva ch">
+  <p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a> · <a href="/worlds/{{ world.id }}/entries">Entry manager</a></p>
+
+  <header class="ch-head">
+    <p class="ch-kicker">CAST // WORLD {{ '%04d'|format(world.id) }}</p>
+    <h1>Characters</h1>
+    <p class="ch-sub">Everyone in the cast, quick-editable in one place. Type in a box and it
+      saves itself; the fields here are the ones the prompt reads. A character's face,
+      colour and font, or the full set of fields, live one click away in the full editor.</p>
+    <p class="ch-meta">{{ characters|length }} character{{ '' if characters|length == 1 else 's' }}
+      · {{ with_face }} with a face
+      {% if held %}· {{ held|length }} on probation (<a href="#probation">review</a>){% endif %}
+      · <a href="/worlds/{{ world.id }}/entities/new?kind=npc">＋ new character</a></p>
+  </header>
+
+  {% if thumb_error %}<p class="ch-alert error">Avatar: {{ thumb_error }}</p>{% endif %}
+  {% if thumb_job %}<p class="ch-alert ok">Avatar job #{{ thumb_job }} is running — the face appears when it lands.</p>{% endif %}
+
+  {% if characters %}
+  <div class="ch-tools">
+    <label class="ch-search-wrap">
+      <span class="ico" aria-hidden="true">⌕</span>
+      <input type="search" class="ch-search" placeholder="Search names, looks, keywords…"
+             autocomplete="off" spellcheck="false" aria-label="Search characters">
+    </label>
+    <span class="ch-found muted tiny" aria-live="polite"></span>
+  </div>
+
+  <div class="ch-list" id="ch-list">
+    {% for c in characters %}
+      {% set cid = c.id %}
+      {% set cname = c.get('name') or 'Unnamed' %}
+      {% set avatar = c.get('avatar') or '' %}
+      {% set face = c.get('look') or c.get('personality') or '' %}
+      <article class="ch-card" id="char-{{ cid }}"
+               data-search="{{ ((cname) ~ ' ' ~ (c.get('keywords') or '') ~ ' ' ~ (c.get('aliases') or '') ~ ' ' ~ (c.get('look') or '') ~ ' ' ~ (c.get('personality') or '') ~ ' ' ~ (c.get('voice') or ''))|lower|e }}">
+        <header class="ch-card-head">
+          {% if avatar %}
+            <img class="ch-face" src="/thumbs/{{ avatar }}" alt="" loading="lazy" decoding="async">
+          {% else %}
+            <span class="ch-face ch-face-blank" aria-hidden="true">{{ cname[:1]|upper }}</span>
+          {% endif %}
+          <div class="ch-name">
+            <h2><a href="/worlds/{{ world.id }}/entities/{{ cid }}">{{ cname }}</a></h2>
+            <p class="ch-tags">
+              {% set imp = c.get('importance') or 'normal' %}
+              <span class="ch-tag ch-imp-{{ imp }}">{{ imp }}</span>
+              {% if (c.get('trigger_mode') or 'always') == 'keywords' %}<span class="ch-tag">keyword-only</span>{% endif %}
+              {% if c.get('timeline_id') and timeline_names.get(c.get('timeline_id')) %}
+                <span class="ch-tag">{{ timeline_names[c.get('timeline_id')] }}</span>
+              {% endif %}
+              {% if c.get('aliases') %}<span class="ch-tag ch-alias">{{ c.get('aliases')|truncate(40) }}</span>{% endif %}
+            </p>
+          </div>
+          <a class="ch-open" href="/worlds/{{ world.id }}/entities/{{ cid }}">Full editor →</a>
+        </header>
+
+        <div class="ch-grid">
+          {% for f in spec if f.key in ('look', 'personality', 'voice', 'wants') %}
+            <form class="ch-field{% if f.kind != 'text' %} ch-field-wide{% endif %}" method="post"
+                  action="/worlds/{{ world.id }}/characters/{{ cid }}/quick" data-autosave>
+              <input type="hidden" name="field" value="{{ f.key }}">
+              <label for="ch-{{ cid }}-{{ f.key }}">{{ f.label }}</label>
+              {% if f.kind == 'text' %}
+                <input id="ch-{{ cid }}-{{ f.key }}" name="value" value="{{ c.get(f.key) or '' }}" autocomplete="off">
+              {% else %}
+                <textarea id="ch-{{ cid }}-{{ f.key }}" name="value" rows="3">{{ c.get(f.key) or '' }}</textarea>
+              {% endif %}
+            </form>
+          {% endfor %}
+        </div>
+
+        <details class="ch-more">
+          <summary>More fields &amp; face</summary>
+          <div class="ch-grid">
+            {% for f in spec if f.key not in ('look', 'personality', 'voice', 'wants') %}
+              <form class="ch-field{% if f.kind != 'text' %} ch-field-wide{% endif %}" method="post"
+                    action="/worlds/{{ world.id }}/characters/{{ cid }}/quick" data-autosave>
+                <input type="hidden" name="field" value="{{ f.key }}">
+                <label for="ch-{{ cid }}-{{ f.key }}">{{ f.label }}</label>
+                {% if f.kind == 'date' %}
+                  {% set raw_date = c.get(f.key) or '' %}
+                  {% set iso = raw_date|iso_date %}
+                  {% if raw_date and not iso %}
+                    <input id="ch-{{ cid }}-{{ f.key }}" name="value" value="{{ raw_date }}" autocomplete="off" placeholder="YYYY-MM-DD">
+                  {% else %}
+                    <input type="date" id="ch-{{ cid }}-{{ f.key }}" name="value" value="{{ iso }}" autocomplete="off">
+                  {% endif %}
+                {% elif f.kind == 'text' %}
+                  <input id="ch-{{ cid }}-{{ f.key }}" name="value" value="{{ c.get(f.key) or '' }}" autocomplete="off">
+                {% else %}
+                  <textarea id="ch-{{ cid }}-{{ f.key }}" name="value" rows="3">{{ c.get(f.key) or '' }}</textarea>
+                {% endif %}
+              </form>
+            {% endfor %}
+          </div>
+
+          <div class="ch-controls">
+            <form class="ch-field" method="post" action="/worlds/{{ world.id }}/characters/{{ cid }}/quick" data-autosave>
+              <input type="hidden" name="field" value="importance">
+              <label for="ch-{{ cid }}-imp">Importance</label>
+              <select id="ch-{{ cid }}-imp" name="value">
+                {% for level in importances %}
+                  <option value="{{ level }}"{% if (c.get('importance') or 'normal') == level %} selected{% endif %}>{{ level }}</option>
+                {% endfor %}
+              </select>
+            </form>
+            <form class="ch-field" method="post" action="/worlds/{{ world.id }}/characters/{{ cid }}/quick" data-autosave>
+              <input type="hidden" name="field" value="trigger_mode">
+              <label for="ch-{{ cid }}-trig">Sent</label>
+              <select id="ch-{{ cid }}-trig" name="value">
+                <option value="always"{% if (c.get('trigger_mode') or 'always') != 'keywords' %} selected{% endif %}>always</option>
+                <option value="keywords"{% if (c.get('trigger_mode') or 'always') == 'keywords' %} selected{% endif %}>when mentioned</option>
+              </select>
+            </form>
+            <form class="ch-field ch-field-wide" method="post" action="/worlds/{{ world.id }}/characters/{{ cid }}/quick" data-autosave>
+              <input type="hidden" name="field" value="keywords">
+              <label for="ch-{{ cid }}-keys">Keywords</label>
+              <input id="ch-{{ cid }}-keys" name="value" value="{{ c.get('keywords') or '' }}" autocomplete="off" placeholder="comma, separated, terms">
+            </form>
+          </div>
+
+          <div class="ch-avatar">
+            {% set avatar_prompt = c.get('avatar_prompt') or '' %}
+            {% set avatar_action = '/worlds/' ~ world.id ~ '/entities/' ~ cid ~ '/avatar' %}
+            {% set label = cname %}
+            {% set avatar_back = '/worlds/' ~ world.id ~ '/characters#char-' ~ cid %}
+            {% include "_avatar.html" %}
+          </div>
+        </details>
+      </article>
+    {% endfor %}
+  </div>
+  <p class="ch-empty muted" hidden>Nothing matches that search.</p>
+  {% else %}
+    <p class="ch-empty">No characters yet. <a href="/worlds/{{ world.id }}/entities/new?kind=npc">Add the first one</a> — their look, personality and voice go into every scene they stand in.</p>
+  {% endif %}
+
+  {% if held %}
+  <section class="ch-held" id="probation" aria-label="Characters on probation">
+    <h2 class="ch-held-title">On probation <span class="ch-held-count">{{ held|length }}</span></h2>
+    <p class="ch-held-note">Names the model invented in a scene that have not yet stuck around long
+      enough to earn a permanent entry — they are held, not written into the world bible, and
+      get an entry and a face once they have appeared in several replies. Promote one now, or drop it.</p>
+    <div class="ch-held-list">
+      {% for h in held %}
+      {% set hname = h.get('name') or 'Unnamed' %}
+      {% set hpay = h.get('payload') if h.get('payload') is mapping else {} %}
+      <article class="ch-held-card" id="held-{{ h.id }}"
+               data-search="{{ (hname ~ ' ' ~ (hpay.get('look') or '') ~ ' ' ~ (hpay.get('personality') or '') ~ ' ' ~ (hpay.get('voice') or '') ~ ' ' ~ (hpay.get('wants') or ''))|lower|e }}">
+        <header class="ch-held-head">
+          <span class="ch-face ch-face-blank" aria-hidden="true">{{ hname[:1]|upper }}</span>
+          <div class="ch-name">
+            <h3>{{ hname }}</h3>
+            <p class="ch-tags">
+              {% if h.get('timeline_title') %}<span class="ch-tag">{{ h.get('timeline_title')|truncate(28) }}</span>{% endif %}
+              <span class="ch-tag ch-imp-low">provisional</span>
+              {% if h.get('need') %}<span class="ch-tag" title="Replies this name has appeared in, out of the number that earns an entry">{{ h.get('seen_in') or 0 }} of {{ h.get('need') }} replies</span>{% endif %}
+            </p>
+          </div>
+        </header>
+        {% if hpay %}
+        <dl class="ch-held-fields">
+          {% for key, label in (('look','Look'), ('personality','Personality'), ('gender','Gender'), ('voice','Voice'), ('wants','Wants')) %}
+            {% if (hpay.get(key) or '')|string|trim %}
+            <dt>{{ label }}</dt><dd>{{ hpay.get(key) }}</dd>
+            {% endif %}
+          {% endfor %}
+        </dl>
+        {% else %}
+        <p class="muted tiny">Only ever a name in the prose — no description on file yet.</p>
+        {% endif %}
+        <div class="ch-held-actions">
+          <form method="post" action="/worlds/{{ world.id }}/characters/held/{{ h.id }}/promote">
+            <button class="ghost">＋ Keep as character</button>
+          </form>
+          <form method="post" action="/worlds/{{ world.id }}/characters/held/{{ h.id }}/dismiss">
+            <button class="link ch-held-drop">✕ Drop</button>
+          </form>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+<script src="/static/characters.js" defer></script>
+<script src="/static/reframe.js" defer></script>
+{% endblock %}

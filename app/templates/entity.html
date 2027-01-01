@@ -57,6 +57,20 @@
     </select>
   </label>
   <label>Name<input name="name" value="{{ entity.name if entity else '' }}" required autocomplete="off"></label>
+  <div class="field-block">
+    <div class="field-head">
+      <label for="field-aliases">Also known as</label>
+      <button type="button" class="wand-btn" data-field="aliases"
+              title="Suggest nicknames and alternate names with AI"
+              aria-label="Suggest alternate names with AI">🪄</button>
+    </div>
+    <input id="field-aliases" name="aliases" value="{{ entity.aliases if entity else '' }}"
+           autocomplete="off" placeholder="nicknames, titles, short forms — comma separated">
+  </div>
+  <p class="muted tiny">
+    Leave this blank when you create an entry and the AI fills it in for you; the wand can
+    suggest or expand alternate names at any time.
+  </p>
   <label>Keywords<input name="keywords" value="{{ entity.keywords if entity else '' }}"
                         placeholder="comma, separated, alias, terms"></label>
   <label>Importance
@@ -72,6 +86,26 @@
     <strong>high</strong> and <strong>normal</strong> compete for the context budget by rank;
     <strong>low</strong> is the first thing to fall off when the world gets big. Raise the
     people, places and rules the scene must not contradict.
+  </p>
+
+  <label class="inline">
+    <input type="checkbox" name="keywords_only" id="entity-keywords-only"{% if entity and entity.trigger_mode == 'keywords' %} checked{% endif %}>
+    Only send when mentioned (keyword-triggered)
+  </label>
+  <p class="muted tiny">
+    Every entry is sent to the AI on every turn. Tick this to hold this one back until its
+    name, an alias or one of its keywords appears in your latest message — use it for
+    deep-cut lore that would otherwise crowd the prompt.
+  </p>
+
+  <label class="inline">
+    <input type="checkbox" name="unpinned" id="entity-unpinned"{% if entity and entity.unpinned %} checked{% endif %}>
+    Keep out of the pinned cast banner
+  </label>
+  <p class="muted tiny">
+    Ticking this leaves this entry out of the pinned-cast rail at the top of a scene even when
+    they are named in the newest reply. Their bubbles, avatar and colours stay as
+    they are — only the rail skips them.
   </p>
 
   {% set held_color = (entity.color if entity else '') or '' %}
@@ -137,11 +171,24 @@
     <div class="field-block">
       <div class="field-head">
         <label for="field-{{ f.key }}">{{ f.label }}</label>
+        {% if not f.manual %}
         <button type="button" class="wand-btn" data-field="{{ f.key }}"
                 title="Develop this field with AI — expands what's written or creates from context"
                 aria-label="Develop {{ f.label }} with AI">🪄</button>
+        {% endif %}
       </div>
-      {% if f.kind == 'text' %}
+      {% if f.kind == 'date' %}
+        {% set raw_date = (entity or {}).get(f.key) or '' %}
+        {% set iso = raw_date|iso_date %}
+        {% if raw_date and not iso %}
+          {# A partial value the calendar cannot hold (a bare year, a month) stays text. #}
+          <input id="field-{{ f.key }}" name="{{ f.key }}" value="{{ raw_date }}" autocomplete="off"
+                 placeholder="YYYY-MM-DD">
+        {% else %}
+          <input type="date" id="field-{{ f.key }}" name="{{ f.key }}" value="{{ iso }}"
+                 autocomplete="off">
+        {% endif %}
+      {% elif f.kind == 'text' %}
         <input id="field-{{ f.key }}" name="{{ f.key }}" value="{{ (entity or {}).get(f.key) or '' }}"
                autocomplete="off"{% if f.pick %} data-pick="1"{% endif %}>
       {% else %}
@@ -314,6 +361,7 @@ if (fontSelect) {
    form as context, sends the field key and its current value, and writes the result back.
    A field with content is expanded; an empty field is created from the others. */
 const WORLD_ID = {{ world.id }};
+const ENTITY_ID = {{ entity.id if entity else 'null' }};
 
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest(".wand-btn");
@@ -324,13 +372,14 @@ document.addEventListener("click", async (e) => {
   const fieldEl = document.getElementById("field-" + fieldKey);
   if (!fieldEl) return;
 
-  const form = document.querySelector("form");
+  const form = btn.closest("form") || document.querySelector("form");
   const kind = form.querySelector('select[name="kind"]')?.value || "npc";
   const name = form.querySelector('input[name="name"]')?.value || "";
   const fields = {};
   form.querySelectorAll('input[name], textarea[name], select[name]').forEach((el) => {
     if (el.type === "hidden" || el.type === "submit" || el.type === "button") return;
     if (el.name === "color" || el.name === "font" || el.name === "auto_color") return;
+    if (el.name === "unpinned" || el.name === "keywords_only") return;
     if (el.name) fields[el.name] = el.value;
   });
 
@@ -348,6 +397,7 @@ document.addEventListener("click", async (e) => {
         value: fieldEl.value,
         kind: kind,
         name: name,
+        entity_id: ENTITY_ID,
         fields: fields,
       }),
     });
@@ -355,9 +405,12 @@ document.addEventListener("click", async (e) => {
     if (d.ok && d.content) {
       fieldEl.value = d.content;
       fieldEl.dispatchEvent(new Event("input", { bubbles: true }));
-      if (typeof window.toast === "function") window.toast("Field developed", "ok");
+      if (typeof window.toast === "function") {
+        window.toast(fieldKey === "aliases" ? "Alternate names suggested" : "Field developed", "ok");
+      }
     } else {
-      if (typeof window.toast === "function") window.toast(d.error || "Development failed", "error");
+      const fallback = fieldKey === "aliases" ? "No alternate names suggested" : "Development failed";
+      if (typeof window.toast === "function") window.toast(d.error || fallback, "error");
     }
   } catch (err) {
     if (typeof window.toast === "function") window.toast("Could not develop field: " + err.message, "error");
@@ -368,4 +421,5 @@ document.addEventListener("click", async (e) => {
   }
 });
 </script>
+<script src="/static/reframe.js" defer></script>
 {% endblock %}

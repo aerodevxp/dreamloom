@@ -1,0 +1,342 @@
+/* In-universe social media: faithful lookalike light UIs on top of Dreamloom's dark chrome.
+
+   Three platforms, one stylesheet. Each root class (.sx-x, .sx-ig, .sx-yt) repaints the
+   page light and hides the app's own nav/footer so the platform chrome reads like a
+   screenshot. A slim dark app bar at the top keeps the way back to the arc obvious.
+
+   Everything here is scoped under body.social so it cannot leak into the app's own pages. */
+
+/* ---------- shared app chrome ---------- */
+
+body.social { background: #d9dde3; }
+body.social nav,
+body.social footer { display: none !important; }
+body.social main { max-width: none; margin: 0; padding: 0; animation: none; }
+
+.soc-appbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  align-items: center;
+  padding: 0.5rem 0.9rem;
+  background: #0c0714;
+  color: #d9cfe8;
+  font: 0.78rem/1.4 var(--font-ui);
+  border-bottom: 1px solid #2a2038;
+}
+.soc-appbar a { color: #f0b85a; text-decoration: none; }
+.soc-appbar a:hover { text-decoration: underline; }
+.soc-appbar .soc-sep { color: #55466e; }
+.soc-appbar .soc-tabs { display: flex; gap: 0.35rem; margin-left: auto; }
+.soc-appbar .soc-tab {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid #39294f;
+  color: #d9cfe8;
+  text-decoration: none;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+}
+.soc-appbar .soc-tab.on {
+  background: #f0b85a;
+  border-color: #f0b85a;
+  color: #160d04;
+  font-weight: 600;
+}
+.soc-appbar .soc-tab:hover { text-decoration: none; border-color: #77609c; }
+
+.soc-banner {
+  max-width: 1080px;
+  margin: 0.9rem auto 0;
+  padding: 0 1rem;
+}
+.soc-banner .soc-panel {
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid #d7dce3;
+  padding: 0.8rem 1rem;
+  font: 0.85rem/1.5 var(--font-ui);
+}
+.soc-banner .soc-panel h1 { margin: 0 0 0.2rem; font-size: 1.05rem; color: #111; }
+.soc-banner .soc-panel p { margin: 0; color: #4a5563; }
+.soc-banner .error { color: #b42318; }
+.soc-banner .ok { color: #1a7f37; }
+
+/* shared bits */
+.soc-av {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #cfd6df;
+  flex: none;
+  border: 1px solid rgba(0,0,0,0.08);
+}
+.soc-av-sm { width: 32px; height: 32px; }
+.soc-av-lg { width: 72px; height: 72px; }
+.soc-av-ph {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #cfd6df;
+  color: #4a5563;
+  font-weight: 700;
+  font-size: 0.85rem;
+  flex: none;
+}
+.soc-verify { color: #1d9bf0; font-size: 0.85em; }
+.soc-handle { color: #6b7280; }
+.soc-muted { color: #6b7280; font-size: 0.82rem; }
+.soc-more {
+  display: block;
+  width: 100%;
+  margin-top: 0.6rem;
+  padding: 0.5rem;
+  border-radius: 8px;
+  border: 1px solid #d7dce3;
+  background: #f7f9fb;
+  color: #0f1419;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+.soc-more:hover { background: #eef2f6; }
+
+/* media on a light surface */
+.soc-media {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  object-fit: cover;
+  background: #0b0b0d;
+}
+video.soc-media { max-height: 70vh; object-fit: contain; }
+
+/* ---------- X (Twitter) — white, blue accents ---------- */
+
+.sx-x { background: #fff; color: #0f1419; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+.sx-x .sx-shell {
+  max-width: 1060px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 600px) minmax(0, 1fr);
+  align-items: start;
+  gap: 0;
+}
+.sx-x .sx-side { position: sticky; top: 0; padding: 0.9rem 0.8rem; display: grid; gap: 0.5rem; }
+.sx-x .sx-logo { font-size: 1.6rem; font-weight: 800; padding: 0.3rem 0.6rem; color: #0f1419; }
+.sx-x .sx-nav-item {
+  display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.55rem 0.7rem; border-radius: 999px; color: #0f1419;
+  text-decoration: none; font-size: 1.02rem; font-weight: 500;
+}
+.sx-x .sx-nav-item:hover { background: #eff3f4; }
+.sx-x .sx-nav-item.on { font-weight: 700; }
+.sx-x .sx-nav-item .sx-badge {
+  margin-left: auto; min-width: 1.2rem; height: 1.2rem; border-radius: 999px;
+  background: #1d9bf0; color: #fff; font-size: 0.68rem; font-weight: 700;
+  display: grid; place-items: center; padding: 0 0.3rem;
+}
+.sx-x .sx-post-btn {
+  display: block; text-align: center; margin: 0.5rem 0.6rem 0;
+  padding: 0.6rem 1rem; border-radius: 999px; background: #1d9bf0; color: #fff;
+  font-weight: 700; text-decoration: none; border: 0; width: calc(100% - 1.2rem);
+  font-size: 0.95rem; cursor: pointer;
+}
+.sx-x .sx-post-btn:hover { background: #1a8cd8; }
+
+.sx-x .sx-center { border-left: 1px solid #eff3f4; border-right: 1px solid #eff3f4; min-height: 100vh; }
+.sx-x .sx-center-head {
+  position: sticky; top: 0; z-index: 5; background: rgba(255,255,255,0.85);
+  backdrop-filter: blur(12px); border-bottom: 1px solid #eff3f4;
+  padding: 0.6rem 1rem; font-weight: 700; font-size: 1.05rem;
+}
+.sx-x .sx-center-head small { display: block; font-weight: 400; color: #536471; font-size: 0.78rem; }
+.sx-x .sx-tweet { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0.6rem; padding: 0.7rem 1rem; border-bottom: 1px solid #eff3f4; }
+.sx-x .sx-tweet:hover { background: #fbfcfd; }
+.sx-x .sx-tweet-head { display: flex; flex-wrap: wrap; gap: 0.2rem 0.4rem; align-items: baseline; font-size: 0.92rem; }
+.sx-x .sx-tweet-head strong { color: #0f1419; }
+.sx-x .sx-tweet-head .soc-handle, .sx-x .sx-tweet-head .sx-when { color: #536471; font-size: 0.85rem; }
+.sx-x .sx-tweet-body { margin: 0.15rem 0 0.4rem; font-size: 0.98rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sx-x .sx-tweet-body a { color: #1d9bf0; text-decoration: none; }
+.sx-x .sx-tweet-media { margin: 0.4rem 0; border-radius: 14px; overflow: hidden; border: 1px solid #eff3f4; }
+.sx-x .sx-actions { display: flex; gap: 1.4rem; color: #536471; font-size: 0.82rem; margin-top: 0.35rem; }
+.sx-x .sx-actions button, .sx-x .sx-actions a { background: none; border: 0; color: inherit; padding: 0; font: inherit; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 0.3rem; }
+.sx-x .sx-actions .sx-like:hover, .sx-x .sx-like.on { color: #f91880; }
+.sx-x .sx-reply { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0.5rem; padding: 0.45rem 0; border-top: 1px solid #f1f4f6; }
+.sx-x .sx-reply:first-child { border-top: 0; }
+.sx-x .sx-reply-body { font-size: 0.9rem; line-height: 1.4; overflow-wrap: anywhere; }
+.sx-x .sx-reply-body strong { margin-right: 0.25rem; }
+.sx-x .sx-replies { margin-top: 0.5rem; padding-left: 0.2rem; }
+.sx-x .sx-compose { display: grid; gap: 0.4rem; padding: 0.6rem 0; }
+.sx-x .sx-compose textarea { border: 1px solid #cfd9de; border-radius: 10px; padding: 0.5rem 0.6rem; font: 0.92rem/1.45 inherit; color: #0f1419; background: #fff; resize: vertical; }
+.sx-x .sx-compose button { justify-self: end; background: #1d9bf0; color: #fff; border: 0; border-radius: 999px; padding: 0.4rem 1rem; font-weight: 700; cursor: pointer; }
+.sx-x .sx-compose select { border: 1px solid #cfd9de; border-radius: 999px; padding: 0.25rem 0.5rem; font: inherit; font-size: 0.82rem; }
+
+.sx-x .sx-rail { padding: 0.8rem 1rem; display: grid; gap: 0.8rem; }
+.sx-x .sx-box { background: #f7f9f9; border-radius: 16px; padding: 0.7rem 0.9rem; }
+.sx-x .sx-box h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.sx-x .sx-trend { display: block; padding: 0.3rem 0; color: #0f1419; text-decoration: none; font-size: 0.9rem; }
+.sx-x .sx-trend:hover { text-decoration: underline; }
+.sx-x .sx-trend span { color: #536471; font-size: 0.78rem; display: block; }
+
+.sx-x .sx-profile-head { padding: 0.8rem 1rem; border-bottom: 1px solid #eff3f4; }
+.sx-x .sx-profile-head h1 { margin: 0.3rem 0 0; font-size: 1.2rem; }
+.sx-x .sx-profile-stats { display: flex; gap: 1rem; font-size: 0.86rem; color: #536471; margin-top: 0.4rem; }
+.sx-x .sx-profile-stats strong { color: #0f1419; }
+
+/* the composer in the composer popover */
+.sx-x .sx-composer-details summary { list-style: none; }
+.sx-x .sx-composer-details summary::-webkit-details-marker { display: none; }
+
+/* ---------- Instagram — white, black, gradient accents ---------- */
+
+.sx-ig { background: #fafafa; color: #262626; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+.sx-ig .ig-shell {
+  max-width: 1000px; margin: 0 auto;
+  display: grid; grid-template-columns: 220px minmax(0, 640px) minmax(0, 1fr);
+  align-items: start; gap: 0;
+}
+.sx-ig .ig-side { position: sticky; top: 0; padding: 1rem 0.8rem; display: grid; gap: 0.4rem; }
+.sx-ig .ig-logo {
+  padding: 0.2rem 0.6rem 0.6rem;
+  font-size: 1.5rem; font-weight: 600;
+  font-family: "Brush Script MT", "Segoe Script", cursive;
+  letter-spacing: 0.01em;
+}
+.sx-ig .ig-nav-item {
+  display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.5rem 0.7rem; border-radius: 8px; color: #262626;
+  text-decoration: none; font-size: 0.95rem;
+}
+.sx-ig .ig-nav-item:hover { background: #efefef; }
+.sx-ig .ig-nav-item.on { font-weight: 700; }
+.sx-ig .ig-nav-item .sx-badge {
+  margin-left: auto; min-width: 1.2rem; height: 1.2rem; border-radius: 999px;
+  background: #ff3040; color: #fff; font-size: 0.68rem; font-weight: 700;
+  display: grid; place-items: center; padding: 0 0.3rem;
+}
+
+.sx-ig .ig-center { background: #fff; border: 1px solid #dbdbdb; border-radius: 8px; margin: 0.8rem 0 1rem; }
+.sx-ig .ig-stories { display: flex; gap: 0.8rem; overflow-x: auto; padding: 0.7rem 0.9rem; border-bottom: 1px solid #dbdbdb; }
+.sx-ig .ig-story { display: grid; justify-items: center; gap: 0.25rem; text-align: center; font-size: 0.72rem; color: #262626; text-decoration: none; flex: none; width: 72px; }
+.sx-ig .ig-story-ring { padding: 2px; border-radius: 50%; background: linear-gradient(45deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888); }
+.sx-ig .ig-story-ring .soc-av, .sx-ig .ig-story-ring .soc-av-ph { border: 2px solid #fff; }
+.sx-ig .ig-story span { max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sx-ig .ig-post { border-bottom: 1px solid #efefef; }
+.sx-ig .ig-post:last-child { border-bottom: 0; }
+.sx-ig .ig-post-head { display: flex; align-items: center; gap: 0.6rem; padding: 0.65rem 0.9rem; }
+.sx-ig .ig-post-head .ig-ring { padding: 2px; border-radius: 50%; background: linear-gradient(45deg, #f09433, #e6683c, #dc2743, #cc2366, #bc1888); }
+.sx-ig .ig-post-head .ig-ring .soc-av { border: 2px solid #fff; }
+.sx-ig .ig-post-head strong { font-size: 0.9rem; }
+.sx-ig .ig-post-head .soc-handle { font-size: 0.8rem; }
+.sx-ig .ig-post-head .sx-when { font-size: 0.78rem; color: #8e8e8e; margin-left: auto; }
+.sx-ig .ig-body { padding: 0.1rem 0.9rem 0.55rem; font-size: 0.93rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sx-ig .ig-body .ig-hash { color: #00376b; }
+.sx-ig .ig-actions { display: flex; gap: 0.9rem; padding: 0.1rem 0.9rem 0.3rem; font-size: 0.9rem; color: #262626; }
+.sx-ig .ig-actions button { background: none; border: 0; padding: 0; color: inherit; cursor: pointer; display: inline-flex; gap: 0.25rem; align-items: center; }
+.sx-ig .ig-actions .ig-like.on { color: #ed4956; }
+.sx-ig .ig-meta { padding: 0 0.9rem 0.7rem; font-size: 0.86rem; color: #262626; }
+.sx-ig .ig-meta strong { margin-right: 0.3rem; }
+.sx-ig .ig-reply { padding: 0.2rem 0; font-size: 0.86rem; line-height: 1.4; overflow-wrap: anywhere; }
+.sx-ig .ig-reply strong { margin-right: 0.3rem; }
+.sx-ig .ig-compose { display: flex; gap: 0.5rem; padding: 0.5rem 0.9rem 0.7rem; border-top: 1px solid #efefef; align-items: flex-start; }
+.sx-ig .ig-compose textarea { flex: 1; border: 0; background: #fafafa; border-radius: 8px; padding: 0.45rem 0.6rem; font: 0.9rem/1.4 inherit; resize: vertical; min-height: 2.2rem; }
+.sx-ig .ig-compose button { background: none; border: 0; color: #0095f6; font-weight: 700; cursor: pointer; font-size: 0.88rem; }
+
+.sx-ig .ig-rail { padding: 1rem; display: grid; gap: 0.8rem; }
+.sx-ig .ig-me { display: flex; gap: 0.6rem; align-items: center; }
+.sx-ig .ig-me strong { display: block; font-size: 0.9rem; }
+.sx-ig .ig-trends { display: grid; gap: 0.15rem; }
+.sx-ig .ig-trend { color: #00376b; text-decoration: none; font-size: 0.87rem; }
+.sx-ig .ig-trend:hover { text-decoration: underline; }
+
+.sx-ig .ig-profile-head { display: flex; gap: 1rem; padding: 1.1rem 1.2rem 0.8rem; }
+.sx-ig .ig-profile-head h1 { margin: 0; font-size: 1.25rem; font-weight: 500; }
+.sx-ig .ig-profile-stats { display: flex; gap: 1.2rem; margin: 0.35rem 0; font-size: 0.9rem; }
+.sx-ig .ig-profile-stats strong { margin-right: 0.25rem; }
+.sx-ig .ig-profile-bio { padding: 0 1.2rem 0.9rem; font-size: 0.9rem; white-space: pre-wrap; }
+
+/* ---------- YouTube — white, red accent ---------- */
+
+.sx-yt { background: #fff; color: #0f0f0f; font-family: Roboto, Arial, sans-serif; }
+.sx-yt .yt-top { display: flex; align-items: center; gap: 0.8rem; padding: 0.5rem 1rem; border-bottom: 1px solid #e5e5e5; position: sticky; top: 0; background: #fff; z-index: 5; }
+.sx-yt .yt-logo { font-size: 1.2rem; font-weight: 700; letter-spacing: -0.02em; }
+.sx-yt .yt-logo b { background: #ff0000; color: #fff; border-radius: 4px; padding: 0 0.3rem; font-weight: 700; }
+.sx-yt .yt-search { display: flex; flex: 1; max-width: 560px; margin: 0 auto; }
+.sx-yt .yt-search input { flex: 1; border: 1px solid #ccc; border-radius: 999px 0 0 999px; padding: 0.4rem 0.8rem; font: inherit; }
+.sx-yt .yt-search button { border: 1px solid #ccc; border-left: 0; border-radius: 0 999px 999px 0; padding: 0 0.9rem; background: #f8f8f8; cursor: pointer; }
+.sx-yt .yt-main { max-width: 1100px; margin: 0 auto; padding: 1rem; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 1.4rem; align-items: start; }
+.sx-yt .yt-main.solo { grid-template-columns: minmax(0, 1fr); }
+.sx-yt .yt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem 0.9rem; }
+.sx-yt .yt-card { display: grid; gap: 0.45rem; text-decoration: none; color: inherit; }
+.sx-yt .yt-thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #0b0b0d; display: grid; place-items: center; }
+.sx-yt .yt-thumb img, .sx-yt .yt-thumb video { width: 100%; height: 100%; object-fit: cover; }
+.sx-yt .yt-thumb .yt-dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,0.82); color: #fff; font-size: 0.7rem; padding: 1px 4px; border-radius: 4px; }
+.sx-yt .yt-thumb.plain { background: linear-gradient(135deg, #1f2937, #374151); color: #e5e7eb; font-weight: 700; text-align: center; padding: 0.6rem; font-size: 0.9rem; }
+.sx-yt .yt-card strong { font-size: 0.94rem; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sx-yt .yt-card .soc-handle { font-size: 0.82rem; }
+.sx-yt .yt-card .soc-muted { font-size: 0.8rem; }
+.sx-yt .yt-watch { display: grid; gap: 0.7rem; }
+.sx-yt .yt-player { aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; display: grid; place-items: center; }
+.sx-yt .yt-player img, .sx-yt .yt-player video { width: 100%; height: 100%; object-fit: contain; }
+.sx-yt .yt-watch h1 { margin: 0.2rem 0 0; font-size: 1.2rem; line-height: 1.3; }
+.sx-yt .yt-meta { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; font-size: 0.86rem; color: #606060; }
+.sx-yt .yt-chan { display: flex; gap: 0.6rem; align-items: center; padding: 0.5rem 0; border-top: 1px solid #ebebeb; border-bottom: 1px solid #ebebeb; }
+.sx-yt .yt-chan strong { display: block; font-size: 0.94rem; }
+.sx-yt .yt-chan .soc-muted { font-size: 0.8rem; }
+.sx-yt .yt-chan button { margin-left: auto; background: #0f0f0f; color: #fff; border: 0; border-radius: 999px; padding: 0.4rem 0.9rem; font-weight: 600; cursor: pointer; font-size: 0.82rem; }
+.sx-yt .yt-desc { background: #f2f2f2; border-radius: 10px; padding: 0.7rem 0.9rem; font-size: 0.9rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sx-yt .yt-desc .soc-muted { display: block; margin-bottom: 0.3rem; }
+.sx-yt .yt-comments { display: grid; gap: 0.7rem; }
+.sx-yt .yt-comments h3 { margin: 0.4rem 0 0; font-size: 1rem; }
+.sx-yt .yt-comment { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0.6rem; }
+.sx-yt .yt-comment-body { font-size: 0.88rem; line-height: 1.4; overflow-wrap: anywhere; }
+.sx-yt .yt-comment-body strong { font-size: 0.8rem; color: #606060; margin-right: 0.35rem; font-weight: 500; }
+.sx-yt .yt-rail { display: grid; gap: 0.8rem; }
+.sx-yt .yt-box { border: 1px solid #e5e5e5; border-radius: 10px; padding: 0.7rem 0.8rem; }
+.sx-yt .yt-box h3 { margin: 0 0 0.4rem; font-size: 0.92rem; }
+.sx-yt .yt-trend { display: block; color: #065fd4; text-decoration: none; font-size: 0.85rem; padding: 0.15rem 0; }
+.sx-yt .yt-trend:hover { text-decoration: underline; }
+.sx-yt .yt-compose { display: grid; gap: 0.5rem; border: 1px solid #e5e5e5; border-radius: 10px; padding: 0.7rem; }
+.sx-yt .yt-compose textarea, .sx-yt .yt-compose input { border: 1px solid #ccc; border-radius: 8px; padding: 0.45rem 0.6rem; font: 0.9rem/1.4 inherit; width: 100%; box-sizing: border-box; }
+.sx-yt .yt-compose button { justify-self: start; background: #ff0000; color: #fff; border: 0; border-radius: 6px; padding: 0.4rem 0.9rem; font-weight: 600; cursor: pointer; font-size: 0.85rem; }
+
+/* ---------- composer / DM shared forms on light backgrounds ---------- */
+
+.soc-form-row { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+.soc-form-row select, .soc-form-row input[type="text"], .soc-form-row input[type="file"] {
+  border: 1px solid #ccc; border-radius: 8px; padding: 0.35rem 0.5rem; font: 0.85rem inherit; background: #fff; color: #111;
+}
+.soc-danger { color: #b42318; background: none; border: 0; cursor: pointer; font-size: 0.8rem; padding: 0; }
+
+/* hub page (still light, but its own simple design) */
+.soc-hub { max-width: 1080px; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
+.soc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+.soc-card { background: #fff; border: 1px solid #d7dce3; border-radius: 14px; padding: 1rem; display: grid; gap: 0.6rem; }
+.soc-card h2 { margin: 0; font-size: 1.1rem; display: flex; align-items: center; gap: 0.5rem; }
+.soc-card .soc-stat { display: flex; gap: 1rem; font-size: 0.85rem; color: #4a5563; }
+.soc-card .soc-stat strong { color: #111; }
+.soc-card form { display: grid; gap: 0.45rem; }
+.soc-card button.go { background: #111; color: #fff; border: 0; border-radius: 8px; padding: 0.45rem 0.8rem; font-weight: 600; cursor: pointer; }
+.soc-card button.go:hover { background: #333; }
+.soc-card a.open { color: #1d4ed8; text-decoration: none; font-weight: 600; font-size: 0.88rem; }
+.soc-card a.open:hover { text-decoration: underline; }
+.soc-recent { display: grid; gap: 0.6rem; }
+.soc-recent-item { background: #fff; border: 1px solid #d7dce3; border-radius: 10px; padding: 0.6rem 0.8rem; font-size: 0.88rem; }
+.soc-recent-item .soc-meta { font-size: 0.78rem; color: #6b7280; margin-bottom: 0.15rem; }
+.soc-recent-item .soc-plat { font-weight: 700; }
+.soc-recent-item a { color: #1d4ed8; text-decoration: none; }
+.soc-tag { display: inline-block; background: #eef2f6; border-radius: 999px; padding: 0.1rem 0.55rem; font-size: 0.78rem; margin: 0.1rem 0.2rem 0 0; color: #1d4ed8; text-decoration: none; }
+
+@media (max-width: 900px) {
+  .sx-x .sx-shell, .sx-ig .ig-shell { grid-template-columns: minmax(0, 1fr); }
+  .sx-x .sx-side, .sx-ig .ig-side, .sx-x .sx-rail, .sx-ig .ig-rail { display: none; }
+  .sx-yt .yt-main { grid-template-columns: minmax(0, 1fr); }
+  .sx-yt .yt-rail { display: none; }
+  .soc-appbar .soc-tabs { margin-left: 0; }
+}

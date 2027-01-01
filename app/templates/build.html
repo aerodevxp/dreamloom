@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}World builder · {{ world.name }}{% endblock %}
+{% block bodyclass %}tva wm bd-page{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/build.css">
+<div class="tva bd">
+  <p class="crumbs"><a href="/worlds/{{ world.id }}">← {{ world.name }}</a></p>
+
+  <header class="bd-head">
+    <p class="bd-kicker">WORLD BUILDER // WORLD {{ '%04d'|format(world.id) }}</p>
+    <h1>Build the bible</h1>
+    <p class="bd-sub">Tell the assistant what to add, change or remove. It has full tools over this
+      world's entries and relationships — it can search, read, create, edit, delete and link, and
+      it asks a short question when a detail is genuinely ambiguous. Every change is written through
+      the same helpers the entry editor uses.</p>
+    <p class="bd-counts">{{ entity_count }} entr{{ 'y' if entity_count == 1 else 'ies' }} on file ·
+      {{ count }} message{{ '' if count == 1 else 's' }} in this conversation</p>
+  </header>
+
+  {% if failed %}
+  <p class="bd-error">{{ failed }}</p>
+  {% endif %}
+
+  <section class="bd-chat" aria-label="Builder conversation">
+    {% if messages %}
+      <ol class="bd-msgs">
+      {% for m in messages %}
+        <li class="bd-msg {{ m.role }}">
+          <p class="bd-who">{{ 'YOU' if m.role == 'user' else 'BUILDER' }}</p>
+          <div class="bd-body">{{ m.content }}</div>
+        </li>
+      {% endfor %}
+      </ol>
+    {% else %}
+      <p class="bd-empty">Nothing said yet. Describe a change and the assistant will make it —
+        “add a ship's cook to the crew”, “make Lord Halden's debt bigger”, “link Wren and Toby as
+        siblings”.</p>
+    {% endif %}
+
+    {% if pending %}
+      <p class="bd-working">
+        <span class="bd-dot" aria-hidden="true"></span>
+        <span id="bd-stage">{{ pending.stage or 'Working…' }}</span>
+      </p>
+    {% endif %}
+  </section>
+
+  <form class="bd-form" id="bd-form" method="post" action="/worlds/{{ world.id }}/build">
+    <textarea name="content" rows="2" id="bd-input" placeholder="Describe the change you want…"
+              aria-label="Message the builder"{% if not pending %} autofocus{% endif %}></textarea>
+    <div class="bd-form-row">
+      <button id="bd-send"{% if pending %} disabled{% endif %}>Send</button>
+      <button type="button" class="bd-ghost" id="bd-clear" title="Start over — the entries already written are left alone">New conversation</button>
+    </div>
+  </form>
+  <form method="post" action="/worlds/{{ world.id }}/build/clear" id="bd-clear-form" hidden></form>
+</div>
+
+<script>
+window.BUILD = { worldId: {{ world.id }}, jobId: {{ job_id or 0 }}, pending: {{ 'true' if pending else 'false' }} };
+</script>
+<script src="/static/build.js" defer></script>
+{% endblock %}

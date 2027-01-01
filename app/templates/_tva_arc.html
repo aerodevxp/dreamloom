@@ -1,0 +1,226 @@
+{# One arc as a TVA branch dossier. Shared by timelines.html (compact=false) and
+   _timelines_panel.html (compact=true) so the standalone page and the overlay read the same.
+   Needs: world, t (from world_timelines), presets, thumb_ai, compact. #}
+{% set compact = compact|default(false) %}
+<article class="tva-arc{% if t.parent_id %} tva-arc-fork{% endif %}" id="arc-{{ t.id }}">
+  <header class="tva-arc-head">
+    <div class="tva-arc-id">
+      <p class="tva-kicker">ARC {{ '%04d'|format(t.id) }}
+        <span class="tva-sep">//</span>
+        {% if t.parent_id %}FORK OF {{ '%04d'|format(t.parent_id) }}{% else %}ROOT LINE{% endif %}
+      </p>
+      <h3 class="tva-arc-title"><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a></h3>
+      <p class="state-line tva-state">{{ t.location or 'Nowhere yet' }} · {{ t.time or 'no time set' }} ·
+        {% if t.agenda and t.agenda_ai %}
+          <details class="spoiler"><summary title="Generated — open to reveal">agenda</summary><span>{{ t.agenda }}</span></details>
+        {% else %}
+          {{ t.agenda or 'no agenda' }}
+        {% endif %}
+      </p>
+      <p class="tva-chips">
+        <span class="tva-chip">{{ t.scene_count }} SCENE{{ '' if t.scene_count == 1 else 'S' }}</span>
+        <span class="tva-chip">{{ t.turn_count }} MSG{{ '' if t.turn_count == 1 else 'S' }}</span>
+        {% if t.parent_id %}<span class="tva-chip tva-chip-warn">BRANCH</span>{% endif %}
+        {% if t.preset_name %}
+          <span class="tva-chip tva-chip-prompt">PROMPT
+            {% if compact %}<a href="/worlds/{{ world.id }}/prompt#preset-{{ t.preset_id }}">{{ t.preset_name }}</a>{% else %}{{ t.preset_name }}{% endif %}
+          </span>
+        {% endif %}
+      </p>
+    </div>
+    <div class="tva-feed">
+      {% if t.thumb %}
+        <img src="/thumbs/{{ t.thumb }}" alt="{{ t.title }} thumbnail" loading="lazy">
+        <span class="tva-feed-tag">CAM {{ '%04d'|format(t.id) }}</span>
+      {% else %}
+        <span class="tva-feed-off">NO VISUAL FEED</span>
+      {% endif %}
+    </div>
+  </header>
+
+  {% if t.scenes %}
+  <div class="tva-track-wrap" role="region" aria-label="Scene track for {{ t.title }}" tabindex="0">
+    <ol class="tva-track">
+    {% for s in t.scenes %}
+      <li class="tva-node{% if s.id == t.latest_id %} tva-node-live{% endif %}">
+        <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}"{% if s.id == t.latest_id %} aria-current="true"{% endif %}>
+          <span class="tva-node-when">{{ s.when_at or s.opened_at or 'TIME ?' }}</span>
+          <span class="tva-node-axis" aria-hidden="true"><span class="tva-node-pin"></span></span>
+          <span class="tva-node-idx">{{ '%02d'|format(loop.index) }}{% if s.id == t.latest_id %} <em>LIVE</em>{% endif %}</span>
+          <span class="tva-node-title">{{ s.title }}</span>
+          <span class="tva-node-meta">{{ s.turn_count }} msg · {{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %}</span>
+        </a>
+      </li>
+    {% endfor %}
+    </ol>
+  </div>
+  {% else %}
+  <p class="tva-empty">NO SCENES ON THIS LINE — ADD THE FIRST BELOW.</p>
+  {% endif %}
+
+  <details class="tva-log"{% if t.scene_count <= 3 %} open{% endif %}>
+    <summary>SCENE LOG <span class="tva-count">{{ t.scene_count }}</span></summary>
+    <ol class="tva-log-list">
+    {% for s in t.scenes %}
+      <li>
+        <div class="tva-log-head">
+          <span class="tva-log-idx">{{ '%02d'|format(loop.index) }}</span>
+          <a class="tva-log-title" href="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}">{{ s.title }}</a>
+          <span class="tva-log-meta">{{ s.mode|mode }}{% if s.player %} · {{ s.player }}{% endif %} · {{ s.turn_count }} msg</span>
+          <details class="rename">
+            <summary title="Rename this scene">rename</summary>
+            <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}/title">
+              <input type="hidden" name="back" value="{{ back_url|default('/worlds/' ~ world.id ~ '/timelines') }}">
+              <input name="title" value="{{ s.title }}" required autocomplete="off" aria-label="New scene title">
+              <button class="ghost">Save</button>
+            </form>
+          </details>
+          <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes/{{ s.id }}/delete"
+                onsubmit="return confirm('Delete this scene and its transcript?')">
+            <button class="link tva-danger">delete</button>
+          </form>
+        </div>
+        <p class="tva-log-line"><span class="tva-label">WHEN</span>{{ s.when_at or s.opened_at or 'unset' }}{% if s.location %} <span class="tva-label">AT</span>{{ s.location }}{% endif %}</p>
+        {% if s.brief %}<p class="tva-log-line"><span class="tva-label">BRIEF</span>{{ s.brief }}</p>{% endif %}
+        {% if s.summary %}<p class="tva-log-line tva-log-summary"><span class="tva-label">SUMMARY</span>{{ s.summary }}</p>{% endif %}
+      </li>
+    {% else %}
+      <li class="tva-empty">No scenes yet — add the first below.</li>
+    {% endfor %}
+    </ol>
+  </details>
+
+  {% if t.entries %}
+  <details class="tva-log tva-entries"{% if t.entry_count <= 4 %} open{% endif %}>
+    <summary>ARC ENTRIES <span class="tva-count">{{ t.entry_count }}</span></summary>
+    <ol class="tva-log-list">
+    {% for e in t.entries %}
+      <li>
+        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/extras/{{ e.id }}" class="tva-entry-edit">
+          <input type="hidden" name="back" value="{{ back_url|default('/worlds/' ~ world.id ~ '/timelines') }}">
+          <div class="tva-inline">
+            <select name="type" aria-label="Entry type">
+              {% for et in entry_types %}<option value="{{ et }}"{% if et == e.type %} selected{% endif %}>{{ et }}</option>{% endfor %}
+            </select>
+            <input name="title" value="{{ e.title }}" required aria-label="Entry title">
+          </div>
+          <textarea name="content" rows="2" aria-label="Entry text">{{ e.content }}</textarea>
+          <div class="tva-inline">
+            <button class="ghost">Save entry</button>
+            <button class="link tva-danger" type="submit" formaction="/worlds/{{ world.id }}/extras/{{ e.id }}/delete" formnovalidate>remove</button>
+          </div>
+        </form>
+      </li>
+    {% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/extras" class="tva-new-entry">
+    <input type="hidden" name="back" value="{{ back_url|default('/worlds/' ~ world.id ~ '/timelines') }}">
+    <select name="type" aria-label="New entry type">
+      {% for et in entry_types %}<option value="{{ et }}">{{ et }}</option>{% endfor %}
+    </select>
+    <input name="title" placeholder="New arc entry title" required aria-label="New arc entry title">
+    <input name="content" placeholder="Entry text" aria-label="New arc entry text">
+    <button class="ghost">Add entry</button>
+  </form>
+
+  {% set cast_names = entities|selectattr("kind", "equalto", "npc")|map(attribute="name")|sort|list %}
+  <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/scenes" class="tva-new-scene">
+    <input name="title" placeholder="New scene title (blank = the AI names it)" aria-label="New scene title">
+    <input name="when" placeholder="When? (blank = the AI decides)" aria-label="When does it happen?">
+    <input name="brief" placeholder="What happens? (blank = the AI decides)" aria-label="Scene brief">
+    <select name="pov" aria-label="Story POV">
+      <option value="">POV: omniscient</option>
+      {% for n in cast_names %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+    </select>
+    <select name="narrator" aria-label="Narrator">
+      <option value="">Narrator: omniscient</option>
+      {% for n in cast_names %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+    </select>
+    <label class="tva-blank" title="No AI planning, no invented agenda, no auto-written opening">
+      <input type="checkbox" name="blank" value="1"> Blank scene
+    </label>
+    <button class="ghost">Add scene</button>
+  </form>
+
+  {% if compact %}
+  <p class="tva-links"><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">Open full arc terminal ↗</a></p>
+  <div class="tva-inline tva-danger-row">
+    {# World-entry layer switch: shows the small diamonds under this arc's line on the rail
+       map. A hidden on=0/1 makes the untick a real value the route reads, not a missing key. #}
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/overlay">
+      <input type="hidden" name="back" value="{{ back_url|default('/worlds/' ~ world.id ~ '/timelines') }}">
+      <input type="hidden" name="on" value="{{ '0' if t.world_overlay else '1' }}">
+      <button class="link">{{ 'Hide world layer' if t.world_overlay else 'Show world layer' }}</button>
+    </form>
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
+          onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
+      <button class="link tva-danger">delete timeline</button>
+    </form>
+  </div>
+  {% else %}
+  <details class="tva-console">
+    <summary>ARC CONTROLS</summary>
+    <div class="tva-console-grid">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/title" class="tva-row">
+        <span class="tva-label">RENAME</span>
+        <input type="hidden" name="back" value="{{ back_url|default('/worlds/' ~ world.id ~ '/timelines') }}">
+        <input name="title" value="{{ t.title }}" required autocomplete="off" aria-label="New timeline title">
+        <button class="ghost">Save</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/description" class="tva-row">
+        <span class="tva-label">OVERVIEW</span>
+        <input type="hidden" name="back" value="{{ back_url|default('/worlds/' ~ world.id ~ '/timelines') }}">
+        <textarea name="description" rows="2" aria-label="General description for this arc"
+                  placeholder="Blank inherits the world's description">{{ t.description or '' }}</textarea>
+        <button class="ghost">Save</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/preset" class="tva-row">
+        <span class="tva-label">PROMPT</span>
+        <select name="preset_id" aria-label="Prompt preset for this arc">
+          <option value="">— inherit —</option>
+          {% for p in presets %}
+            <option value="{{ p.id }}"{% if t.preset_id == p.id %} selected{% endif %}>{{ p.name }}</option>
+          {% endfor %}
+        </select>
+        <button class="ghost">Set</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/overlay" class="tva-row">
+        <span class="tva-label">LAYER</span>
+        <input type="hidden" name="back" value="{{ back_url|default('/worlds/' ~ world.id ~ '/timelines') }}">
+        <input type="hidden" name="on" value="{{ '0' if t.world_overlay else '1' }}">
+        <button class="ghost">{{ 'Hide world layer' if t.world_overlay else 'Show world layer' }}</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb/generate" class="tva-thumb-gen">
+        <span class="tva-label">FEED PROMPT</span>
+        <textarea name="prompt" rows="2" aria-label="Image prompt for this timeline"
+                  placeholder="Image prompt — blank builds one from the title">{{ t.thumb_prompt }}</textarea>
+        <div class="tva-inline">
+          <button class="ghost"{% if not thumb_ai %} title="IMAGE_MODEL is not set"{% endif %}>{% if t.thumb %}Regenerate{% else %}Generate{% endif %}</button>
+          {% if t.thumb %}
+            <button class="link" type="submit" formaction="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb/remove" formnovalidate>remove feed</button>
+          {% endif %}
+        </div>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/thumb" enctype="multipart/form-data" class="tva-thumb-up">
+        <span class="tva-label">UPLOAD FEED</span>
+        <input type="file" name="file" aria-label="Upload a thumbnail for this timeline"
+               accept="image/png,image/jpeg,image/webp,image/gif">
+        <button class="ghost">Upload</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/branch" class="tva-row">
+        <span class="tva-label">BRANCH</span>
+        <button class="ghost">⑃ Fork this timeline</button>
+      </form>
+      <p class="tva-links"><a href="/worlds/{{ world.id }}/timelines/{{ t.id }}/relations">Family tree for this arc ↗</a></p>
+    </div>
+    <div class="tva-inline tva-danger-row">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
+            onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
+        <button class="link tva-danger">delete timeline</button>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+</article>

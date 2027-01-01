@@ -7,7 +7,8 @@
   <h1>Drawing the thumbnail</h1>
   <p class="muted">The job runs on the server — closing this page loses nothing, and the image appears the moment it is ready.</p>
   <div class="bar"><div class="bar-fill pulse"></div></div>
-  <p class="muted tiny">Job #{{ job.id }}</p>
+  <p class="muted" id="stage">{{ job.stage or 'Starting…' }}</p>
+  <p class="muted tiny">Job #{{ job.id }} · <span class="job-eta" data-wait-job="{{ job.id }}"></span></p>
 </section>
 
 <script>
@@ -27,6 +28,7 @@ async function poll() {
     return;
   }
   if (d.status === "running") {
+    if (d.stage) document.getElementById("stage").textContent = d.stage;
     setTimeout(poll, 900);
     return;
   }

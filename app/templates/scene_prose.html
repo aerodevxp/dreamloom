@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ scene.title }} · {{ timeline.title }} · {{ world.name }}{% endblock %}
+{% block bodyclass %}rp rp-prose{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/prose.css">
+{% endblock %}
+{% block body %}
+<div class="pr-wrap" data-scene-id="{{ scene.id }}" data-world-id="{{ world.id }}" data-timeline-id="{{ timeline.id }}">
+  <header class="pr-bar">
+    <a class="pr-back" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}"
+       title="Back to {{ timeline.title }}" aria-label="Back to {{ timeline.title }}">←</a>
+    <h1 class="pr-title">{{ scene.title }}</h1>
+    <span class="pr-sub">{{ world.name }} · {{ timeline.title }}{% if scene.location %} · {{ scene.location }}{% endif %}</span>
+    <div class="pr-view-toggle" role="group" aria-label="Read this scene as">
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/view">
+        <input type="hidden" name="view" value="chat">
+        <button type="submit" class="pr-view-btn" title="Chat — the transcript with beats and bubbles">Chat</button>
+      </form>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/scenes/{{ scene.id }}/view">
+        <input type="hidden" name="view" value="prose">
+        <button type="submit" class="pr-view-btn on" aria-pressed="true" title="Prose — the scene as one continuous document">Prose</button>
+      </form>
+    </div>
+  </header>
+
+  <section class="pr-page">
+    <div class="pr-paper">
+      <textarea id="pr-body" class="pr-body" name="prose" spellcheck="true"
+                aria-label="Scene prose" placeholder="Start writing, then press Continue — the model carries on from where the page stops.">{{ prose_doc }}</textarea>
+    </div>
+    <div class="pr-dock">
+      <div class="pr-dock-inner">
+        <button type="button" class="pr-btn pr-continue" id="pr-continue" title="Continue from the end of the page">Continue
+          <span class="pr-key">Ctrl ↵</span></button>
+        <button type="button" class="pr-btn ghost" id="pr-stop" hidden>Stop</button>
+        <button type="button" class="pr-btn ghost" id="pr-undo" disabled title="Undo the last continuation">Undo</button>
+        <span class="pr-status" id="pr-status" role="status" aria-live="polite"></span>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast bg-jobs" id="bg-jobs" hidden></div>
+
+<script>
+window.PROSE = {
+  worldId: {{ world.id }},
+  timelineId: {{ timeline.id }},
+  sceneId: {{ scene.id }},
+  title: {{ scene.title|tojson }},
+};
+</script>
+<script src="/static/prose.js" defer></script>
+<script src="/static/bgjobs.js" defer></script>
+{% endblock %}

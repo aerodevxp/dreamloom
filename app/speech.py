@@ -1,38 +1,36 @@
 """Split prose into speaker-attributed segments.
 
-Two layers, and only the first is asked of the model:
+Two layers, both asked of the model:
 
-  1. A cast line. The reply opens with `[cast: Name, Name]` — everyone who speaks in it or is
-     physically present in it, from the world's cast. A bare `[cast]` means a reply that is
-     description with nobody named in it. The line is one decision per message rather than one
-     per line, which is why it survives where per-beat tagging did not: listing a name who is
-     only mentioned is harmless, while gluing a name to the wrong mouth is not.
-  2. Per-beat tags, optional. `[char:Name]`, `[guide]` and `[asleep:Name]` still work and still
-     win for the beat they open, but nothing is required to be tagged. The older `[narrator]`
-     spelling is still read, because every reply stored before the mode was renamed carries it.
-     A tool name (`[set_state]`) opens a block that is kept whole rather than split into speech.
-     Anything else in brackets (`[1]`, `[REDACTED]`) stays literal text.
+  1. A tag on dialogue. `[char:Name]` and `[asleep:Name]` mark a spoken line, and are what put
+     that beat's own name plate and portrait on it. Description, action and narration are
+     written plain: asking the model to tag every beat made it mislabel its own prose, and an
+     untagged run already reads as narration. `[guide]` and the
+     older `[narrator]` spelling are still read — every reply stored before the rule was
+     narrowed carries them — and are accepted though never required. A tool name
+     (`[set_state]`) opens a block that is kept whole rather than split into speech. Anything
+     else in brackets (`[1]`, `[REDACTED]`) stays literal text.
 
-Untagged prose is split structurally and never guessed at. Paragraphs become beats and quoted
-speech — or a dialogue-dash line — is lifted into its own beat, so a reply with no beat tags
-still reads as narration and bubbles. What it does *not* get is a name plate per bubble; that
-is what the cast line above it is for. Nothing in the split infers a speaker from distance,
-from a speech verb, or from who spoke last, so the renderer shows exactly what the prose says
-and nothing else.
+Parsing tolerates an untagged reply rather than refusing it: untagged prose is split
+structurally and never guessed at. Paragraphs become beats and quoted speech — or a
+dialogue-dash line — is lifted into its own beat, so a reply with no beat tags still reads as
+narration and bubbles. What it does *not* get is a name plate per bubble; the faces above it
+say who is in the reply. Nothing in the split infers a speaker from distance, from a speech
+verb, or from who spoke last, so the renderer shows exactly what the prose says and nothing
+else.
 
-The cast line is derived in code when the model forgets it — every cast name the prose
-mentions — because a mention scan is a safe answer to "who is in this message" in a way it
-never was to "who said this line". `unattributed` only lists what is genuinely missing, so the
-one repair pass is rare and cheap.
+Who is in a message is derived in code from the names its prose uses — a mention scan is a safe
+answer to "who is in this message" in a way it never was to "who said this line". Older
+replies carry a `[cast: ...]` line that is stripped on the way in and still supplies the names
+for those messages.
 
 A third layer sits under both and touches only the *rendering*: markdown emphasis is converted
 to tags first, then each run of prose is sanitised against a small tag allowlist (emphasis,
-`mark`, `br`, lists, quote, code) so the model can style a line without being trusted with raw
-HTML. Any allowlisted tag may also carry a `style` attribute, filtered to a property allowlist
-that includes `animation` — the keyframe names it may use all live in style.css, so motion is a
-fixed vocabulary rather than arbitrary CSS. The splitting above never sees the tags — a `<p>`
-inside a beat stays inside it — and anything outside the allowlist is escaped to text or
-dropped, tag with its text kept.
+`mark`, `br`, lists, quote, code) so the model can mark up a line without being trusted with
+raw HTML. Attributes are never kept: how a line looks is the speaking character's styling,
+applied in CSS from their colour, voice and portrait, not something the model chooses per
+beat. The splitting above never sees the tags — a `<p>` inside a beat stays inside it — and
+anything outside the allowlist is escaped to text or dropped, tag with its text kept.
 
 Entities are decoded on the way in (`_decode`). A model reaching for an arrow or a quote mark
 writes HTML as often as it writes the character, and left alone `-->` reached the renderer
@@ -72,15 +70,13 @@ corner, across beats, messages and reloads; two people in a scene are told apart
 bubbles come from as well as by colour, shape and voice. Narration and any beat with nobody on
 it keep the plain left.
 
-`set_cast` is the correction path: the page posts which names are in the message and the line
-is rewritten, so a correction is stored in the transcript the model reads back rather than
-being a display-only lie. `rename_speaker` and `retire_speaker` carry a name change across a
-world's prose, cast lines included, and `rewrite_name` / `retire_name` take them to the stored
-columns — because a name is the key every `[char:Name]`, every `message.speaker` and every
-`scene.player` resolves by.
+`rename_speaker` and `retire_speaker` carry a name change across a world's prose, and
+`rewrite_name` / `retire_name` take them to the stored columns — because a name is the key
+every `[char:Name]`, every `message.speaker` and every `scene.player` resolves by.
 """
 
 import html
+import json
 import re
 from html.parser import HTMLParser
 
@@ -101,6 +97,128 @@ PARAGRAPH = re.compile(r"\n[ \t]*\n")
 EMPHASIS = re.compile(r"\*{1,3}")
 
 
+# A model handed its tools in JSON shape sometimes writes the call out as a fenced block
+# instead of in the `[set_state]` form the parser reads. Left in the prose it reaches the
+# splitter as an ordinary paragraph, so every quoted value inside it becomes a speech bubble
+# and the reader is handed `{"name": "set_state", ...}` in their own transcript. The fence is
+# rebuilt into the tool block the parser already knows, and a bare tool-call fence that will
+# not parse is dropped. Parsing cleans it, so replies stored before this fix read right too.
+FENCE_EDGE = re.compile(r"(?m)^[ \t]*```[ \t]*([A-Za-z_-]*)[ \t]*$")
+TOOL_FENCES = ("tool_call", "tool", "function_call", "tool_use")
+
+
+def _fence_block(body):
+    """A fenced block as the `[tool]` form the parser reads, or "" when it is not a call."""
+    text = (body or "").strip()
+    if not text.startswith("{"):
+        return ""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    name = str(data.get("name") or "").strip()
+    # `kind_of` answers None for a name it does not recognise, so the kind has to be read
+    # out before it can be compared — `kind_of(name, {})[0]` raised TypeError on any fenced
+    # JSON block that was not a tool call, taking down the whole parse of that reply.
+    kind = kind_of(name, {}) if name else None
+    if not kind or kind[0] != "state":
+        return ""
+    args = data.get("arguments")
+    if not isinstance(args, (dict, list)):
+        args = {}
+    return "\n[" + name + "]\n" + json.dumps(args, ensure_ascii=False) + "\n"
+
+
+# A model writing a line in a language other than the story's tends to print the line and then
+# its own English rendering of it, italicised, right after the quote: "\u0412\u043e\u0442. \u0423\u0436\u0435 \u043b\u0443\u0447\u0448\u0435."
+# *There. Better.* The prompt asks it not to and it does it anyway — every Russian line in the
+# Grace & Glory transcript (14 of them) carried its gloss, in italics, on the same line. The
+# app already offers the reader a translation on click, so the second copy is a duplicate that
+# makes the page read like a bilingual edition nobody asked for.
+#
+# Italics are also how this writer marks a thought, so the strip is narrow rather than greedy:
+# the quoted run has to be foreign-only, the italic run Latin-only, and the two close enough in
+# length that one could be a rendering of the other. See `strip_glosses`.
+FOREIGN_SCRIPT = re.compile(
+    r"[\u0370-\u03ff\u0400-\u052f\u0590-\u05ff\u0600-\u06ff\u0900-\u097f"
+    r"\u0e00-\u0e7f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]"
+)
+LATIN_LETTER = re.compile(r"[A-Za-z]")
+GLOSS_RUN = re.compile(
+    r"[ \t]*(?:\*\*(?=\S)(?P<bold>[^*\n]{1,240})(?<=\S)\*\*"
+    r"|(?<!\*)\*(?!\*)(?=\S)(?P<ital>[^*\n]{1,240})(?<=\S)\*"
+    r"|<em>(?P<em>[^<\n]{1,240})</em>)"
+)
+
+
+def strip_glosses(text):
+    """Cut the English gloss a model hung off its own foreign-language dialogue.
+
+    Only the pair is touched: the spoken line stays exactly as written, the italic rendering
+    after it goes, and the whitespace before it with it so the next quote sits square against
+    the first. Nothing here decides who spoke or whether the line is speech — it runs before
+    the cast line and the beat tags, which then see the prose as it should have been written.
+
+    Two things keep a thought from being eaten. The quote must hold no Latin letters at all, so
+    an English line followed by English italics is never a candidate; and the italic run must
+    fall between 0.4 and 3 times the quote's length, which a sentence of narration after a
+    short line of dialogue does not — "\u0421\u044f\u0434\u044c \u0443\u0436\u0435." *She turns away and says nothing.* survives, while every
+    actual translation in the transcript is inside that band.
+    """
+    if not text or not FOREIGN_SCRIPT.search(text):
+        return text
+    out = []
+    pos = 0
+    for match in QUOTED.finditer(text):
+        if match.start() < pos:
+            continue
+        quote = match.group(0)
+        if not FOREIGN_SCRIPT.search(quote) or LATIN_LETTER.search(quote):
+            continue
+        run = GLOSS_RUN.match(text, match.end())
+        if not run:
+            continue
+        gloss = (run.group("bold") or run.group("ital") or run.group("em") or "").strip()
+        if not gloss or FOREIGN_SCRIPT.search(gloss) or not LATIN_LETTER.search(gloss):
+            continue
+        ratio = len(gloss) / max(len(quote) - 2, 1)
+        if not 0.4 <= ratio <= 3.0:
+            continue
+        out.append(text[pos:match.end()])
+        pos = run.end()
+    if not out:
+        return text
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _unfence(text):
+    """Turn a fenced tool call back into prose the parser understands, or drop it."""
+    if not text or "```" not in text:
+        return text
+    out, pos = [], 0
+    for opening in FENCE_EDGE.finditer(text):
+        if opening.start() < pos:
+            continue
+        shut = FENCE_EDGE.search(text, opening.end())
+        end = shut.start() if shut else len(text)
+        stop = shut.end() if shut else len(text)
+        info = (opening.group(1) or "").strip().lower()
+        block = _fence_block(text[opening.end():end])
+        out.append(text[pos:opening.start()])
+        if block:
+            out.append(block)
+        elif info in TOOL_FENCES:
+            out.append("")
+        else:
+            out.append(text[opening.start():stop])
+        pos = stop
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _decode(text):
     """Turn HTML entities in the prose back into the characters they stand for.
 
@@ -119,13 +237,28 @@ def _decode(text):
     return html.unescape(text)
 
 
-# The cast line, and only ever at the very top of a message. Anchored there on purpose: a
-# `[cast: ...]` typed mid-reply is left as prose rather than being hoisted, so what the reader
-# sees and what was stored cannot disagree about where the line lives.
-CAST_LINE = re.compile(r"[ \t]*\[[ \t]*cast[ \t]*:?[^\]\n]*\][ \t]*\n?", re.I)
+# HTML comments in prose — an author-note habit some imported presets (SillyTavern character
+# cards) ask the model to use: "<!-- Character Y is going to smile.-->". They are never part
+# of the story. Removed before the quote-splitting so a quoted word inside a note can never
+# surface as a spoken beat; an unclosed comment (mid-stream) is hidden to the end too.
+COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.S)
 
-# The sentinel `unattributed` returns when a reply carries speech but no cast line at all.
-NO_HEADER = "__header__"
+
+def _strip_comments(text):
+    if not text or "<!--" not in text:
+        return text
+    return COMMENT.sub("", text)
+
+
+# Public alias: prose documents (stored, seeded or continued) use the same stripper as the
+# chat renderer, so a hidden author note can never surface in either surface.
+strip_comments = _strip_comments
+
+
+# Legacy: older replies carry a leading `[cast: ...]` line. Nothing writes one any more — who
+# is in a reply is read off its prose — but stored messages still hold theirs, so it is still
+# stripped on the way in, and the names it gave still stand for those older messages.
+CAST_LINE = re.compile(r"[ \t]*\[[ \t]*cast[ \t]*:?[^\]\n]*\][ \t]*\n?", re.I)
 
 MAX_CAST = 12
 
@@ -133,6 +266,25 @@ MAX_CAST = 12
 # on this, so it is a presentation constant rather than a parsing one — but it is decided here
 # because the spikes that carry a name are made here.
 SIDES = ("left", "right", "top-left", "top-right", "top")
+
+# Silhouettes for the avatar wash behind a speaking beat. Chosen by name, so the same face keeps
+# the same shape and side across reloads, stream repaints and restarts. The masks themselves
+# live in the stylesheet; these are only the labels it keys on.
+MOTIFS = ("star", "circle", "blob", "hexagon", "heart", "diamond")
+
+
+def _mix(name):
+    """A small, stable, process-independent hash for a speaker name.
+
+    DJB2 (offset 5381). The same `*33` step from a zero seed mapped this project's casts onto
+    only four of the six motifs — a whole world read as blob, circle and diamond, with the
+    star and hexagon never drawn. The non-zero offset mixes the opening characters too, which
+    is where names differ most, so all six silhouettes show up again.
+    """
+    total = 5381
+    for ch in name:
+        total = (total * 33 + ord(ch)) & 0xFFFFFFFF
+    return total
 
 
 def side_for(name):
@@ -146,10 +298,23 @@ def side_for(name):
     name = (name or "").strip().lower()
     if not name:
         return "left"
-    total = 0
-    for ch in name:
-        total = (total * 33 + ord(ch)) & 0xFFFFFFFF
-    return SIDES[total % len(SIDES)]
+    return SIDES[_mix(name) % len(SIDES)]
+
+
+def wash_for(name):
+    """The avatar wash's silhouette and side. Stable for the life of the name.
+
+    Returns `{"shape": "", "side": "left"}` for a beat with nobody on it — narration never
+    carries a face, so it never carries a wash either. The client mirrors this calculation in
+    `washFor` so a streamed beat and its server-rendered twin use the same mask.
+    """
+    name = (name or "").strip().lower()
+    if not name:
+        return {"shape": "", "side": "left"}
+    total = _mix(name)
+    shape = MOTIFS[total % len(MOTIFS)]
+    side = "left" if (total // len(MOTIFS)) % 2 == 0 else "right"
+    return {"shape": shape, "side": side}
 
 
 # Tool names, as a model would spell them back at the reader. A small local model does not
@@ -190,7 +355,6 @@ ALLOWED = {
 
 VOID = {"br", "hr"}
 
-MAX_STYLE = 300
 
 # What a run *outside* the quote marks is. `None` is plain narration; `"quote"` is prose that
 # is speech end to end and simply carries no marks of its own to split on; `"action"` is the
@@ -198,22 +362,9 @@ MAX_STYLE = 300
 ACTION = "action"
 STILL_SPEECH = "quote"
 
-# Inline styles are the one place the model could reach past the tag set, so they are parsed by
-# hand rather than trusted. No `position`, no `url(...)`, so a style can never take a beat out
-# of the flow, cover the page, or fetch anything.
-#
-# `animation` is allowed because motion is half the point of styling dialogue, but the keyframe
-# *names* have to exist in style.css — the model can pick a move, not invent one. A moving
-# animation needs `display: inline-block` to take effect at all: `transform` does not apply to
-# a non-replaced inline box, which is the default for every one of these tags.
-STYLE_PROPS = {
-    "color", "background", "background-color", "font-style", "font-weight", "font-size",
-    "font-family", "font-variant", "text-decoration", "text-transform", "letter-spacing",
-    "word-spacing", "line-height", "text-align", "text-shadow", "opacity", "filter",
-    "display", "transform", "animation", "animation-name", "animation-duration",
-    "animation-delay", "animation-direction", "animation-iteration-count",
-    "animation-timing-function", "animation-fill-mode",
-}
+# Inline styles are no longer accepted from the model: dialogue is styled per character by the
+# stylesheet, from the speaker's colour, voice and portrait. Tags still pass through the
+# allowlist below, but attributes do not reach the page.
 
 
 def _mask_tags(text):
@@ -229,7 +380,8 @@ def _mask_tags(text):
     is what lets the caller slice real text against spans found here. Newlines are left alone so
     line-based helpers still find the line they are looking for.
     """
-    return MARKUP.sub(lambda m: re.sub(r"[^\n]", "\x00", m.group(0)), text)
+    masked = MARKUP.sub(lambda m: re.sub(r"[^\n]", "\x00", m.group(0)), text)
+    return COMMENT.sub(lambda m: re.sub(r"[^\n]", "\x00", m.group(0)), masked)
 
 
 def _open_at(chunk, pos):
@@ -264,31 +416,9 @@ def _reclose(stack):
     return "".join(f"</{tag}>" for tag in reversed(stack))
 
 
-def _style(raw):
-    kept = []
-    for decl in (raw or "").split(";"):
-        name, _, value = decl.partition(":")
-        name = name.strip().lower()
-        value = value.strip()
-        if name not in STYLE_PROPS or not value:
-            continue
-        if any(bad in value for bad in ("url(", "expression", "<", ">")):
-            continue
-        # The declaration is about to be written back inside a `"`-quoted attribute, so its own
-        # quotes have to go. A pair around the whole value is dropped; anything left inside is
-        # downgraded to `'`, which is valid in every property here and cannot end the attribute
-        # early — `font-family:"Lexend"` used to do exactly that and cost the tag its style.
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        value = value.replace('"', "'")
-        kept.append(f"{name}: {value}"[:MAX_STYLE])
-    return "; ".join(kept)
-
-
 def _attrs(tag, attrs):
-    """The opening tag, with the style attribute rebuilt from the allowlist."""
-    style = _style(dict(attrs).get("style"))
-    return f'<{tag} style="{style}">' if style else f"<{tag}>"
+    """The opening tag. Attributes are never kept — the character styles the beat."""
+    return f"<{tag}>"
 
 
 class _Clean(HTMLParser):
@@ -386,8 +516,36 @@ def looks_tagged(text):
     return bool(text) and "<" in text and ">" in text
 
 
-def _cast_map(cast):
-    return {c.strip().lower(): c.strip() for c in cast or () if c and c.strip()}
+def _cast_map(cast, aliases=None):
+    """Lowercased speaker name or alias → canonical cast name.
+
+    `cast` supplies the canonical names in load order. `aliases` is the optional alias →
+    canonical map built from entity rows; canonical names always win a collision so a nickname
+    cannot shadow somebody's real name.
+    """
+    out = {c.strip().lower(): c.strip() for c in cast or () if c and c.strip()}
+    for alias, canonical in (aliases or {}).items():
+        alias = (alias or "").strip().lower()
+        canonical = (canonical or "").strip()
+        if alias and canonical:
+            out.setdefault(alias, canonical)
+    return out
+
+
+def _canonical_names(names, cast_map):
+    """Map listed names through aliases, keeping order and dropping duplicates."""
+    out, seen = [], set()
+    for raw in names or ():
+        name = (raw or "").strip()
+        if not name:
+            continue
+        name = cast_map.get(name.lower(), name)
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(name)
+    return out
 
 
 def _bare(text):
@@ -408,6 +566,41 @@ def _unmark(raw):
         if inner.strip():
             return inner
     return text
+
+
+def _fx_for(text, quoted):
+    """A presentation hint for one run, decided once so stream and save agree.
+
+    This is the same vocabulary the beat player classifies on (shout / whisper / thought),
+    moved to the server so the chat can paint it too. The rules are deliberately crude -
+    caps-heavy or `!!` is a shout, a parenthetical or a trailing ellipsis is a whisper, and a
+    short narration sentence with a thinking verb is a thought. Anything else is plain, and
+    an empty string means the renderer adds nothing.
+    """
+    flat = re.sub(r"<[^>]+>", "", text or "")
+    t = flat.strip()
+    if not t:
+        return ""
+    if quoted:
+        if re.fullmatch(r"\(.*\)", t):
+            return "whisper"
+        letters = re.sub(r"[^A-Za-z]", "", t)
+        caps = re.sub(r"[^A-Z]", "", t)
+        if len(letters) >= 4 and len(caps) / len(letters) >= 0.75:
+            return "shout"
+        if "!!" in t:
+            return "shout"
+        if len(t) <= 26 and re.search(r"(\u2026|\.\.\.)\s*$", t):
+            return "whisper"
+        return ""
+    if len(t) <= 95 and re.search(
+        r"\b(think|thinks|wonder|wonders|recall|recalls|remember|remembers|hope|hopes|"
+        r"realise|realises|realize|realizes|decide|decides)\b",
+        t,
+        re.I,
+    ):
+        return "thought"
+    return ""
 
 
 def _piece(raw, quoted=False, plain=None, lead="", tail=""):
@@ -432,6 +625,7 @@ def _piece(raw, quoted=False, plain=None, lead="", tail=""):
         "quoted": said,
         "action": plain == ACTION and not said,
         "html": tagged,
+        "fx": _fx_for(text, said),
     }
 
 
@@ -554,7 +748,9 @@ def kind_of(inner: str, cast_map: dict):
     for prefix in ("char:", "npc:", "speaker:", "asleep:"):
         if low.startswith(prefix):
             name = inner.split(":", 1)[1].strip()
-            return ("char", name) if name else None
+            if not name:
+                return None
+            return ("char", cast_map.get(name.lower(), name))
     known = cast_map.get(low)
     if known:
         return ("char", known)
@@ -613,16 +809,73 @@ def take_cast(text):
         names.append(name)
         if len(names) >= MAX_CAST:
             break
-    return names, True, body[match.end():]
+    # Everything after the cast line is prose. The blank line that separates them is
+    # formatting, not a leading break in the first beat: left in, `_inline` turned it
+    # into a `<br>` that the streamed text never had, so the finished reply no longer
+    # matched what had streamed and the client re-dealt the whole turn.
+    return names, True, body[match.end():].lstrip("\n")
 
 
 def _mentioned(body, cast_map):
-    """Cast names the prose actually writes down, in cast order."""
+    """Cast names the prose actually writes down, in cast order.
+
+    The map carries aliases too, so "Raph" finds the entry named "Raphael Beauregard" and the
+    canonical name is what gets returned. Word boundaries keep a short nickname from matching
+    inside a longer word.
+    """
     low = (body or "").lower()
-    found = []
+    found, seen = [], set()
     for name_low, name in cast_map.items():
-        if re.search(r"\b" + re.escape(name_low) + r"\b", low):
-            found.append(name)
+        if not name_low:
+            continue
+        if re.search(r"(?<!\w)" + re.escape(name_low) + r"(?!\w)", low):
+            key = name.lower()
+            if key not in seen:
+                seen.add(key)
+                found.append(name)
+    return found
+
+
+# Sentence openers and pronouns that are capitalised in ordinary prose and would otherwise be
+# read as names by the invention scan below. Kept tight: a word here is never treated as a
+# character, which is the safe direction to err.
+_COMMON_WORDS = {
+    "the", "a", "an", "and", "but", "so", "then", "when", "while", "after", "before",
+    "there", "here", "this", "that", "these", "those", "he", "she", "they", "it",
+    "his", "her", "their", "its", "him", "them", "we", "you", "yes", "no", "not",
+    "still", "just", "now", "nobody", "someone", "somebody", "everyone", "everything",
+    "nothing", "something", "both", "each", "every", "one", "once", "if", "as", "at",
+    "on", "in", "for", "with", "by", "from", "to", "of", "or", "nor", "yet",
+    "because", "though", "although", "unless", "until", "since", "where", "why", "how",
+    "what", "who", "which", "whose", "without", "beside", "behind", "above", "below",
+    "inside", "outside", "across", "over", "under", "toward", "towards", "against",
+    "around", "between", "among", "through", "during", "within", "upon",
+}
+
+
+def _invented(body, cast_map, limit=4):
+    """Names the prose ties to a line of speech but that are not on the cast.
+
+    A model is allowed to bring a stranger onto the stage, and it does so by naming them
+    against a quote - "Mira says" or "...", Mira said". When it also forgets the cast line
+    those names used to be dropped entirely, which put the prose back under somebody already
+    on the cast. Only a capitalised word directly attached to a dialogue verb is recovered, so
+    a stray capital at the start of a sentence can never invent a character.
+    """
+    known = set(cast_map or {})
+    found = []
+    for m in re.finditer(r"(?<!\w)([A-Z][a-z]{2,})(?!\w)", body or ""):
+        word = m.group(1)
+        low = word.lower()
+        if low in known or low in _COMMON_WORDS:
+            continue
+        if any(low == f.lower() for f in found):
+            continue
+        if not _says(body, m.start(), m.end()):
+            continue
+        found.append(word)
+        if len(found) >= limit:
+            break
     return found
 
 
@@ -631,44 +884,32 @@ def _derive(body, cast_map, fallback=""):
 
     This is what used to be done per quote and guessed at. At message granularity it is safe:
     a name who only gets described is still in the message, so listing them is right rather
-    than merely close. Only names already on the cast can be found, so a stray common word
-    cannot wander in.
+    than merely close. Known cast names come first; a name the prose invents against a quote
+    is recovered after them, so a stranger is never silently replaced by the cast.
     """
     found = _mentioned(body, cast_map)
+    for word in _invented(body, cast_map):
+        if word.lower() not in {n.lower() for n in found}:
+            found.append(word)
     fallback = (fallback or "").strip()
+    if fallback:
+        fallback = cast_map.get(fallback.lower(), fallback)
     if fallback and fallback.lower() not in {n.lower() for n in found}:
         found.append(fallback)
     return found
 
 
-def set_cast(text, names, cast=()):
-    """Rewrite the cast line of a message. The correction path, and how a rename carries.
+def prose_cast(text, cast=(), aliases=None):
+    """Who a reply is about, read off the prose itself.
 
-    `names` is canonicalised against the world's cast — first spelling wins, duplicates and
-    blanks drop — so a checkbox post cannot inject a name the world does not have or the same
-    person twice. An empty list still writes a bare `[cast]`, because "nobody named" is a
-    stored answer rather than an absent one.
+    Everything that used to be read off a stored cast line now comes from here: the faces
+    above a message, the held-character bookkeeping. The names a reply actually writes down,
+    plus any walk-on it names against a line of speech. A legacy `[cast: ...]` line, if one is
+    still stored on the message, is ignored here — those messages keep using the line for
+    their own faces through `take_cast`/`parse`.
     """
-    cast_map = _cast_map(cast)
-    body = (text or "").replace("\r\n", "\n").lstrip("\n")
-    _, _, body = take_cast(body)
-    body = body.strip("\n")
-
-    kept, seen = [], set()
-    for raw in names or ():
-        name = (raw or "").strip()
-        if not name:
-            continue
-        name = cast_map.get(name.lower(), name)
-        if name.lower() in seen:
-            continue
-        seen.add(name.lower())
-        kept.append(name)
-        if len(kept) >= MAX_CAST:
-            break
-
-    head = f"[cast: {', '.join(kept)}]" if kept else "[cast]"
-    return f"{head}\n\n{body}" if body else head
+    body = _strip_comments(_decode((text or "").replace("\r\n", "\n")))
+    return _derive(body, _cast_map(cast, aliases))
 
 
 def _paragraph_beats(paragraph, out):
@@ -704,6 +945,48 @@ def _prose_beats(body, out):
             _paragraph_beats(paragraph, out)
 
 
+def _char_beats(name, body, out, asleep=False, action=True):
+    """One `[char:Name]` run as beats, a quoted line and the prose around it each on its own.
+
+    The tag names the speaker for the whole run, so prose on either side of a quote stays
+    theirs: `She says: "Nah!"` becomes two beats — the lead-in, then the spoken line — and
+    `"Nah!" they say.` keeps the tail under the same name instead of dropping it to the
+    narrator. Every piece is its own beat, so dialogue always lands on its own line.
+
+    `action` is the same switch `_segment` takes: for a character beat the unquoted prose is
+    their own doing (an aside), and a typed character turn keeps that even with no quote in
+    it. A default beat written without quotes anywhere is speech throughout instead.
+    """
+    before = len(out)
+    for paragraph in PARAGRAPH.split(body):
+        if not paragraph.strip():
+            continue
+        pos = 0
+        for start, end, kind in _spans(paragraph):
+            if kind != "quote":
+                continue
+            chunk = paragraph[pos:start]
+            if chunk.strip():
+                out.append(
+                    _segment("char", name, chunk.strip(), spoken=True, action=action,
+                             asleep=asleep)
+                )
+            out.append(
+                _segment("char", name, paragraph[start:end], spoken=True, action=action,
+                         asleep=asleep)
+            )
+            pos = end
+        rest = paragraph[pos:]
+        if rest.strip():
+            out.append(
+                _segment("char", name, rest.strip(), spoken=True, action=action, asleep=asleep)
+            )
+    if len(out) == before:
+        out.append(
+            _segment("char", name, body.strip("\n"), spoken=True, action=action, asleep=asleep)
+        )
+
+
 def _tagged_segments(text, cast_map):
     """Split on recognised tags, carrying the tag literal each segment opened under.
 
@@ -732,7 +1015,7 @@ def _tagged_segments(text, cast_map):
     return segments
 
 
-def parse(text, cast=(), fallback=""):
+def parse(text, cast=(), fallback="", aliases=None):
     """Split prose into ordered segments:
     {"speaker", "name", "text", "spoken", "asleep", "side", "html", "parts", "cast"}.
 
@@ -759,7 +1042,13 @@ def parse(text, cast=(), fallback=""):
     line's business.
     """
     text = _decode((text or "").replace("\r\n", "\n"))
+    text = _unfence(text)
+    text = _strip_comments(text)
+    text = strip_glosses(text)
+    cast_map = _cast_map(cast, aliases)
     names, found, text = take_cast(text)
+    names = _canonical_names(names, cast_map)
+    text = label_tags(text, cast_map)
     if not text.strip():
         if not found:
             return []
@@ -773,27 +1062,32 @@ def parse(text, cast=(), fallback=""):
             }
         ]
 
-    cast_map = _cast_map(cast)
     out = []
     for segment in _tagged_segments(text, cast_map):
         body = segment["text"]
         if not body.strip() and segment["speaker"] != "char":
             continue
         if segment["speaker"] == "state":
-            out.append(
-                _state_segment(body.strip("\n"), segment.get("tag") or "[set_state]")
-            )
+            # A tool block the model wrote into the prose instead of calling the tool is
+            # bookkeeping, not story: the state update is already applied by the tool call,
+            # and painting the raw JSON in a chat bubble is noise. Dropped here so every
+            # renderer (server template, live stream, beat player, prose) agrees.
             continue
         if segment["speaker"] == "char":
-            # Already attributed; keep the beat whole rather than re-splitting it, and read its
-            # unquoted prose as the character's own action.
+            # A beat tag belongs to its own paragraph. Everything after the next blank line is
+            # narration again, not the character's: the model is only asked to name dialogue, so
+            # untagged prose that follows a spoken line has to read as the narrator's and must
+            # not be carried into the speech beat above it. Before this split, an untagged
+            # paragraph after `[char:Name]` was absorbed into that character's beat — which is
+            # the mislabelling the dialogue-only rule is meant to end.
             tag = (segment.get("tag") or "").lower()
-            out.append(
-                _segment(
-                    "char", segment["name"], body.strip("\n"), spoken=True, action=True,
-                    asleep=tag.startswith("[asleep"),
-                )
+            parts = PARAGRAPH.split(body.strip("\n"), maxsplit=1)
+            _char_beats(
+                segment["name"], parts[0].strip("\n"), out,
+                asleep=tag.startswith("[asleep"),
             )
+            if len(parts) > 1 and parts[1].strip():
+                _prose_beats(parts[1], out)
             continue
         _prose_beats(body, out)
 
@@ -814,94 +1108,483 @@ def parse(text, cast=(), fallback=""):
     return out
 
 
-def parse_message(text, cast=(), default=""):
+def parse_message(text, cast=(), default="", aliases=None, player=False):
     """Whole-message attribution when default is set, otherwise normal parsing.
 
     A message the player typed while playing a character is theirs throughout, so the cast line
-    is that one name and every beat is theirs — a quote does not make it somebody else's. The
-    two halves of it are still not the same thing: a line with no quote marks is speech, while
-    one that does carry quotes is cut properly and the runs outside them become their action.
+    is that one name and every beat is theirs — a quote does not make it somebody else's.
 
-    A narration-mode message goes through `parse`, so its cast comes off who it names.
+    `player` marks a message the writer typed. A player turn is never attributed to another
+    character and never assumed to be spoken dialogue:
+
+      * Playing a character: the message belongs to that character only. Only words the
+        player wrapped in quotation marks are speech; the rest is their character's inner
+        thought, action or narration (an aside, not a bubble). A line with no quote marks is
+        no longer treated as something said aloud.
+      * Guiding: the message is the writer's own narration/direction. It gets no cast, no
+        character beat and no quote splitting — no matter whose name it mentions — so the UI
+        cannot present the guide's words as another character's dialogue.
+
+    Assistant replies (no `player`) keep the old attribution: their cast line is derived from
+    who the prose names and quoted runs are speech.
     """
     default = (default or "").strip()
-    if default:
-        body = _decode((text or "").replace("\r\n", "\n"))
+    body = _decode((text or "").replace("\r\n", "\n"))
+    body = _unfence(body)
+    body = _strip_comments(body)
+    if player and not default:
         _, _, body = take_cast(body)
         body = body.strip("\n")
         if not body.strip():
             return []
-        action = bool(QUOTED.search(_mask_tags(body)))
-        seg = _segment("char", default, body, spoken=True, action=action)
-        seg["cast"] = [default]
-        seg["side"] = side_for(default)
+        seg = _segment("narrator", "", body)
+        piece = _piece(body, plain=None)
+        seg["parts"] = [piece]
+        seg["text"] = piece["text"]
+        seg["html"] = piece["html"]
+        seg["spoken"] = False
+        seg["cast"] = []
+        seg["side"] = side_for("")
         return [seg]
-    return parse(text, cast, default)
+    if default:
+        default = _cast_map(cast, aliases).get(default.lower(), default)
+        _, _, body = take_cast(body)
+        body = body.strip("\n")
+        if not body.strip():
+            return []
+        # A spoken line and the prose around it are separate beats under the same name, so
+        # dialogue sits on its own line and the lead-in and tail stay theirs rather than
+        # falling back to the narrator. The action switch is the old whole-beat rule split per
+        # piece: the player's unquoted prose is their own doing, an assistant beat with quotes
+        # keeps the same, and a default beat with no quotes anywhere is speech throughout.
+        action = True if player else bool(QUOTED.search(_mask_tags(body)))
+        out = []
+        _char_beats(default, body, out, action=action)
+        for seg in out:
+            seg["cast"] = [default]
+            seg["side"] = side_for(default)
+        return out
+    return parse(text, cast, default, aliases)
 
 
-def normalize_reply(text: str, cast=()) -> str:
-    """Make the cast line explicit before the reply is stored.
+_TAG_STRIP = re.compile(r"<[^>]+>")
 
-    A reply that arrives without one has it written here, derived from the cast names its own
-    prose uses. That is the whole job: no beat is re-tagged, no quote is promoted, and nothing
-    the model wrote is moved. A reply that already carries a line — even a bare `[cast]` — is
-    left exactly as it is, because a line that says "nobody" is an answer and not a gap.
+# A stored tool block ([set_state] followed by its JSON) is bookkeeping, not prose. The same
+# list drives the beat parser (STATE_TAGS) so a new tool is stripped everywhere at once.
+_TOOL_BLOCK = re.compile(
+    r"\[(?:%s)\]\s*(?:\{[^{}]*\})?" % "|".join(sorted(STATE_TAGS)), re.IGNORECASE
+)
+# Chat beat tags — [char:Name], [asleep:Name], [guide] — are markup a plain document does not
+# carry. The prose around them already says who spoke ("my mother says"), so dropping the tag
+# leaves the fiction reading continuously.
+_SPEAK_TAG = re.compile(
+    r"\[(?:char|npc|speaker|asleep|guide|narrator)\s*(?::[^\[\]\n]{1,60})?\]",
+    re.IGNORECASE,
+)
 
-    Deriving rather than asking is deliberate. A mention scan is the safe half of the old
-    system: it could never put a line in the wrong mouth, only add somebody to a list. What it
-    cannot do is name someone the prose never writes down, which is what the one repair pass in
-    `main.run_chat` exists for, and which `normalize_reply` runs *after*.
 
-    Everything is stored as `[cast: ...]` at the top of the message, which is also what the
-    model reads back on every later turn — so the cast survives the render and is not a
-    display-time guess.
+def plain_prose(text, keep_comments=False):
+    """A stored message as plain prose: cast line, beat tags, styling and tool blocks gone.
+
+    The stored reply is already prose — paragraph breaks, quotation marks and the author's own
+    wording are all there. What it also carries is presentation: the leading cast line,
+    `[char:Name]` / `[guide]` beat tags, `<font>` styling and `[set_state]` tool blocks. Those
+    are stripped and everything else is kept as written. Shared by the prose editor (which
+    seeds its document with it) and by the prompt, which carries neighbouring scenes as full
+    prose where the window allows it.
+    """
+    body = html.unescape(text or "").replace("\r\n", "\n")
+    _, _, body = take_cast(body)
+    # Hidden author notes (`<!-- ... -->`) are the writer's own plans, kept in the stored
+    # transcript but never shown. `keep_comments` is for the prose document, which holds the
+    # notes itself (hidden on screen); everywhere else they are stripped.
+    notes = []
+    if keep_comments:
+        def hold(match):
+            notes.append(match.group(0))
+            return "\x00%d\x00" % (len(notes) - 1)
+        body = COMMENT.sub(hold, body)
+    else:
+        body = _strip_comments(body)
+    body = _TOOL_BLOCK.sub("", body)
+    body = _SPEAK_TAG.sub("", body)
+    body = _TAG_STRIP.sub("", body)
+    body = "\n".join(" ".join(line.split()) for line in body.split("\n"))
+    if notes:
+        body = re.sub(r"\x00(\d+)\x00", lambda m: notes[int(m.group(1))], body)
+    return re.sub(r"\n{3,}", "\n\n", body).strip()
+
+
+def strip_tools(text):
+    """Prose with stored tool blocks (`[set_state]` + JSON, and friends) removed.
+
+    Used on the transcript handed back to the model: the block was already applied as a tool
+    call, and feeding it back taught the model to write the JSON into the prose instead of
+    calling the tool again. Only the block goes; the prose around it is untouched.
+    """
+    if not text:
+        return text
+    body = _TOOL_BLOCK.sub("", text)
+    return re.sub(r"\n{3,}", "\n\n", body).strip()
+
+
+def as_passage(text, cast=(), aliases=None):
+    """A stored message as plain prose, ready to re-extract world entries from.
+
+    Speaker tags become a plain `Name:` label so the extractor can still tell who is talking,
+    markup is flattened back to text, and tool blocks (`[set_state]` and the rest) are dropped
+    entirely: their JSON is scene bookkeeping, not prose, and fed to an extractor it comes
+    back as gibberish entries. A message with nothing but tool blocks yields "".
+    """
+    out = []
+    for segment in parse_message(text, cast, "", aliases):
+        if (segment.get("speaker") or "") == "state":
+            continue
+        body = _TAG_STRIP.sub(" ", segment.get("text") or "")
+        body = html.unescape(body)
+        body = " ".join(body.split())
+        if not body:
+            continue
+        name = (segment.get("name") or "").strip()
+        out.append(f"{name}: {body}" if name else body)
+    return "\n\n".join(out)
+
+
+# ------------------------------------------------------------- beat auto-tagging
+
+# How fiction ties a line to its speaker. Used by the auto-tagger below, so the list is the
+# verbs that actually carry dialogue in prose rather than every verb of utterance in English.
+_SPEECH_VERBS = {
+    "say", "says", "said", "ask", "asks", "asked", "answer", "answers", "answered",
+    "reply", "replies", "replied", "whisper", "whispers", "whispered", "murmur", "murmurs",
+    "murmured", "mutter", "mutters", "muttered", "mumble", "mumbles", "mumbled",
+    "drawl", "drawls", "drawled", "breathe", "breathes", "breathed", "add", "adds", "added",
+    "cry", "cries", "cried", "call", "calls", "called", "snap", "snaps", "snapped",
+    "hiss", "hisses", "hissed", "shout", "shouts", "shouted", "tell", "tells", "told",
+    "begin", "begins", "began", "continue", "continues", "continued", "finish", "finishes",
+    "finished", "laugh", "laughs", "laughed", "sigh", "sighs", "sighed", "groan", "groans",
+    "groaned", "grunt", "grunts", "grunted", "offer", "offers", "offered", "admit", "admits",
+    "admitted", "agree", "agrees", "agreed", "protest", "protests", "protested",
+    "correct", "corrects", "corrected", "insist", "insists", "insisted", "repeat", "repeats",
+    "repeated", "echo", "echoes", "echoed", "purr", "purrs", "purred", "growl", "growls",
+    "growled", "yell", "yells", "yelled", "scream", "screams", "screamed",
+}
+
+# A sentence ends at terminal punctuation and the space after it. Text runs are cut here so a
+# paragraph that changes subject between sentences can be tagged per subject instead of all
+# under the name it opened with.
+_SENTENCE_BREAK = re.compile(r"[.!?…]+[\"'”’)\]]*\s+")
+
+
+def _name_tokens(cast_map):
+    """Every spelling a reply may use for someone on the cast, longest first.
+
+    Full names and stored aliases map directly. A multi-word canonical name also answers to
+    each of its words on its own, because prose writes "Marilyn" where the cast line says
+    "Marilyn NiceSight" — but only where the word is unambiguous: a word two people could
+    both claim is dropped rather than guessed between them, unless it is a name somebody is
+    actually called.
+    """
+    tokens = {}
+    for low, canonical in cast_map.items():
+        if low:
+            tokens[low] = canonical
+    ambiguous = set()
+    for low, canonical in cast_map.items():
+        for word in re.split(r"[^a-z0-9]+", low):
+            if len(word) < 3:
+                continue
+            seen = tokens.get(word)
+            if seen is not None and seen != canonical:
+                ambiguous.add(word)
+            else:
+                tokens.setdefault(word, canonical)
+    for word in ambiguous:
+        if word not in cast_map:
+            tokens.pop(word, None)
+    return sorted(tokens.items(), key=lambda kv: (-len(kv[0]), kv[0]))
+
+
+def _mention_re(tokens):
+    if not tokens:
+        return None
+    return re.compile(
+        r"(?<!\w)(?:" + "|".join(re.escape(tok) for tok, _ in tokens) + r")(?!\w)",
+        re.IGNORECASE,
+    )
+
+
+def _mentions(text, tokens, regex):
+    """(start, end, canonical) for every cast name written in the prose, in order."""
+    if not regex or not text:
+        return []
+    by_low = {tok: canonical for tok, canonical in tokens}
+    out = []
+    for match in regex.finditer(text):
+        name = by_low.get(match.group(0).lower())
+        if name:
+            out.append((match.start(), match.end(), name))
+    return out
+
+
+def mention_counts(text, cast, aliases=None):
+    """How often each cast member is named in a message, canonical name -> count.
+
+    Word-boundary matching keeps a short nickname ("Al") from counting inside every word, and
+    the cast map folds aliases onto the canonical name so one person's several spellings add
+    up rather than competing. Used to put the characters a scene is actually about at the front
+    of the voice picker, right after the Guide.
+    """
+    cast_map = _cast_map(cast, aliases)
+    tokens = _name_tokens(cast_map)
+    regex = _mention_re(tokens)
+    counts = {}
+    for _start, _end, canonical in _mentions(text, tokens, regex):
+        counts[canonical] = counts.get(canonical, 0) + 1
+    return counts
+
+
+def _says(text, start, end):
+    """Does the prose tie this name to a line of speech?
+
+    Covers "Indica says", "Indica drawls it", "Marilyn's voice" and the inverted "said Indica".
+    A name that merely appears ("Indica gets up") answers False, so the tagger falls back on
+    the paragraph's subject instead of mistaking motion for dialogue.
+    """
+    after = text[end:end + 64]
+    if re.match(r"(?i)^\s*['’]s\s+voice\b", after):
+        return True
+    m = re.match(r"(?i)^\s*(?:[,;:—–-]\s*)?([a-z]+)\b", after)
+    if m and m.group(1).lower() in _SPEECH_VERBS:
+        return True
+    before = text[max(0, start - 40):start]
+    m2 = re.search(r"(?i)\b([a-z]+)\s*[.,]?\s*$", before)
+    if m2 and m2.group(1).lower() in _SPEECH_VERBS:
+        return True
+    return False
+
+
+def _text_runs(text):
+    """A stretch of narration cut into sentences, so each can be attributed on its own."""
+    out = []
+    pos = 0
+    for match in _SENTENCE_BREAK.finditer(text):
+        piece = text[pos:match.end()]
+        if piece.strip():
+            out.append({"kind": "text", "text": piece})
+        pos = match.end()
+    rest = text[pos:]
+    if rest.strip():
+        out.append({"kind": "text", "text": rest})
+    return out
+
+
+def _split_runs(paragraph, spans):
+    """The paragraph cut into narration sentences and quote runs, in order."""
+    runs = []
+
+    def add_text(chunk):
+        if chunk.strip():
+            runs.extend(_text_runs(chunk))
+
+    pos = 0
+    for start, end, kind in spans:
+        if start > pos:
+            add_text(paragraph[pos:start])
+        if end > start:
+            runs.append({"kind": kind, "text": paragraph[start:end]})
+        pos = end
+    if pos < len(paragraph):
+        add_text(paragraph[pos:])
+    return runs
+
+
+def _run_speaker(runs, i, tokens, regex, prev, state):
+    """Who owns this run: a dialogue verb, then the first name written in it, then the run
+    before it in the same paragraph, then whoever spoke last."""
+    run = runs[i]
+    text = run["text"]
+
+    if run["kind"] == "text":
+        found = _mentions(text, tokens, regex)
+        for start, end, name in found:
+            if _says(text, start, end):
+                return name
+        if found:
+            return found[0][2]
+        return prev or ""
+
+    # A quote or a dash line: a name inside it is usually somebody being spoken to, so only
+    # the prose around it is trusted. A dash line carries its own attribution sometimes.
+    if run["kind"] == "dash":
+        for start, end, name in _mentions(text, tokens, regex):
+            if _says(text, start, end):
+                return name
+
+    # A line of dialogue is usually introduced by the clause just before it — "Wren says" — and
+    # only sometimes by the clause after. The introducing clause is checked first, so
+    # `Wren says "Quiet," and Toby answers "Make me."` credits the first line to Wren instead of
+    # reading "Toby answers" across the quote mark and giving it to the wrong speaker.
+    before = runs[i - 1] if i > 0 else None
+    if before and before["kind"] == "text":
+        for start, end, name in _mentions(before["text"], tokens, regex):
+            if _says(before["text"], start, end):
+                return name
+
+    nxt = runs[i + 1] if i + 1 < len(runs) else None
+    if nxt and nxt["kind"] == "text":
+        for start, end, name in _mentions(nxt["text"], tokens, regex):
+            if _says(nxt["text"], start, end):
+                return name
+    if prev:
+        return prev
+    return state.get("last", "")
+
+
+def _paragraph_tagged(paragraph, cast_map):
+    for match in TAG.finditer(paragraph):
+        inner = match.group(0).strip()[1:-1]
+        if kind_of(inner, cast_map) is not None:
+            return True
+    return False
+
+
+def _tag_paragraph(paragraph, cast_map, tokens, regex, state):
+    if _paragraph_tagged(paragraph, cast_map):
+        # A tagged paragraph still tells the tagger who was last on stage.
+        for match in TAG.finditer(paragraph):
+            kind = kind_of(match.group(0).strip()[1:-1], cast_map)
+            if kind and kind[0] == "char" and kind[1]:
+                state["last"] = kind[1]
+        return paragraph
+
+    runs = _split_runs(paragraph, _spans(paragraph))
+    if not runs:
+        return paragraph
+
+    pieces = []
+    tagged = 0
+    prev = ""
+    for i, run in enumerate(runs):
+        who = _run_speaker(runs, i, tokens, regex, prev, state)
+        if who:
+            prev = who
+            state["last"] = who
+        text = run["text"]
+        # Only dialogue carries a tag. Narration, action and description stay plain: asking the
+        # model to name every beat made it mislabel its own prose, and the renderer never needed
+        # the name on a run that was not spoken — an untagged run already reads as narration
+        # under the message's cast line. The tag goes in front of the line it opens, inside the
+        # paragraph, so the prose keeps the shape it was written in instead of being cut into a
+        # separate paragraph per tag.
+        if who and run["kind"] in ("quote", "dash"):
+            if run["kind"] == "dash":
+                text = DASH_LEAD.sub("", text)
+            pieces.append(f"[char:{who}]\n{text.lstrip()}")
+            tagged += 1
+        else:
+            pieces.append(text)
+    if not tagged:
+        return paragraph
+    return "".join(pieces).strip("\n") or paragraph
+
+
+# A speaker label written the way a novel sets it — `Mira: "Get back."` on its own line — is
+# the same claim as `[char:Mira]` and the imported presets ("Raph: \"Mhm!\"") teach the model to
+# write it that way. Read as a beat tag so the speaker and the bubble are right whichever
+# spelling the model reached for. Only a name the world already knows, only at the start of a
+# line, and only when a quote follows: a `Location: "..."` or a stray capital is left alone.
+LABEL_TAG = re.compile(
+    r"(?m)^[ \t]*([A-Z][A-Za-z'\-]*(?: [A-Z][A-Za-z'\-]*){0,3})[ \t]*:[ \t]*(?=[“\"«])"
+)
+
+
+def label_tags(body, cast_map):
+    """Rewrite line-start `Name: \"...\"` labels into `[char:Name]` beat tags."""
+    if not body or ":" not in body:
+        return body
+
+    def swap(match):
+        name = cast_map.get(match.group(1).strip().lower())
+        if not name:
+            return match.group(0)
+        return f"[char:{name}]\n"
+
+    return LABEL_TAG.sub(swap, body)
+
+
+def _tag_body(body, cast_map):
+    """Write dialogue tags into an untagged reply body, leaving tagged paragraphs alone.
+
+    Only quoted runs and dialogue-dash lines are tagged. Narration, action and description
+    stay plain: a tag on every beat is what the model got wrong, and the renderer never
+    needed it on a run that was not spoken.
+    """
+    tokens = _name_tokens(cast_map)
+    regex = _mention_re(tokens)
+    if not regex:
+        return body
+    pieces = re.split(r"(\n[ \t]*\n)", body)
+    state = {"last": ""}
+    out = []
+    for i, piece in enumerate(pieces):
+        if i % 2 == 1 or not piece.strip():
+            out.append(piece)
+            continue
+        out.append(_tag_paragraph(piece, cast_map, tokens, regex, state))
+    return "".join(out)
+
+
+def normalize_reply(text: str, cast=(), aliases=None) -> str:
+    """Tag the reply's beats before it is stored.
+
+    Beats the model left untagged are tagged in code by `_tag_body`, so the stored reply always
+    carries the per-beat attribution the renderer and the beat player need — that is a
+    guarantee rather than a request to the model. A reply that already carries its tags keeps
+    them exactly as written.
+
+    No cast line is written. A legacy one at the top of an older reply is stripped on the way
+    through; who is in the reply is read from its prose, which is the only thing the model
+    writes anyway.
     """
     body = (text or "").replace("\r\n", "\n").lstrip("\n")
+    body = _unfence(body)
+    body = strip_glosses(body)
     if not body.strip():
         return body
 
     names, found, body = take_cast(body)
+    cast_map = _cast_map(cast, aliases)
     if not found:
-        names = _derive(body, _cast_map(cast))
-    return set_cast(body, names, cast)
+        names = _derive(_strip_comments(body), cast_map)
+    label_map = _cast_map(list(cast or ()) + list(names), aliases)
+    body = label_tags(body, label_map)
+    body = _tag_body(body, label_map)
+    return body.strip("\n")
 
 
-def unattributed(text, cast=()):
-    """Problems with a reply's cast line, as a list of short items.
+def tag_stream(text, cast=(), aliases=None):
+    """Write beat tags into a partial reply.
 
-    `NO_HEADER` means there is speech and no line at all. Any other item is a cast member who
-    speaks or is written into the reply but is missing from the line. Both are checked against
-    the prose, never against what the line "should" have been.
-
-    A tool block is skipped, since its quoted values are field names rather than speech. Only
-    replies with something actually said are audited at all, so a description-only turn can
-    never be sent back.
-
-    Deliberately narrow: a line that lists somebody who is merely present is right, not a
-    problem, and a reply whose line is complete is finished however many people it holds.
+    The chat job publishes finished paragraphs into the message row while the turn is still
+    running, and the live transcript parses that row. Tagging here means the streamed view has
+    the same named beats as the stored reply. A legacy cast line at the top of an older reply
+    is left off, as it is on store.
     """
-    text = _decode((text or "").replace("\r\n", "\n"))
-    if not text.strip():
-        return []
-
-    cast_map = _cast_map(cast)
-    names, found, body = take_cast(text)
-    if not _spans(body):
-        return []
-
-    mentioned = _mentioned(body, cast_map)
-    if not found:
-        return [NO_HEADER, *mentioned]
-
-    known = {n.lower() for n in names}
-    return [n for n in mentioned if n.lower() not in known]
+    body = (text or "").replace("\r\n", "\n").lstrip("\n")
+    body = strip_glosses(body)
+    if not body.strip():
+        return body
+    _names, _found, rest = take_cast(body)
+    label_map = _cast_map(cast, aliases)
+    return _tag_body(label_tags(rest.strip("\n"), label_map), label_map)
 
 
 def _retag(text, cast_map, build):
     """Rewrite the recognised tags of the names in `cast_map`, leaving everything else alone.
 
     State, narrator and cast tags are skipped: a tool block is not a person, `[guide]` is
-    already the right word, and the cast line is rewritten as a line rather than as a tag.
+    already the right word, and a legacy cast line is not a person's tag.
     """
     out = []
     pos = 0
@@ -918,9 +1601,9 @@ def _retag(text, cast_map, build):
 
 
 def rename_speaker(text, old, new):
-    """Rewrite one character's tags, and their place in any cast line, to their new name.
+    """Rewrite one character's tags to their new name.
 
-    A name is the key every tag, every cast line, every `message.speaker` and every
+    A name is the key every tag, every `message.speaker` and every
     `scene.player` is resolved by, and nothing used to rewrite the prose when an entity was
     renamed. The beats kept parsing — `kind_of` does not need cast membership — so the damage
     was quiet: the avatar 404s, the colour falls back, and the model reads a name that is no
@@ -939,16 +1622,12 @@ def rename_speaker(text, old, new):
         return f"[{new}]"
 
     text = _retag(text, {old.lower(): old}, build)
-    names, found, body = take_cast(text)
-    if found:
-        text = set_cast(
-            body, [new if n.lower() == old.lower() else n for n in names], [new]
-        )
+    _, _, text = take_cast(text)
     return text
 
 
 def retire_speaker(text, name):
-    """Turn one deleted character's tagged beats into narration and drop them from the cast.
+    """Turn one deleted character's tagged beats into narration.
 
     Their lines keep their words and lose only the name, which is the honest result: the prose
     stays, and the beat renders as somebody being described or quoted rather than as a
@@ -959,9 +1638,7 @@ def retire_speaker(text, name):
         return text
 
     text = _retag(text, {name.lower(): name}, lambda inner: "[guide]")
-    names, found, body = take_cast(text)
-    if found:
-        text = set_cast(body, [n for n in names if n.lower() != name.lower()])
+    _, _, text = take_cast(text)
     return text
 
 

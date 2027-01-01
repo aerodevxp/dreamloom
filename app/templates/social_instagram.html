@@ -1,0 +1,299 @@
+{% extends "base.html" %}
+{% block title %}Instagram · {{ timeline.title }}{% endblock %}
+{% block bodyclass %}social{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/social.css">
+{% macro av(p, cls='') %}
+  {% if p.avatar %}<img class="soc-av {{ cls }}" src="/thumbs/{{ p.avatar }}" alt="" loading="lazy">
+  {% else %}<span class="soc-av-ph {{ cls }}">{{ (p.display or p.handle or '?')[:1]|upper }}</span>{% endif %}
+{% endmacro %}
+<div class="soc-appbar">
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">← {{ timeline.title }}</a>
+  <span class="soc-sep">/</span>
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social">Social</a>
+  <div class="soc-tabs">
+    {% for p in platforms %}
+      <a class="soc-tab{% if p == platform %} on{% endif %}" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/{{ p }}">{{ labels[p] }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+{% if failed %}<div class="soc-banner"><div class="soc-panel"><p class="error">{{ failed }}</p></div></div>{% endif %}
+{% if error %}<div class="soc-banner"><div class="soc-panel"><p class="error">{{ error }}</p></div></div>{% endif %}
+{% if pending %}<div class="soc-banner"><div class="soc-panel"><p class="ok" id="soc-stage">{{ pending.stage or 'Generating…' }}</p></div></div>{% endif %}
+
+<div class="sx-ig">
+<div class="ig-shell">
+
+  <aside class="ig-side">
+    <div class="ig-logo">Instagram</div>
+    <a class="ig-nav-item{% if view == 'feed' %} on{% endif %}" href="{{ back }}">🏠 Home</a>
+    <a class="ig-nav-item{% if view == 'notes' %} on{% endif %}" href="{{ back }}?tab=notes">❤️ Notifications{% if unread_notes %}<span class="sx-badge">{{ unread_notes }}</span>{% endif %}</a>
+    <a class="ig-nav-item{% if view == 'dm' %} on{% endif %}" href="{{ back }}?tab=dm">✉️ Messages{% if unread_dms %}<span class="sx-badge">{{ unread_dms }}</span>{% endif %}</a>
+    {% if me %}
+      <a class="ig-nav-item{% if view == 'profile' and profile and profile.id == me.id %} on{% endif %}" href="{{ back }}?u={{ me.handle }}">👤 Profile</a>
+    {% endif %}
+    {% if profiles %}
+    <details class="sx-composer-details">
+      <summary class="ig-nav-item" style="cursor:pointer">➕ Create</summary>
+      <form method="post" action="{{ back }}/post" enctype="multipart/form-data" class="sx-compose" style="padding:0.5rem 0.2rem">
+        <select name="author" aria-label="Post as">
+          {% for p in profiles %}<option value="{{ p.id }}"{% if me and p.id == me.id %} selected{% endif %}>@{{ p.handle }}{% if p.you %} (you){% endif %}</option>{% endfor %}
+        </select>
+        <textarea name="body" rows="3" placeholder="Write a caption…"></textarea>
+        <div class="soc-form-row">
+          <input type="text" name="when" value="{{ latest_when }}" placeholder="Date">
+        </div>
+        <input type="file" name="file" accept="image/*,video/*">
+        <button>Share</button>
+      </form>
+    </details>
+    {% endif %}
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/generate" class="sx-compose" style="padding:0.4rem 0.2rem">
+      <input type="hidden" name="platform" value="instagram">
+      <input type="hidden" name="back" value="{{ back }}">
+      <input type="hidden" name="count" value="6">
+      <input type="text" name="brief" placeholder="Generate 6 posts — brief">
+      <button{% if pending %} disabled{% endif %} style="justify-self:stretch">Generate with AI</button>
+    </form>
+  </aside>
+
+  <section class="ig-center">
+  {% if view == 'post' and post %}
+    <article class="ig-post">
+      <div class="ig-post-head">
+        <span class="ig-ring">{{ av(post) }}</span>
+        <div>
+          <strong>{{ post.display }}</strong>{% if post.verified %} <span class="soc-verify">✓</span>{% endif %}<br>
+          <span class="soc-handle">@{{ post.handle }}</span>
+        </div>
+        <span class="sx-when">{{ post.when_at }}</span>
+      </div>
+      {% if post.media %}
+        {% if post.media_kind == 'video' %}<video class="soc-media" controls preload="metadata" src="/thumbs/{{ post.media }}"></video>
+        {% else %}<img class="soc-media" src="/thumbs/{{ post.media }}" alt="">{% endif %}
+      {% endif %}
+      <div class="ig-actions">
+        <button type="button" class="ig-like{% if post.liked %} on{% endif %}" data-like-url="{{ back }}/post/{{ post.id }}/like" data-count="{{ post.likes }}">❤️ <span>{{ post.likes_short }}</span></button>
+        <span>💬 {{ post_replies|length }}</span>
+        <span>👁 {{ post.views_short }}</span>
+      </div>
+      {% if post.body %}<p class="ig-body"><strong>{{ post.handle }}</strong> {{ post.body }}</p>{% endif %}
+      <details style="padding:0 0.9rem 0.5rem">
+        <summary class="soc-muted" style="cursor:pointer">Attach media</summary>
+        <form method="post" action="{{ back }}/post/{{ post.id }}/media/upload" enctype="multipart/form-data" class="soc-form-row" style="margin-top:0.3rem">
+          <input type="file" name="file" accept="image/*,video/mp4,video/webm">
+          <button style="border:1px solid #ccc;border-radius:6px;padding:0.25rem 0.6rem;background:#fff;cursor:pointer">Upload</button>
+        </form>
+        {% if can_media %}
+        <form method="post" action="{{ back }}/post/{{ post.id }}/media" style="margin-top:0.3rem">
+          <button style="border:1px solid #ccc;border-radius:6px;padding:0.25rem 0.6rem;background:#fff;cursor:pointer">Generate image with AI</button>
+        </form>
+        {% endif %}
+      </details>
+      {% if post.you %}
+      <form method="post" action="{{ back }}/post/{{ post.id }}/delete" onsubmit="return confirm('Delete this post?')" style="padding:0 0.9rem 0.5rem">
+        <button class="soc-danger">Delete post</button>
+      </form>
+      {% endif %}
+      {% for r in post_replies %}
+        <p class="ig-reply" style="padding:0 0.9rem"><strong>{{ r.handle }}</strong> {{ r.body }}</p>
+      {% endfor %}
+      {% if profiles %}
+      <form method="post" action="{{ back }}/post/{{ post.id }}/reply" class="ig-compose">
+        <select name="author" aria-label="Reply as" style="border:0;background:none;font-size:0.85rem">
+          {% for p in profiles %}<option value="{{ p.id }}"{% if me and p.id == me.id %} selected{% endif %}>@{{ p.handle }}</option>{% endfor %}
+        </select>
+        <textarea name="body" rows="1" placeholder="Add a comment…"></textarea>
+        <button>Post</button>
+      </form>
+      {% endif %}
+    </article>
+
+  {% elif view == 'profile' and profile %}
+    <div class="ig-profile-head">
+      <span class="ig-ring">{{ av(profile, 'soc-av-lg') }}</span>
+      <div>
+        <h1>{{ profile.handle }}</h1>
+        <div class="ig-profile-stats">
+          <span><strong>{{ profile.post_count }}</strong> posts</span>
+          <span><strong>{{ profile.followers_short }}</strong> followers</span>
+          <span><strong>{{ profile.following_short }}</strong> following</span>
+        </div>
+        <strong>{{ profile.display }}</strong>{% if profile.verified %} <span class="soc-verify">✓</span>{% endif %}
+      </div>
+    </div>
+    {% if profile.bio %}<p class="ig-profile-bio">{{ profile.bio }}</p>{% endif %}
+    {% if me and profile.id != me.id %}
+    <form method="post" action="{{ back }}/dm" class="ig-compose" style="border-top:0">
+      <input type="hidden" name="to" value="{{ profile.id }}">
+      <textarea name="body" rows="1" placeholder="Message @{{ profile.handle }}"></textarea>
+      <button>Send</button>
+    </form>
+    {% endif %}
+    <details style="padding:0 1.2rem 0.8rem">
+      <summary class="soc-muted" style="cursor:pointer">Edit profile</summary>
+      <form method="post" action="{{ back }}/profile/{{ profile.id }}" class="sx-compose">
+        <input type="text" name="display" value="{{ profile.display }}" placeholder="Display name">
+        <input type="text" name="handle" value="{{ profile.handle }}" placeholder="Handle">
+        <textarea name="bio" rows="2" placeholder="Bio">{{ profile.bio }}</textarea>
+        <div class="soc-form-row">
+          <input type="text" name="followers" value="{{ profile.followers }}" placeholder="Followers" style="width:8rem">
+          <input type="text" name="following" value="{{ profile.following }}" placeholder="Following" style="width:8rem">
+          <label class="soc-muted"><input type="checkbox" name="verified" value="1"{% if profile.verified %} checked{% endif %}> Verified</label>
+        </div>
+        <button>Save profile</button>
+      </form>
+    </details>
+    {% for p in profile_posts %}
+      <article class="ig-post">
+        <div class="ig-post-head">
+          <span class="ig-ring">{{ av(p) }}</span>
+          <div><strong>{{ p.display }}</strong><br><span class="soc-handle">@{{ p.handle }}</span></div>
+          <span class="sx-when">{{ p.when_at }}</span>
+        </div>
+        {% if p.media %}
+          {% if p.media_kind == 'video' %}<video class="soc-media" controls preload="metadata" src="/thumbs/{{ p.media }}"></video>
+          {% else %}<img class="soc-media" src="/thumbs/{{ p.media }}" alt="">{% endif %}
+        {% endif %}
+        <div class="ig-actions">
+          <button type="button" class="ig-like{% if p.liked %} on{% endif %}" data-like-url="{{ back }}/post/{{ p.id }}/like" data-count="{{ p.likes }}">❤️ <span>{{ p.likes_short }}</span></button>
+          <a href="{{ back }}?v={{ p.id }}" style="color:inherit;text-decoration:none">💬 {{ p.reply_count or 0 }}</a>
+        </div>
+        {% if p.body %}<p class="ig-body"><strong>{{ p.handle }}</strong> {{ p.body }}</p>{% endif %}
+      </article>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">No posts yet.</p>
+    {% endfor %}
+
+  {% elif view == 'notes' %}
+    <h2 style="padding:0.8rem 1rem;margin:0;font-size:1rem;border-bottom:1px solid #efefef">Activity</h2>
+    {% for n in notes_list %}
+      <div class="ig-reply" style="padding:0.6rem 1rem;border-bottom:1px solid #efefef">
+        <strong>{{ {'like':'❤️ Like','reply':'💬 Reply','mention':'@ Mention','comment':'💬 Comment'}.get(n.kind, '🔔') }}</strong>
+        {{ n.body }}{% if n.when_at %} <span class="soc-muted">· {{ n.when_at }}</span>{% endif %}
+        {% if n.post_id %}<a class="soc-handle" href="{{ back }}?v={{ n.post_id }}">View post →</a>{% endif %}
+      </div>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">Nothing yet. Mentions and replies to your posts land here.</p>
+    {% endfor %}
+
+  {% elif view == 'dm' %}
+    <h2 style="padding:0.8rem 1rem;margin:0;font-size:1rem;border-bottom:1px solid #efefef">Messages</h2>
+    {% for c in dm_convs %}
+      <a class="ig-reply" href="{{ back }}?tab=dm&dm={{ c.other.id }}" style="display:block;padding:0.6rem 1rem;text-decoration:none;color:inherit;border-bottom:1px solid #efefef">
+        <strong>{{ c.other.display }}</strong> <span class="soc-handle">@{{ c.other.handle }}</span>{% if c.unread %} <span class="sx-badge">{{ c.unread }}</span>{% endif %}
+        <div class="soc-muted">{{ (c.last.body or '')[:90] }}</div>
+      </a>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">No conversations yet. Open a profile and message them.</p>
+    {% endfor %}
+    {% if dm_other %}
+      <h2 style="padding:0.6rem 1rem;margin:0;font-size:0.9rem;border-top:1px solid #dbdbdb">Chat with @{{ dm_other.handle }}</h2>
+      {% for m in dm_msgs %}
+        <p class="ig-reply" style="padding:0.3rem 1rem"><strong>{{ m.from_handle }}</strong> {{ m.body }}</p>
+      {% else %}
+        <p class="soc-muted" style="padding:0.5rem 1rem">Nothing here yet.</p>
+      {% endfor %}
+      <form method="post" action="{{ back }}/dm" class="ig-compose" style="border-top:1px solid #dbdbdb">
+        <input type="hidden" name="to" value="{{ dm_other.id }}">
+        <textarea name="body" rows="1" placeholder="Message…"></textarea>
+        <button>Send</button>
+      </form>
+    {% endif %}
+
+  {% else %}
+    <div class="ig-stories">
+      {% for p in profiles[:14] %}
+        <a class="ig-story" href="{{ back }}?u={{ p.handle }}">
+          <span class="ig-story-ring">{{ av(p) }}</span>
+          <span>{{ p.handle }}</span>
+        </a>
+      {% endfor %}
+    </div>
+    {% if q %}<p class="soc-muted" style="padding:0.5rem 0.9rem">Results for “{{ q }}” — <a href="{{ back }}">clear</a></p>{% endif %}
+    {% for p in feed_posts %}
+      <article class="ig-post">
+        <div class="ig-post-head">
+          <span class="ig-ring">{{ av(p) }}</span>
+          <div>
+            <a href="{{ back }}?u={{ p.handle }}" style="text-decoration:none;color:inherit"><strong>{{ p.display }}</strong></a>{% if p.verified %} <span class="soc-verify">✓</span>{% endif %}
+            <br><span class="soc-handle">@{{ p.handle }}</span>
+          </div>
+          <span class="sx-when">{{ p.when_at }}</span>
+        </div>
+        {% if p.media %}
+          {% if p.media_kind == 'video' %}<video class="soc-media" controls preload="metadata" src="/thumbs/{{ p.media }}"></video>
+          {% else %}<img class="soc-media" src="/thumbs/{{ p.media }}" alt="">{% endif %}
+        {% endif %}
+        <div class="ig-actions">
+          <button type="button" class="ig-like{% if p.liked %} on{% endif %}" data-like-url="{{ back }}/post/{{ p.id }}/like" data-count="{{ p.likes }}">❤️ <span>{{ p.likes_short }}</span></button>
+          <a href="{{ back }}?v={{ p.id }}" style="color:inherit;text-decoration:none">💬 {{ p.reply_count or 0 }}</a>
+          <span>👁 {{ p.views_short }}</span>
+        </div>
+        {% if p.body %}<p class="ig-body"><strong>{{ p.handle }}</strong> {{ p.body }}</p>{% endif %}
+        {% for r in p.replies %}
+          <p class="ig-reply" style="padding:0 0.9rem"><strong>{{ r.handle }}</strong> {{ r.body }}</p>
+        {% endfor %}
+        {% if (p.reply_count or 0) > (p.replies|length) %}
+          <p style="padding:0 0.9rem 0.6rem"><a class="soc-handle" href="{{ back }}?v={{ p.id }}">See all {{ p.reply_count }} comments</a></p>
+        {% endif %}
+        {% if p.you %}
+        <form method="post" action="{{ back }}/post/{{ p.id }}/delete" onsubmit="return confirm('Delete this post?')" style="padding:0 0.9rem 0.5rem">
+          <button class="soc-danger">Delete</button>
+        </form>
+        {% endif %}
+      </article>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">No posts yet. Generate a batch or open Create to write the first one.</p>
+    {% endfor %}
+  {% endif %}
+  </section>
+
+  <aside class="ig-rail">
+    {% if me %}
+    <div class="ig-me">
+      <span class="ig-story-ring">{{ av(me) }}</span>
+      <div><strong>{{ me.handle }}</strong><span class="soc-muted">@{{ me.display }}</span></div>
+    </div>
+    {% endif %}
+    <form method="get" action="{{ back }}">
+      <input type="text" name="q" value="{{ q }}" placeholder="Search" style="width:100%;border:1px solid #dbdbdb;border-radius:8px;padding:0.35rem 0.6rem;font:0.85rem inherit">
+    </form>
+    {% if trends %}
+    <div>
+      <strong style="font-size:0.85rem">Trending in {{ timeline.title }}</strong>
+      <div class="ig-trends" style="margin-top:0.3rem">
+        {% for t in trends %}
+          <a class="ig-trend" href="{{ back }}?q={{ t.tag|urlencode }}">{{ t.tag }} <span class="soc-muted">{{ t.count }}</span></a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    <div>
+      <strong style="font-size:0.85rem">Accounts</strong>
+      <div class="ig-trends" style="margin-top:0.3rem">
+        {% for p in profiles[:30] %}
+          <a class="ig-trend" href="{{ back }}?u={{ p.handle }}">@{{ p.handle }}{% if p.you %} (you){% endif %} <span class="soc-muted">{{ p.followers_short }}</span></a>
+        {% endfor %}
+      </div>
+      <details style="margin-top:0.4rem">
+        <summary class="soc-muted" style="cursor:pointer">Add an account</summary>
+        <form method="post" action="{{ back }}/profile" class="sx-compose">
+          <input type="text" name="display" placeholder="Display name" required>
+          <input type="text" name="handle" placeholder="Handle (optional)">
+          <input type="text" name="bio" placeholder="Bio">
+          <button>Add account</button>
+        </form>
+      </details>
+    </div>
+  </aside>
+
+</div>
+</div>
+
+<script>
+window.SOCIAL = { worldId: {{ world.id }}, timelineId: {{ timeline.id }}, jobId: {{ job_id or 0 }}, mediaJob: {{ media_job or 0 }} };
+</script>
+<script src="/static/social.js" defer></script>
+{% endblock %}

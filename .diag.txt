@@ -1,0 +1,5 @@
+view-toggle=
+composer=
+drawer=
+settingsh2=
+copybtn=

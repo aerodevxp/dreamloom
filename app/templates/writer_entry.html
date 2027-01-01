@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}{{ entry.title or 'Untitled entry' }} · Writer · {{ world.name }}{% endblock %}
+{% block bodyclass %}tva wm wr-page{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/writer.css">
+<div class="tva wr wr-editor">
+  <header class="wr-top">
+    <p class="crumbs">
+      <a href="/worlds/{{ world.id }}/writer">← Journal desk</a>
+      <span class="wr-sep">·</span>
+      <a href="/worlds/{{ world.id }}">{{ world.name }}</a>
+    </p>
+    <div class="wr-actions">
+      <button type="button" class="wr-btn wr-continue" id="wr-continue" title="Continue from the end of the page (Ctrl+Enter)">Continue
+        <span class="wr-key">Ctrl ↵</span></button>
+      <button type="button" class="wr-btn ghost" id="wr-undo" disabled title="Undo the last continuation">Undo</button>
+      <label class="wr-auto" title="Keep continuing after every chunk lands">
+        <input type="checkbox" id="wr-auto"> Auto
+      </label>
+      <span class="wr-status" id="wr-status" role="status" aria-live="polite"></span>
+    </div>
+  </header>
+
+  <div class="wr-cols">
+    <aside class="wr-side">
+      <section class="wr-panel">
+        <p class="wr-panel-title">DOCUMENT</p>
+        <label class="wr-field">Title
+          <input id="wr-title" name="title" value="{{ entry.title }}" placeholder="Untitled entry" form="wr-form" autocomplete="off">
+        </label>
+        <label class="wr-field">Written by
+          <select id="wr-entity" name="entity_id" form="wr-form">
+            <option value="">— the writer's own first person —</option>
+            {% for n in npcs %}
+            <option value="{{ n.id }}"{% if entry.entity_id == n.id %} selected{% endif %}>{{ n.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="wr-field">Kind
+          <select id="wr-kind" name="kind" form="wr-form">
+            {% for k in kinds %}
+            <option value="{{ k }}"{% if entry.kind == k %} selected{% endif %}>{{ kind_labels.get(k, k|title) }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="wr-field">Continuation
+          <select id="wr-mode" name="mode" form="wr-form">
+            {% for m in modes %}
+            <option value="{{ m }}"{% if entry.mode == m %} selected{% endif %}>{{ mode_labels.get(m, m|title) }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <p class="wr-hint" id="wr-mode-hint">Inline — the AI's words land straight in your page, with Undo beside them.</p>
+        <label class="wr-field">Paragraphs
+          <select id="wr-paragraphs" name="paragraphs" form="wr-form">
+            {% for n in paragraphs_options %}
+            <option value="{{ n }}"{% if (entry.paragraphs or 2)|int == n %} selected{% endif %}>{{ n }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="wr-field">Style
+          <input id="wr-style" name="style" value="{{ entry.style }}" placeholder="e.g. terse, ink-stained, 1890s" form="wr-form" autocomplete="off">
+        </label>
+      </section>
+
+      {% if siblings %}
+      <section class="wr-panel">
+        <p class="wr-panel-title">OTHER ENTRIES{% if entry.entity_name %} BY {{ entry.entity_name|upper }}{% endif %}</p>
+        <ul class="wr-sibs">
+          {% for s in siblings %}
+          <li>
+            <a href="/worlds/{{ world.id }}/writer/{{ s.id }}">
+              <span class="wr-sib-kind">{{ kind_labels.get(s.kind, s.kind) }}</span>
+              <span class="wr-sib-title">{{ s.title or 'Untitled entry' }}</span>
+              {% if (s.pending or '')|trim %}<span class="wr-sib-dot" title="a suggestion is waiting"></span>{% endif %}
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+
+      <details class="wr-panel wr-danger">
+        <summary>Delete this document…</summary>
+        <form method="post" action="/worlds/{{ world.id }}/writer/{{ entry.id }}/delete"
+              onsubmit='return confirm({{ ("Delete this entry? There is no undo.")|tojson }})'>
+          <button class="wr-btn danger">Delete permanently</button>
+        </form>
+      </details>
+    </aside>
+
+    <main class="wr-sheet">
+      {# Every field lives once, in the sidebar, and joins this form through `form="wr-form"`.
+         writer.js builds its FormData from those visible controls; with JS off the browser does
+         the same. No hidden duplicates: a stale mirror once posted over a fresh edit. #}
+      <form id="wr-form" class="wr-doc" data-writer-entry="{{ entry.id }}" data-world="{{ world.id }}"
+            method="post" action="/worlds/{{ world.id }}/writer/{{ entry.id }}/save">
+        <div class="wr-paper">
+          <h1 class="wr-title-display" id="wr-title-display">{{ entry.title or 'Untitled entry' }}</h1>
+          <p class="wr-byline" id="wr-byline">
+            {% if entry.entity_name %}as {{ entry.entity_name }}{% else %}in your own voice{% endif %}
+            <span class="wr-sep">·</span> {{ kind_labels.get(entry.kind, entry.kind) }}
+          </p>
+          <textarea id="wr-body" name="body" class="wr-body" spellcheck="true"
+                    aria-label="Document body" placeholder="Start writing… the AI will carry on from where you stop.">{{ entry.body }}</textarea>
+          <div class="wr-pending" id="wr-pending" hidden>
+            <p class="wr-pending-kick">SUGGESTION <span class="wr-pending-hint">— accept to keep it, discard to throw it away</span></p>
+            <div class="wr-pending-text" id="wr-pending-text"></div>
+            <div class="wr-pending-acts">
+              <button type="button" class="wr-btn" id="wr-accept">Accept</button>
+              <button type="button" class="wr-btn ghost" id="wr-discard">Discard</button>
+            </div>
+          </div>
+          <p class="wr-pending-stored" id="wr-pending-stored"{% if not (entry.pending or '')|trim %} hidden{% endif %}>
+            A suggestion is waiting on this entry. <button type="button" class="wr-btn ghost wr-small" id="wr-show-pending">Review it</button>
+          </p>
+        </div>
+      </form>
+    </main>
+  </div>
+</div>
+
+<script>
+window.WRITER = {
+  entryId: {{ entry.id }},
+  worldId: {{ world.id }},
+  mode: {{ entry.mode|tojson }},
+  pending: {{ (entry.pending or '')|tojson }},
+  hasUndo: {{ 'true' if (entry.undo or '')|trim else 'false' }},
+};
+</script>
+<script src="/static/writer.js" defer></script>
+{% endblock %}

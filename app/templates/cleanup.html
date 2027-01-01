@@ -19,7 +19,8 @@
   </p>
   <div class="bar"><div class="bar-fill pulse"></div></div>
   <p class="muted tiny">
-    Job #{{ job.id }} · <span id="status">{{ job.status }}</span> · only the entries this
+    Job #{{ job.id }} · <span id="status">{{ job.status }}</span> ·
+    <span class="job-eta" data-wait-job="{{ job.id }}"></span> · only the entries this
     import just wrote are in its reach
   </p>
   <p class="error" id="error"{% if not failed %} hidden{% endif %}>{{ job.message }}</p>

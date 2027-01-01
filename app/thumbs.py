@@ -24,12 +24,21 @@ import re
 import secrets
 from pathlib import Path
 
+from . import tenancy
+
 log = logging.getLogger("uvicorn.error")
 
 DB_PATH = os.environ.get("DB_PATH", "data/worlds.db")
 
 DATA_DIR = Path(DB_PATH).parent
+# The single-user layout's thumb folder. Live code goes through `directory()`, which
+# follows the signed-in account; this name is kept for the migration that moves it.
 THUMB_DIR = DATA_DIR / "thumbs"
+
+
+def directory():
+    """Where the active account's image files live."""
+    return tenancy.thumb_dir()
 
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -43,7 +52,17 @@ WEBP = (WEBP_HEAD, ".webp", "image/webp")
 
 MEDIA = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
-SAFE = re.compile(r"[A-Za-z0-9_-]+\.[a-z]{3,4}")
+# Video for social posts. Same directory and same route as the pictures: the browser needs
+# range requests to scrub a clip and Starlette's FileResponse already answers those, so a
+# second serving route would only be a second thing to keep authenticated.
+VIDEO_MEDIA = {".mp4": "video/mp4", ".webm": "video/webm"}
+
+MAX_VIDEO_BYTES = 64 * 1024 * 1024
+
+# The extension may carry digits (`mp4`, `webm`) as well as letters. A letters-only class
+# silently rejected every video filename the store itself had just written, and /thumbs/
+# answered 404 for a file that was sitting on disk.
+SAFE = re.compile(r"[A-Za-z0-9_.-]+\.[a-z0-9]{2,5}")
 
 
 class ThumbError(ValueError):
@@ -59,6 +78,14 @@ def sniff(data: bytes):
         return GIF[1], GIF[2]
     if data.startswith(WEBP_HEAD) and data[8:12] == WEBP_MARK:
         return WEBP[1], WEBP[2]
+    return None
+
+
+def sniff_video(data: bytes):
+    if len(data) > 12 and data[4:8] == b"ftyp":
+        return ".mp4", "video/mp4"
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return ".webm", "video/webm"
     return None
 
 
@@ -87,15 +114,36 @@ def validate(data: bytes):
     return found[0]
 
 
+def validate_media(data: bytes):
+    """Extension for a social upload: an image or a video clip."""
+    if not data:
+        raise ThumbError("The file was empty.")
+    if len(data) > MAX_VIDEO_BYTES:
+        raise ThumbError(f"That file is larger than {MAX_VIDEO_BYTES // (1024 * 1024)} MB.")
+    found = sniff(data)
+    if found is not None:
+        return found[0]
+    found = sniff_video(data)
+    if found is not None:
+        return found[0]
+    raise ThumbError("That file is not a PNG, JPEG, GIF, WebP, MP4 or WebM.")
+
+
+def media_kind(name):
+    """'video' for a clip, 'image' otherwise — what the templates switch on."""
+    return "video" if Path(name or "").suffix.lower() in VIDEO_MEDIA else "image"
+
+
 def path(name):
     base = Path(name or "").name
     if not SAFE.fullmatch(base):
         return None
-    return THUMB_DIR / base
+    return directory() / base
 
 
 def media(name):
-    return MEDIA.get(Path(name or "").suffix.lower(), "application/octet-stream")
+    suffix = Path(name or "").suffix.lower()
+    return MEDIA.get(suffix) or VIDEO_MEDIA.get(suffix) or "application/octet-stream"
 
 
 def read(name):
@@ -110,9 +158,19 @@ def read(name):
 
 def store(data: bytes) -> str:
     ext = validate(data)
-    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    folder = directory()
+    folder.mkdir(parents=True, exist_ok=True)
     name = secrets.token_hex(16) + ext
-    (THUMB_DIR / name).write_bytes(data)
+    (folder / name).write_bytes(data)
+    return name
+
+
+def store_media(data: bytes) -> str:
+    ext = validate_media(data)
+    folder = directory()
+    folder.mkdir(parents=True, exist_ok=True)
+    name = secrets.token_hex(16) + ext
+    (folder / name).write_bytes(data)
     return name
 
 

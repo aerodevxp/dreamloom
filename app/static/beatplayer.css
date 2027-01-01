@@ -1,0 +1,1095 @@
+/* Type Stage — full-screen statement view for a settled reply.
+
+   Each beat is its own full-screen typographic page, centred, entering with a pop and leaving
+   upward on advance. The speaking character rides along as a square presence card that stages
+   itself per beat type (slide, slam, loom, fade) with a looping idle motion and pointer
+   parallax, while a wash, badge, HUD and page dots track who is on stage. Anime FX pop above
+   everything.
+
+   Mobile-first (375px reference), dark theme, ink #0b0a14 for every border and hard shadow.
+   All animations are transform/opacity only; reduced motion falls back to short fades. */
+
+.bp {
+  --bp-ink: #0b0a14;
+  --bp-deep: #0d0c16;
+  --bp-bg: #181728;
+  --bp-surface: #211c33;
+  --bp-paper: #fdf6e3;
+  --bp-paper-ink: #181728;
+  --bp-yellow: #ffd400;
+  --bp-red: #ff5252;
+  --bp-purple: #7c5cd6;
+  --bp-thought: #e9e2ff;
+  --bp-muted: #8f86ad;
+  --bp-fs: 1.04rem;
+  --who: #7c5cd6;
+
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: hidden;
+  background: var(--bp-deep);
+  color: var(--bp-paper);
+  font-family: "Comic Neue", "Lexend", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+.bp[hidden] { display: none; }
+body.bp-open-body { overflow: hidden; }
+
+/* ---------- 1. wash, halftone, red flood ---------- */
+.bp-wash {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 1s ease;
+  background: radial-gradient(circle at 50% 45%, #2b2148 0%, var(--bp-deep) 72%);
+}
+.bp-wash.a { opacity: 1; }
+
+.bp-halftone {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.08) 1px, transparent 1.2px);
+  background-size: 9px 9px;
+  opacity: 0.9;
+}
+
+.bp-red {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+  background:
+    radial-gradient(circle at 50% 38%, rgba(255, 82, 82, 0.62) 0%, rgba(255, 82, 82, 0.28) 46%, transparent 78%),
+    linear-gradient(180deg, rgba(255, 82, 82, 0.16), transparent 60%);
+}
+.bp-red.on { opacity: 1; }
+
+/* ---------- 2. camera / statements ---------- */
+.bp-camera {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
+.bp-camera.shake { animation: bpShake 0.35s ease-in-out both; }
+@keyframes bpShake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-4px, 2px); }
+  40% { transform: translate(4px, -2px); }
+  60% { transform: translate(-3px, -1px); }
+  80% { transform: translate(3px, 1px); }
+}
+
+.bp-statements {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.bp-statement {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  animation: bpStmtIn 0.4s cubic-bezier(0.2, 1.35, 0.4, 1) both;
+}
+@keyframes bpStmtIn {
+  from { opacity: 0; transform: translateY(40px) scale(0.85); }
+  to { opacity: 1; transform: none; }
+}
+.bp-statement.out { animation: bpStmtOut 0.18s ease-in both; }
+@keyframes bpStmtOut {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-40px) scale(0.9); }
+}
+
+/* ---------- 3. statement types ---------- */
+
+/* speech — large bold cream dialogue with a hard shadow and an accent keel underneath */
+.bp-statement[data-type="speech"] {
+  padding: 0 9%;
+  align-items: flex-start;
+}
+.bp-statement[data-type="speech"] .bp-line {
+  max-width: 78%;
+  font-family: "Comic Neue", "Lexend", sans-serif;
+  font-weight: 700;
+  font-size: clamp(22px, 6.6vw, 30px);
+  line-height: 1.32;
+  color: var(--bp-paper);
+  text-align: left;
+  text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.78), 0 0 20px rgba(0, 0, 0, 0.5);
+}
+.bp-statement .bp-line strong,
+.bp-statement .bp-line b {
+  color: var(--who);
+  font-weight: 700;
+}
+.bp-statement .bp-line em,
+.bp-statement .bp-line i {
+  font-style: italic;
+}
+.bp-keel {
+  display: block;
+  width: 64px;
+  height: 5px;
+  margin-top: 0.7rem;
+  margin-left: 0.15rem;
+  background: var(--who);
+  border: 2px solid var(--bp-ink);
+  border-radius: 2px;
+  rotate: -2deg;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.55);
+}
+
+/* shout — huge Bangers, letters slamming in one by one on a red wash */
+.bp-statement[data-type="shout"] {
+  padding: 0 5%;
+}
+.bp-statement[data-type="shout"] .bp-line {
+  max-width: 92%;
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: clamp(48px, 15vw, 62px);
+  line-height: 1.02;
+  letter-spacing: 1px;
+  color: #fff;
+  text-align: center;
+  text-shadow: 5px 5px 0 var(--bp-ink), 0 0 26px rgba(0, 0, 0, 0.65);
+}
+.bp-word { display: inline-block; white-space: nowrap; }
+.bp-letter {
+  display: inline-block;
+  animation: bpSlam 0.42s cubic-bezier(0.2, 1.7, 0.4, 1) both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+@keyframes bpSlam {
+  0% { opacity: 0; transform: translateY(-70px) rotate(-12deg) scale(1.6); }
+  60% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+
+/* whisper — small italic muted, drifting in the lower corner */
+.bp-statement[data-type="whisper"] {
+  position: absolute;
+  left: auto;
+  right: 18px;
+  bottom: 84px;
+  top: auto;
+  width: auto;
+  max-width: 70%;
+  align-items: flex-end;
+}
+.bp-statement[data-type="whisper"] .bp-line {
+  font-family: "Comic Neue", "Lexend", sans-serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(13px, 3.9vw, 16px);
+  line-height: 1.5;
+  color: var(--bp-muted);
+  text-align: right;
+  text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.6);
+  animation: bpDrift 3.2s ease-in-out infinite alternate;
+}
+@keyframes bpDrift {
+  from { transform: translateY(0); }
+  to { transform: translateY(-8px); }
+}
+
+/* thought — dashed-outline cloud, italic, floating on a slow bob */
+.bp-statement[data-type="thought"] {
+  padding: 0 8%;
+}
+.bp-statement[data-type="thought"] .bp-line {
+  max-width: 78%;
+  padding: 26px 32px;
+  border: 3px dashed var(--bp-thought);
+  border-radius: 46% 54% 52% 48% / 52% 46% 54% 48%;
+  background: rgba(233, 226, 255, 0.1);
+  color: var(--bp-thought);
+  font-family: "Comic Neue", "Lexend", sans-serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: clamp(17px, 5vw, 22px);
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.45);
+  animation: bpBob 4.2s ease-in-out infinite alternate;
+}
+@keyframes bpBob {
+  from { transform: translateY(-4px) rotate(-1.2deg); }
+  to { transform: translateY(4px) rotate(1.2deg); }
+}
+.bp-cloud-dots {
+  display: flex;
+  gap: 7px;
+  margin-top: 12px;
+  align-items: center;
+}
+.bp-cloud-dots i {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(233, 226, 255, 0.5);
+  border: 2px solid var(--bp-ink);
+}
+.bp-cloud-dots i:nth-child(1) { width: 13px; height: 13px; }
+.bp-cloud-dots i:nth-child(2) { width: 9px; height: 9px; }
+.bp-cloud-dots i:nth-child(3) { width: 6px; height: 6px; }
+
+/* action — full-width caption strip pinned to the bottom, accent top rule, yellow tag */
+.bp-statement[data-type="action"] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* Centred vertically, like the narration caption: an action is a beat of its own rather
+     than a footer, so it sits in the middle of the stage instead of pinned to the foot. */
+  top: 50%;
+  bottom: auto;
+  translate: 0 -50%;
+  width: 100%;
+  align-items: stretch;
+  justify-content: center;
+}
+.bp-statement[data-type="action"] .bp-line {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px 16px;
+  background: rgba(13, 12, 22, 0.84);
+  border-top: 3px solid var(--who);
+  border-bottom: 2px solid var(--bp-ink);
+  box-shadow: 0 -4px 0 rgba(0, 0, 0, 0.4);
+  font-family: "Comic Neue", "Lexend", sans-serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: clamp(15px, 4.2vw, 19px);
+  line-height: 1.4;
+  color: var(--bp-paper);
+  text-align: left;
+}
+/* The action cue glyph, sat in front of the caption and the DOES stamp. */
+.bp-cue {
+  display: inline-block;
+  margin-right: 0.4rem;
+  font-size: 1.15em;
+  line-height: 1;
+  vertical-align: -0.12em;
+  filter: drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.5));
+  animation: bpCuePop 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+@keyframes bpCuePop {
+  0% { transform: scale(0.3) rotate(-20deg); opacity: 0; }
+  60% { transform: scale(1.3) rotate(8deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+/* The line under the cue reacts too: impact jolts, heat swells, a step arrives from
+   one side. Short one-shots — they mark the arrival, then the caption is still. */
+.bp-statement[data-cue-motion="impact"] .bp-line { animation: bpCueJolt 0.45s ease-out both; }
+.bp-statement[data-cue-motion="heat"] .bp-line { animation: bpCueHeat 0.9s ease-in-out both; }
+.bp-statement[data-cue-motion="step"] .bp-line { animation: bpCueStep 0.5s ease-out both; }
+.bp-statement[data-cue-motion="wave"] .bp-line { animation: bpCueWave 0.6s ease-in-out both; }
+@keyframes bpCueJolt {
+  0% { transform: translate(0, 0); }
+  20% { transform: translate(-4px, 2px); }
+  40% { transform: translate(4px, -2px); }
+  60% { transform: translate(-2px, 1px); }
+  100% { transform: translate(0, 0); }
+}
+@keyframes bpCueHeat {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.02); }
+  100% { transform: scale(1); }
+}
+@keyframes bpCueStep {
+  0% { transform: translateX(-10px); opacity: 0.5; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+@keyframes bpCueWave {
+  0% { transform: rotate(0); }
+  30% { transform: rotate(0.7deg); }
+  60% { transform: rotate(-0.7deg); }
+  100% { transform: rotate(0); }
+}
+.bp-tag {
+  display: inline-block;
+  margin-right: 0.5rem;
+  padding: 0 6px;
+  font-family: "Bangers", Impact, sans-serif;
+  font-style: normal;
+  font-weight: 400;
+  font-size: 0.95em;
+  letter-spacing: 1.2px;
+  line-height: 1.3;
+  color: var(--bp-ink);
+  background: var(--bp-yellow);
+  border: 2px solid var(--bp-ink);
+  border-radius: 4px;
+  rotate: -2deg;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+/* panel — a full-bleed picture page: the reply's comic panel, ink-bordered like a comic page */
+.bp-statement[data-type="panel"] {
+  padding: 0 4%;
+}
+.bp-panel {
+  width: min(92vw, 560px);
+  max-height: 76vh;
+  padding: 8px;
+  background: var(--bp-paper);
+  border: 4px solid var(--bp-ink);
+  rotate: -0.6deg;
+  box-shadow: 8px 8px 0 var(--bp-ink);
+}
+.bp-panel img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(76vh - 30px);
+  object-fit: contain;
+  border: 2px solid var(--bp-ink);
+}
+
+/* chapter — an opening title card: arc name, scene title, place and clock */
+.bp-statement[data-type="chapter"] {
+  padding: 0 10%;
+  text-align: center;
+}
+.bp-chapter-arc {
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: clamp(14px, 4vw, 20px);
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--bp-yellow);
+  text-shadow: 2px 2px 0 var(--bp-ink);
+}
+.bp-chapter-title {
+  margin: 0.35rem 0;
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: clamp(42px, 13vw, 88px);
+  line-height: 1.05;
+  color: var(--bp-paper);
+  text-shadow: 4px 4px 0 var(--bp-ink);
+}
+.bp-chapter-sub {
+  font-family: "Comic Neue", "Lexend", sans-serif;
+  font-style: italic;
+  font-size: clamp(14px, 4vw, 18px);
+  color: var(--bp-muted);
+}
+
+/* ---------- 4. presence card ---------- */
+.bp-card {
+  --card-size: 118px;
+  position: absolute;
+  z-index: 6;
+  width: var(--card-size);
+  height: var(--card-size);
+  perspective: 800px;
+  transition:
+    left 0.45s ease, right 0.45s ease, top 0.45s ease, bottom 0.45s ease,
+    width 0.45s ease, height 0.45s ease;
+}
+.bp-card[hidden] { display: none; }
+
+.bp-card-aura {
+  position: absolute;
+  inset: -18px;
+  border-radius: 30px;
+  background: var(--who);
+  filter: blur(26px);
+  opacity: 0.45;
+  animation: bpAura 2.6s ease-in-out infinite;
+  z-index: 0;
+}
+@keyframes bpAura {
+  0%, 100% { opacity: 0.32; transform: scale(0.95); }
+  50% { opacity: 0.58; transform: scale(1.06); }
+}
+
+.bp-card-tilt {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg));
+  transition: transform 0.15s ease-out;
+}
+
+.bp-card-motion {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.bp-card-frame {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border: 4px solid var(--who, var(--bp-purple));
+  border-radius: 18px;
+  background: var(--bp-surface);
+  box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.55);
+}
+.bp-card-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bp-card-mono {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--who);
+  color: var(--bp-ink);
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: calc(var(--card-size) * 0.55);
+  line-height: 1;
+}
+
+.bp-card-tag {
+  position: absolute;
+  left: 50%;
+  bottom: -13px;
+  translate: -50% 0;
+  rotate: -3deg;
+  max-width: 130%;
+  padding: 1px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: clamp(11.5px, 3.2vw, 0.78rem);
+  letter-spacing: 1.2px;
+  line-height: 1.3;
+  color: var(--bp-ink);
+  background: var(--who);
+  border: 2.5px solid var(--bp-ink);
+  border-radius: 6px;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+/* Staging per beat type. */
+.bp-card[data-type="speech"] {
+  --card-size: clamp(104px, 30vw, 124px);
+  top: 16%;
+  right: 5%;
+}
+.bp-card[data-type="shout"] {
+  --card-size: clamp(132px, 38vw, 154px);
+  top: 8%;
+  left: 50%;
+  right: auto;
+  translate: -50% 0;
+}
+.bp-card[data-type="whisper"] {
+  --card-size: clamp(160px, 46vw, 194px);
+  bottom: 16%;
+  left: -54px;
+  top: auto;
+  right: auto;
+}
+.bp-card[data-type="thought"] {
+  --card-size: clamp(98px, 28vw, 116px);
+  top: 12%;
+  right: 4%;
+}
+.bp-card[data-type="action"] {
+  --card-size: clamp(84px, 24vw, 98px);
+  bottom: 20%;
+  right: 6%;
+  top: auto;
+}
+.bp-card[data-type="action"] .bp-card-frame { opacity: 0.75; }
+
+/* Entrance, chosen by data-enter. */
+.bp-card[data-enter="slide"] { animation: bpCardSlide 0.45s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+.bp-card[data-enter="slam"] { animation: bpCardSlam 0.5s cubic-bezier(0.2, 1.2, 0.4, 1) both; }
+.bp-card[data-enter="loom"] { animation: bpCardLoom 0.6s ease both; }
+.bp-card[data-enter="fade"] { animation: bpCardFade 0.4s ease both; }
+@keyframes bpCardSlide {
+  from { opacity: 0; transform: translateY(56px) scale(0.9); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes bpCardSlam {
+  0% { opacity: 0; transform: translateY(-230px) scale(1.25); }
+  65% { opacity: 1; transform: translateY(10px) scale(0.96); }
+  100% { transform: none; }
+}
+@keyframes bpCardLoom {
+  from { opacity: 0; transform: translateX(-70px) scale(0.8); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes bpCardFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Loop motions, chosen by motion-*. */
+.motion-breathe { animation: bpBreathe 3.4s ease-in-out infinite; }
+.motion-nod { animation: bpNod 5s ease-in-out infinite; }
+.motion-tremble { animation: bpTremble 0.12s linear infinite; }
+.motion-smug { animation: bpSmug 1.4s ease-in-out infinite; }
+.motion-sink { animation: bpSink 6s ease-in-out infinite alternate; }
+.motion-recoil { animation: bpRecoil 1.8s ease-in-out infinite; }
+/* Cue motions: the presence card reacts the way the action did. */
+.motion-heat { animation: bpCueHeatCard 1.4s ease-in-out infinite; }
+.motion-impact { animation: bpCueImpact 0.7s ease-out both; }
+.motion-drift { animation: bpCueDrift 4.2s ease-in-out infinite alternate; }
+.motion-ring { animation: bpCueRing 0.9s ease-in-out both; }
+.motion-reach { animation: bpCueReach 1.6s ease-in-out infinite; }
+.motion-peer { animation: bpCuePeer 2.6s ease-in-out infinite; }
+.motion-smirk { animation: bpCueSmirk 1.8s ease-in-out infinite; }
+.motion-wave { animation: bpCueWaveCard 1.2s ease-in-out both; }
+.motion-step { animation: bpCueStepCard 1.8s ease-in-out infinite alternate; }
+.motion-wait { animation: bpCueWait 5s ease-in-out infinite alternate; }
+@keyframes bpCueHeatCard {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+@keyframes bpCueImpact {
+  0% { transform: translate(0, 0) rotate(0); }
+  20% { transform: translate(-6px, 3px) rotate(-3deg); }
+  45% { transform: translate(6px, -2px) rotate(3deg); }
+  70% { transform: translate(-3px, 1px) rotate(-1deg); }
+  100% { transform: translate(0, 0) rotate(0); }
+}
+@keyframes bpCueDrift {
+  from { transform: translateY(0) rotate(0); }
+  to { transform: translateY(-8px) rotate(2deg); }
+}
+@keyframes bpCueRing {
+  0% { transform: rotate(0); }
+  25% { transform: rotate(-7deg); }
+  50% { transform: rotate(7deg); }
+  75% { transform: rotate(-3deg); }
+  100% { transform: rotate(0); }
+}
+@keyframes bpCueReach {
+  0%, 100% { transform: translateX(0) scale(1); }
+  50% { transform: translateX(6px) scale(1.04); }
+}
+@keyframes bpCuePeer {
+  0%, 100% { transform: scale(1) rotate(0); }
+  50% { transform: scale(1.05) rotate(-2deg); }
+}
+@keyframes bpCueSmirk {
+  0%, 100% { transform: rotate(-4deg) translateY(0); }
+  50% { transform: rotate(4deg) translateY(-4px); }
+}
+@keyframes bpCueWaveCard {
+  0% { transform: rotate(0); }
+  20% { transform: rotate(8deg); }
+  45% { transform: rotate(-8deg); }
+  70% { transform: rotate(4deg); }
+  100% { transform: rotate(0); }
+}
+@keyframes bpCueStepCard {
+  from { transform: translateX(-6px); }
+  to { transform: translateX(6px); }
+}
+@keyframes bpCueWait {
+  from { transform: translateY(0); filter: grayscale(0); }
+  to { transform: translateY(10px); filter: grayscale(0.5); }
+}
+@keyframes bpBreathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.028); }
+}
+@keyframes bpNod {
+  0%, 82%, 100% { transform: rotate(0deg) translateY(0); }
+  86% { transform: rotate(-1.5deg) translateY(2px); }
+  90% { transform: rotate(1.5deg) translateY(0); }
+  94% { transform: rotate(-1deg) translateY(1px); }
+}
+@keyframes bpTremble {
+  0%, 100% { transform: translate(0, 0); }
+  25% { transform: translate(-1px, 0); }
+  75% { transform: translate(1px, 0); }
+}
+@keyframes bpSmug {
+  0%, 100% { transform: rotate(-3deg) translateY(0); }
+  50% { transform: rotate(3deg) translateY(-4px); }
+}
+@keyframes bpSink {
+  from { transform: translateY(0); filter: grayscale(0); }
+  to { transform: translateY(12px); filter: grayscale(0.55); }
+}
+@keyframes bpRecoil {
+  0% { transform: translateY(0) translateX(0) rotate(0deg); }
+  28% { transform: translateY(-2px) translateX(14px) rotate(4deg); }
+  100% { transform: none; }
+}
+
+/* ---------- 5. anime FX ---------- */
+.bp-fx-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: visible;
+}
+.bp-fxitem {
+  position: absolute;
+  width: 64px;
+  height: 64px;
+  animation: bpFx 2s ease both;
+}
+.bp-fxitem svg { display: block; width: 100%; height: 100%; }
+@keyframes bpFx {
+  0% { opacity: 0; transform: scale(0) rotate(-30deg); }
+  18% { opacity: 1; transform: scale(1.35) rotate(-8deg); }
+  32% { transform: scale(1) rotate(4deg); }
+  70% { opacity: 1; transform: scale(1.05) rotate(-2deg) translateY(-4px); }
+  100% { opacity: 0; transform: scale(1.05) rotate(0deg) translateY(-10px); }
+}
+
+/* Word- and sentence-level effects from textfx.js, played on the type stage too. */
+.tf-shout { font-weight: 800; }
+.tf-word { display: inline-block; white-space: nowrap; }
+.tf-l {
+  display: inline-block;
+  animation: tfSlam 0.4s cubic-bezier(0.2, 1.7, 0.4, 1) both;
+  animation-delay: calc(var(--i, 0) * 38ms);
+}
+@keyframes tfSlam {
+  0% { opacity: 0; transform: translateY(-12px) rotate(-8deg) scale(1.4); }
+  60% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+.tf-bang { animation: tfBang 0.7s ease-out both; }
+@keyframes tfBang {
+  0% { text-shadow: 0 0 0 rgba(255, 255, 255, 0); }
+  35% { text-shadow: 0 0 14px var(--who, var(--bp-yellow)), 0 0 24px rgba(255, 255, 255, 0.35); }
+  100% { text-shadow: 0 0 0 rgba(255, 255, 255, 0); }
+}
+.tf-whisper { font-style: italic; font-size: 0.93em; opacity: 0.8; }
+/* A capitals run `volumise` already wrapped, so textfx leaves it alone. */
+.bp-loud {
+  display: inline-block;
+  font-weight: 800;
+  animation: bpLoudPulse 1.3s ease-in-out infinite;
+}
+@keyframes bpLoudPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+
+/* ---------- 6. badge (top-left) ---------- */
+.bp-badge {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  pointer-events: none;
+}
+.bp-badge[hidden] { display: none; }
+.bp-badge-face {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  overflow: hidden;
+  border: 3px solid var(--who, var(--bp-purple));
+  border-radius: 10px;
+  background: var(--bp-surface);
+  rotate: -4deg;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.55);
+}
+.bp-badge-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bp-badge-mono {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--who);
+  color: var(--bp-ink);
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: 1.5rem;
+  line-height: 1;
+}
+.bp-badge-name {
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: clamp(1rem, 4vw, 1.15rem);
+  letter-spacing: 1.5px;
+  color: var(--bp-paper);
+  text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.65);
+  rotate: -2deg;
+}
+
+/* ---------- 7. HUD (top-right) ---------- */
+.bp-hud {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.bp-count {
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: clamp(0.92rem, 3.4vw, 1.05rem);
+  letter-spacing: 1.4px;
+  color: var(--bp-yellow);
+  text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.65);
+  rotate: -2deg;
+  white-space: nowrap;
+}
+.bp-hud-btn,
+.bp-input-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: 1.05rem;
+  line-height: 1;
+  color: var(--bp-ink);
+  background: var(--bp-paper);
+  border: 2.5px solid var(--bp-ink);
+  border-radius: 10px;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  rotate: -2deg;
+}
+.bp-hud-btn:hover,
+.bp-input-btn:hover { translate: -1px -1px; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.55); }
+.bp-hud-btn:active,
+.bp-input-btn:active { translate: 1px 1px; box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.55); }
+.bp-hud-btn:disabled,
+.bp-input-btn:disabled { opacity: 0.4; cursor: default; translate: 0 0; box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.55); }
+#bp-close { background: var(--bp-yellow); }
+
+/* ---------- 8. page dots (bottom center) ---------- */
+.bp-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  translate: -50% 0;
+  z-index: 10;
+  display: flex;
+  gap: 6px;
+  transition: opacity 0.2s ease;
+}
+.bp-dots i {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(253, 246, 227, 0.22);
+  border: 2px solid var(--bp-ink);
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.5);
+}
+.bp-dots i.on { background: var(--bp-yellow); }
+.bp.has-end .bp-dots { opacity: 0; visibility: hidden; }
+
+/* ---------- 9. foot / end panel (final beat) ---------- */
+.bp-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  pointer-events: none;
+}
+.bp-foot > * { pointer-events: auto; }
+.bp-end {
+  display: grid;
+  gap: 0.4rem;
+}
+.bp-end[hidden] { display: none; }
+.bp-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Voice picker: who the next line belongs to. */
+.bp-voice {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 2px 0;
+}
+.bp-voice::-webkit-scrollbar { display: none; }
+.bp-voice-label {
+  flex: none;
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: 0.72rem;
+  letter-spacing: 1.2px;
+  color: var(--bp-muted);
+}
+.bp-vchip {
+  flex: none;
+  padding: 0.2rem 0.6rem;
+  font-family: "Comic Neue", "Lexend", sans-serif;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--bp-paper);
+  background: rgba(253, 246, 227, 0.1);
+  border: 2px solid var(--bp-ink);
+  border-radius: 999px;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bp-vchip:hover { translate: -1px -1px; }
+.bp-vchip.on {
+  color: var(--bp-ink);
+  background: var(--who, var(--bp-yellow));
+}
+.bp-vchip-guide.on { background: var(--bp-yellow); }
+/* A character named in the latest message is marked so the reorder reads as a recommendation. */
+.bp-vchip.bp-vchip-rec::after { content: " ★"; color: var(--bp-yellow); font-size: 0.72em; }
+.bp-box {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.5rem 0.8rem;
+  font-family: "Comic Neue", "Lexend", sans-serif;
+  font-size: var(--bp-fs);
+  font-weight: 700;
+  color: var(--bp-paper-ink);
+  background: var(--bp-paper);
+  border: 2.5px solid var(--bp-ink);
+  border-radius: 12px 12px 12px 3px;
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.5);
+  outline: none;
+}
+.bp-box:focus { border-color: var(--bp-yellow); box-shadow: 4px 4px 0 var(--bp-yellow); }
+.bp-box::placeholder { color: #6a6284; }
+.bp-box:disabled { opacity: 0.55; }
+.bp-send {
+  flex: none;
+  min-height: 44px;
+  padding: 0 1rem;
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: 1rem;
+  letter-spacing: 1.4px;
+  color: var(--bp-ink);
+  background: var(--bp-yellow);
+  border: 2.5px solid var(--bp-ink);
+  border-radius: 10px;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  rotate: -1deg;
+}
+.bp-send:hover { translate: -1px -1px; box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.55); }
+.bp-send:active { translate: 1px 1px; box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.55); }
+.bp-send:disabled { opacity: 0.5; cursor: default; translate: 0 0; }
+/* The end panel owns the foot of the page, but the action is centred now, so there is no
+   bottom offset to clear it; keep it centred instead of nudging it up. */
+.bp.has-end .bp-statement[data-type="action"] { bottom: auto; }
+
+/* `a` toggles auto-perform; the pulse beside the counter is the only sign it is on. */
+.bp.bp-auto .bp-count::after {
+  content: " \25B6";
+  color: var(--bp-yellow);
+  animation: bpPulse 1.1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bp.bp-auto .bp-count::after { animation: none; }
+}
+
+/* ---------- 10. generating chip ---------- */
+.bp-genchip {
+  position: absolute;
+  left: 50%;
+  top: 9%;
+  translate: -50% 0;
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.8rem;
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: 0.9rem;
+  letter-spacing: 1.4px;
+  color: var(--bp-ink);
+  background: var(--bp-yellow);
+  border: 2.5px solid var(--bp-ink);
+  border-radius: 8px;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.5);
+  animation: bpWobble 0.9s ease-in-out infinite;
+}
+.bp-genchip[hidden] { display: none; }
+.bp-genchip.bad { color: #fff; background: var(--bp-red); animation: none; }
+@keyframes bpWobble {
+  0%, 100% { rotate: -2deg; }
+  50% { rotate: 2deg; }
+}
+.bp-star {
+  display: inline-block;
+  font-size: 0.85rem;
+  animation: bpPulse 1.1s ease-in-out infinite;
+}
+
+/* Elapsed + usual duration for this turn, filled in by wait.js. Set apart from the Bangers
+   label with a hairline and a mono face so the number is legible at a glance. */
+.bp-gen-eta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+  padding-left: 0.45rem;
+  border-left: 1.5px solid rgba(11, 10, 20, 0.35);
+  opacity: 0.85;
+}
+.bp-gen-eta:empty { display: none; }
+@keyframes bpPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+/* ---------- 11. dock play button (in the impersonation menu) ---------- */
+.pov-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  justify-self: start;
+  padding: 0.32rem 0.75rem;
+  font-family: "Bangers", Impact, sans-serif;
+  font-size: 0.82rem;
+  letter-spacing: 1.2px;
+  line-height: 1.2;
+  color: var(--bp-ink, #0b0a14);
+  background: var(--bp-yellow, #ffd400);
+  border: 2px solid var(--bp-ink, #0b0a14);
+  border-radius: 8px 8px 8px 2px;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  rotate: -1.5deg;
+}
+.pov-play:hover { translate: -1px -1px; box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.5); }
+
+/* ---------- 12. wider screens ---------- */
+@media (min-width: 720px) {
+  .bp-card[data-type="speech"] { --card-size: 132px; }
+  .bp-card[data-type="shout"] { --card-size: 168px; }
+  .bp-card[data-type="whisper"] { --card-size: 210px; left: -70px; }
+  .bp-statement[data-type="speech"] { padding: 0 14%; }
+  .bp-statement[data-type="speech"] .bp-line { max-width: 72%; }
+  .bp-statement[data-type="action"] { bottom: auto; }
+  .bp-foot { padding: 14px 18px; }
+}
+
+/* ---------- 13. reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .bp-wash { transition-duration: 0.15s; }
+  .bp-red { transition-duration: 0.15s; }
+  .bp-card,
+  .bp-card * { transition-duration: 0.15s !important; }
+  .bp-camera.shake { animation: none !important; }
+  .bp-statement { animation: bpFadeIn 0.15s ease both !important; }
+  .bp-statement.out { animation: bpFadeOut 0.15s ease both !important; }
+  .bp-letter { animation: bpFadeIn 0.15s ease both !important; animation-delay: 0ms !important; }
+  .bp-card[data-enter] { animation: bpFadeIn 0.15s ease both !important; }
+  .bp-card-motion { animation: none !important; }
+  .bp-cue { animation: none !important; }
+  .tf-l, .tf-bang, .bp-loud { animation: none !important; }
+  .bp-statement[data-cue-motion] .bp-line { animation: none !important; }
+  .bp-card-aura { animation: none !important; opacity: 0.4; }
+  .bp-fxitem { animation: bpFxFade 1.6s ease both !important; }
+  .bp-genchip,
+  .bp-star { animation: none !important; }
+  .bp-statement[data-type="thought"] .bp-line,
+  .bp-statement[data-type="whisper"] .bp-line { animation: none !important; }
+  @keyframes bpFadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes bpFadeOut { from { opacity: 1; } to { opacity: 0; } }
+  @keyframes bpFxFade {
+    0% { opacity: 0; }
+    15% { opacity: 1; }
+    80% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+}
+
+/* ---------- 14. statement text wraps around the presence card ---------- */
+
+/* Each card stages itself into a corner by beat type (see §4), and the statement text is laid
+   out around that corner instead of under it. The gutter comes from the same size the card
+   itself uses, so the text column follows the card at every viewport, and it is only reserved
+   when a card is actually on screen (`no-card` is set for narration beats). */
+.bp { --card-gutter: 0px; }
+.bp[data-type="speech"]:not(.no-card) { --card-gutter: clamp(104px, 30vw, 124px); }
+.bp[data-type="shout"]:not(.no-card) { --card-gutter: clamp(132px, 38vw, 154px); }
+.bp[data-type="whisper"]:not(.no-card) { --card-gutter: clamp(160px, 46vw, 194px); }
+.bp[data-type="thought"]:not(.no-card) { --card-gutter: clamp(98px, 28vw, 116px); }
+.bp[data-type="action"]:not(.no-card) { --card-gutter: clamp(84px, 24vw, 98px); }
+@media (min-width: 720px) {
+  .bp[data-type="speech"]:not(.no-card) { --card-gutter: 132px; }
+  .bp[data-type="shout"]:not(.no-card) { --card-gutter: 168px; }
+  .bp[data-type="whisper"]:not(.no-card) { --card-gutter: 210px; }
+  .bp[data-type="thought"]:not(.no-card) { --card-gutter: 116px; }
+  .bp[data-type="action"]:not(.no-card) { --card-gutter: 98px; }
+}
+
+/* Card in the top-right (speech, thought): the text column stops short of it rather than
+   running underneath. `min` keeps the original column width on wide screens. */
+.bp-statement[data-type="speech"] .bp-line,
+.bp-statement[data-type="thought"] .bp-line {
+  max-width: min(78%, calc(100% - var(--card-gutter) - 2rem));
+}
+@media (min-width: 720px) {
+  .bp-statement[data-type="speech"] .bp-line {
+    max-width: min(72%, calc(100% - var(--card-gutter) - 3rem));
+  }
+}
+
+/* Card in the bottom-left (whisper): the italic aside is right-aligned, so its width is capped
+   to keep its left edge clear of the card. */
+.bp-statement[data-type="whisper"] {
+  max-width: min(70%, calc(100% - var(--card-gutter) - 8px));
+}
+
+/* Card in the bottom-right (action): the full-width caption strip keeps a right gutter so its
+   lines wrap to the left of the card instead of running beneath it. */
+.bp-statement[data-type="action"]:not(.is-mid) .bp-line {
+  box-sizing: border-box;
+  padding-right: calc(var(--card-gutter) + 8%);
+}
+
+/* Narrator action with nobody on it — the MEANWHILE caption — is centred vertically instead of
+   pinned to the foot, so a description with no speaker in it reads as its own card. */
+.bp-statement[data-type="action"].is-mid {
+  top: 50%;
+  bottom: auto;
+  translate: 0 -50%;
+  justify-content: center;
+}
+.bp.has-end .bp-statement[data-type="action"].is-mid { bottom: auto; }
+
+
+/* ---------- arcade in the stage ---------- */
+.bp-arcade {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  z-index: 30;
+  width: min(21rem, 86vw);
+  padding: 0.6rem;
+  background: rgba(13, 9, 24, 0.96);
+  box-shadow: 0 14px 46px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line-strong);
+}
+.bp-arcade .wg-head { margin-bottom: 0.4rem; }

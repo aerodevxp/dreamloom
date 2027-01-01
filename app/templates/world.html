@@ -1,185 +1,148 @@
 {% extends "base.html" %}
 {% block title %}{{ world.name }}{% endblock %}
+{% block bodyclass %}tva wm{% endblock %}
 {% block body %}
 <link rel="stylesheet" href="/static/entities.css">
+<link rel="stylesheet" href="/static/desk.css">
+<div class="tva desk">
 {% if failure %}
-  <section class="card">
-    <h2>Cleanup after import failed</h2>
-    <p class="error">{{ failure }}</p>
-    <p class="muted tiny">Your entries were written and committed before the cleanup started, so nothing was lost. Duplicates and empty rows are still listed on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
-  </section>
+<section class="desk-newarc desk-alert">
+  <p class="error">Cleanup after import failed: {{ failure }}</p>
+  <p class="muted tiny">Your entries were written and committed before the cleanup started, so nothing was lost. Duplicates and empty rows are still listed in <a href="/worlds/{{ world.id }}/entries">the entry manager</a>.</p>
+</section>
 {% elif merged or dropped %}
-  <section class="card">
-    <h2>Cleanup after import</h2>
-    <p class="ok">
-      {% if merged %}Merged {{ merged }} duplicate group{{ '' if merged == 1 else 's' }}.{% endif %}
-      {% if dropped %} Dropped {{ dropped }} empty entr{{ 'y' if dropped == 1 else 'ies' }} from this import.{% endif %}
-    </p>
-    <p class="muted tiny">Only the rows this import wrote are in its reach. Everything else waits for you on <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>.</p>
-  </section>
+<section class="desk-newarc desk-alert">
+  <p class="ok">
+    {% if merged %}Merged {{ merged }} duplicate group{{ '' if merged == 1 else 's' }}.{% endif %}
+    {% if dropped %} Dropped {{ dropped }} empty entr{{ 'y' if dropped == 1 else 'ies' }} from this import.{% endif %}
+  </p>
+  <p class="muted tiny">Only the rows this import wrote are in its reach. Everything else waits for you in <a href="/worlds/{{ world.id }}/entries">the entry manager</a>.</p>
+</section>
 {% endif %}
 
-<section class="card">
-  <h1>{{ world.name }}</h1>
-  {% set label = world.name %}
-  {% set thumb = world.thumb %}
-  {% set thumb_prompt = world.thumb_prompt %}
-  {% include "_thumb.html" %}
-  <p class="muted">Timelines are the arcs. Each holds scenes, and a scene is a chat that can run as long as you like.</p>
-  <hr class="rule">
-  <form method="post" action="/worlds/{{ world.id }}/timelines" class="inline">
-    <input name="title" placeholder="Timeline title" required>
-    <button>New timeline</button>
-  </form>
-  <p><a href="/worlds/{{ world.id }}/timelines">All timelines, side by side</a></p>
-  <p class="muted tiny">
-    {% if broken %}<strong>{{ broken }} timeline{{ '' if broken == 1 else 's' }} below still read as a broken repr.</strong> {% endif %}
-    <a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a> renames them and collapses empty duplicates.
-  </p>
-  <ul class="list">
+<header class="desk-head">
+  <div class="desk-seal" aria-hidden="true">
+    <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+      <polygon points="32,3 57,18 57,46 32,61 7,46 7,18"/>
+      <circle cx="32" cy="32" r="12"/>
+      <path d="M32 20v6M32 38v6M20 32h6M38 32h6"/>
+    </svg>
+  </div>
+  <div class="desk-title">
+    <p class="desk-crumbs"><a href="/">← All worlds</a> · WORLD // {{ '%04d'|format(world.id) }}</p>
+    <h1>{{ world.name }}</h1>
+    {% if world.description %}
+      <p class="desk-sub">{{ world.description }}</p>
+    {% elif world.tone %}
+      <p class="desk-sub">{{ world.tone }}</p>
+    {% endif %}
+  </div>
+  <div class="desk-badge">
+    {% if world.thumb %}<img class="desk-thumb" src="/thumbs/{{ world.thumb }}" alt="" loading="lazy" decoding="async">{% endif %}
+    <span class="desk-stamp">TEMPORAL ARCHIVE</span>
+    <span class="desk-count">{{ timelines|length }} ARC{{ '' if timelines|length == 1 else 'S' }} // {{ entities|length }} ENTRIES</span>
+  </div>
+</header>
+
+{% if broken %}
+<p class="muted tiny"><strong>{{ broken }} timeline{{ '' if broken == 1 else 's' }} still read as a broken repr.</strong> <a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a> renames them and collapses empty duplicates.</p>
+{% endif %}
+{% if thumb_error or thumb_job %}
+<p class="muted tiny">
+  {% if thumb_error %}Thumbnail: {{ thumb_error }}{% endif %}
+  {% if thumb_job %}Thumbnail job #{{ thumb_job }} is done — the feed shows it.{% endif %}
+</p>
+{% endif %}
+
+{# The interactive rail: the server hands over the same geometry the SVG rail has always
+   used (window.TVA_GRAPH) plus per-scene case text (window.TVA_ARC); desk.js draws the
+   SVG, paints selection and fills the case file. Admin surfaces fold below. #}
+<div class="desk-main">
+  <section class="desk-canvas" aria-label="Timeline rail">
+    <div class="desk-canvas-head">
+      <h2 class="desk-panel-title">TIMELINE RAIL</h2>
+      <div class="desk-chips desk-zoom" id="desk-zoom" role="group" aria-label="Zoom the rail: bundle events by day, week, month or year"></div>
+      <div class="desk-chips" id="desk-filters" role="group" aria-label="Filter scenes by status"></div>
+    </div>
+    <div class="desk-rail" id="desk-rail" tabindex="0" aria-label="Timeline rail map"></div>
+    {% if not timelines %}
+      <p class="desk-empty">NO TIMELINES ON RECORD — START AN ARC BELOW</p>
+    {% endif %}
+    <p class="desk-note">Each line is an arc; forks peel off at the event they branched from. Every event is dated under its hexagon — pick one to open its detail sheet, ← → steps along the rail, Esc closes. Zoom the rail out (DAY / WEEK / MONTH / YEAR, or <kbd>-</kbd> <kbd>+</kbd>, or Ctrl + wheel) to bundle events that fall together into a single counted node. World entries sit as small diamonds under each arc.</p>
+  </section>
+
+  <aside class="desk-case" id="desk-case" aria-live="polite">
+    <p class="desk-empty">SELECT A SCENE OR ARC ON THE RAIL</p>
+  </aside>
+</div>
+
+<form method="post" action="/worlds/{{ world.id }}/timelines" class="desk-newarc">
+  <span class="desk-newarc-label">NEW ARC</span>
+  <input name="title" placeholder="Timeline title (blank = named for you)" aria-label="New timeline title">
+  <button>Start an arc</button>
+</form>
+
+{% set back_url = '/worlds/' ~ world.id %}
+{% if timelines %}
+<details class="desk-fold">
+  <summary>ARC REGISTER // SCENE LOG & CONTROLS</summary>
+  <div class="tva-arcs">
   {% for t in timelines %}
-    <li>
-      <a href="/worlds/{{ world.id }}/timelines/{{ t.id }}">{{ t.title }}</a>
-      <span class="muted">{{ t.scene_count }} scene{{ '' if t.scene_count == 1 else 's' }} · {{ t.turn_count }} message{{ '' if t.turn_count == 1 else 's' }}{% if t.parent_id %} · branch{% endif %}</span>
-      <details class="rename">
-        <summary title="Rename this timeline">rename</summary>
-        <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/title">
-          <input type="hidden" name="back" value="/worlds/{{ world.id }}">
-          <input name="title" value="{{ t.title }}" required autocomplete="off" aria-label="New timeline title">
-          <button class="ghost">Save</button>
-        </form>
-      </details>
-      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ t.id }}/delete"
-            onsubmit="return confirm('Delete this timeline, its scenes and their transcripts?')">
-        <button class="link">delete</button>
-      </form>
-    </li>
+    {% include "_tva_arc.html" %}
   {% endfor %}
-  </ul>
-</section>
+  </div>
+  <p class="tva-links"><a href="/worlds/{{ world.id }}/timelines">Timeline monitor (standalone) ↗</a> · <a href="/worlds/{{ world.id }}/timelines/repair">Fix titles</a></p>
+</details>
+{% endif %}
 
 {% if draft %}
-<section class="card">
-  <h2>Uncommitted import preview</h2>
+<details class="desk-fold" open>
+  <summary>UNCOMMITTED IMPORT PREVIEW</summary>
   <p class="muted tiny">Job #{{ draft.id }} finished extracting and is waiting to be committed or thrown away. Nothing in it has touched the world yet, and it is kept for a fortnight.</p>
   <p><a class="button" href="/worlds/{{ world.id }}/import/draft/{{ draft.id }}">Open the preview</a> <a class="button ghost" href="/worlds/{{ world.id }}/import">Import source</a></p>
-</section>
+</details>
 {% endif %}
 
-<section class="card">
-  <h2>Family tree</h2>
-  <p class="muted tiny">Define parent-child relationships between entities. The model sees them as canon on every turn, so it never gets confused about who is related to whom. A timeline can add its own or override these.</p>
-  <p><a class="button" href="/worlds/{{ world.id }}/relations">Family tree{% if relation_count %} ({{ relation_count }}){% endif %}</a></p>
-</section>
+<details class="desk-fold"{% if not journal_total %} open{% endif %}>
+  <summary>WRITER // JOURNALS{% if journal_total %} // {{ journal_total }}{% endif %}</summary>
+  <p class="muted tiny">A novel-style desk for the characters' own documents: write a journal entry, a letter, a dream and let the AI continue from where the page stops, in that character's first-person voice.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/writer">Open the Writer →</a></p>
+</details>
 
-<section class="card">
-  <h2>Add entity</h2>
-  <p class="muted tiny">Each kind gets its own editor. <strong>npc</strong> is the cast — the only kind offered in the scene picker — and it is the one with a <code>look</code>, which is what thumbnails read.</p>
+<details class="desk-fold"{% if not build_total %} open{% endif %}>
+  <summary>WORLD BUILDER{% if build_total %} // {{ build_total }} MSG{% endif %}</summary>
+  <p class="muted tiny">A conversation that edits the bible with full tools: search, read, create, edit, delete and link entries and relationships. It asks a short question when a detail is genuinely ambiguous, then writes the answer in as canon.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/build">Open the builder →</a></p>
+</details>
+
+<details class="desk-fold" open>
+  <summary>CHARACTERS</summary>
+  <p class="muted tiny">The whole cast in one room: quick-edit each character's look, personality, voice and wants right on the card (it saves as you type), change importance or keyword-only sending, and upload or generate a face — without opening the full editor.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/characters">Open Characters →</a></p>
+</details>
+
+{# Not the entity list: the entry manager owns that. This is the door, plus per-kind create. #}
+{% set kind_counts = {} %}
+{% for e in entities %}{% set _ = kind_counts.update({e.kind: (kind_counts.get(e.kind, 0) + 1)}) %}{% endfor %}
+<details class="desk-fold">
+  <summary>ENTRIES // {{ entities|length }}</summary>
+  <p class="muted tiny">The entry manager has the full browser: search, filters by kind, importance, trigger and timeline, field health, duplicates and bulk actions.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/entries">Open the entry manager →</a></p>
   <div class="kind-picks">
     {% for k in kinds %}
-      <a class="button ghost" href="/worlds/{{ world.id }}/entities/new?kind={{ k }}">{{ k }}</a>
+      <a class="button ghost" href="/worlds/{{ world.id }}/entities/new?kind={{ k }}">{{ k }}{% if kind_counts.get(k) %} ({{ kind_counts.get(k) }}){% endif %}</a>
     {% endfor %}
   </div>
-</section>
+</details>
 
-{% set icons = {'npc': '🎭', 'location': '📍', 'faction': '⚔', 'item': '🗝', 'lore': '📖', 'rule': '⚖'} %}
-{% set labels = {'npc': 'Cast', 'location': 'Locations', 'faction': 'Factions', 'item': 'Items', 'lore': 'Lore', 'rule': 'Rules'} %}
-{% set order = ['npc', 'location', 'faction', 'item', 'lore', 'rule'] %}
+<details class="desk-fold">
+  <summary>FAMILY TREE{% if relation_count %} // {{ relation_count }}{% endif %}</summary>
+  <p class="muted tiny">Define parent-child relationships between entities. The model sees them as canon on every turn, so it never gets confused about who is related to whom. A timeline can add its own or override these.</p>
+  <p><a class="button" href="/worlds/{{ world.id }}/relations">Family tree{% if relation_count %} ({{ relation_count }}){% endif %}</a></p>
+</details>
 
-<section class="card" id="entities">
-  <div class="entity-head">
-    <h2>Entities <span class="count-pill" id="ent-total">{{ entities|length }}</span></h2>
-    <p class="muted tiny">
-      Only two things remove an entry: its own delete button, and a tick on
-      <a href="/worlds/{{ world.id }}/crunch">crunch entries</a>. A refresh never does. The badge
-      is the entry's importance — <code>always</code> is pinned into every turn, <code>low</code>
-      is the first to fall off when the world outgrows the context budget.
-    </p>
-  </div>
-
-  {% if entities %}
-  <div class="entity-tools">
-    <label class="entity-search-wrap">
-      <span class="ico" aria-hidden="true">⌕</span>
-      <input type="search" id="ent-search" class="entity-search"
-             placeholder="Search names, keywords, kinds…" autocomplete="off"
-             spellcheck="false" aria-controls="entity-groups" aria-label="Search entries">
-    </label>
-    <button type="button" class="ghost" id="ent-clear" hidden>Clear</button>
-    <span class="muted tiny" id="ent-found" aria-live="polite"></span>
-  </div>
-
-  <div class="kind-filter" role="group" aria-label="Filter by kind">
-    <button type="button" class="pill on" data-kind="" aria-pressed="true">All <span>{{ entities|length }}</span></button>
-    {% for k in order %}
-      {% set found = entities|selectattr('kind', 'equalto', k)|list %}
-      {% if found %}
-        <button type="button" class="pill" data-kind="{{ k }}" aria-pressed="false"><span class="kind-mark kind-{{ k }}" aria-hidden="true">{{ icons[k] }}</span>{{ labels[k] }} <span>{{ found|length }}</span></button>
-      {% endif %}
-    {% endfor %}
-    <p class="muted tiny kbd-hint"><kbd>/</kbd> search · <kbd>Esc</kbd> clear</p>
-  </div>
-
-  <div class="entity-groups" id="entity-groups">
-  {% for k in order %}
-    {% set group = entities|selectattr('kind', 'equalto', k)|list|sort(attribute='name') %}
-    {% if group %}
-      <section class="entity-group" data-group="{{ k }}">
-        <h3 class="entity-group-head">
-          <span class="kind-mark kind-{{ k }}" aria-hidden="true">{{ icons[k] }}</span>
-          {{ labels[k] }}
-          <span class="group-count">{{ group|length }}</span>
-          <a class="group-add" href="/worlds/{{ world.id }}/entities/new?kind={{ k }}"
-             title="Add a {{ k }}" aria-label="Add a {{ k }}">＋</a>
-        </h3>
-        <div class="entity-list">
-        {% for e in group %}
-          {% set look = e.get('look') or '' %}
-          {% set body = e.get('content') or '' %}
-          <article class="entity-card"
-                   data-kind="{{ e.kind }}"
-                   data-search="{{ (e.name ~ ' ' ~ e.keywords ~ ' ' ~ e.kind ~ ' ' ~ look ~ ' ' ~ body ~ ' ' ~ (e.importance or ''))|lower|e }}">
-            {% if e.kind == 'npc' %}
-              <span class="swatch" style="--who: {{ e.color or colors.get(e.name|lower) or 'var(--accent)' }}"></span>
-            {% endif %}
-            <div class="entity-main">
-              <p class="entity-name">
-                <a href="/worlds/{{ world.id }}/entities/{{ e.id }}" data-name="{{ e.name|e }}">{{ e.name }}</a>
-                {% if e.importance and e.importance != 'normal' %}
-                  <span class="badge badge-{{ e.importance }}">{{ e.importance }}</span>
-                {% endif %}
-              </p>
-              {% if e.keywords %}
-                <p class="entity-keys">
-                  {% for kw in e.keywords.split(',') if kw.strip() %}<span class="key">{{ kw.strip() }}</span>{% endfor %}
-                </p>
-              {% endif %}
-              {% set snippet = look or body %}
-              {% if snippet %}<p class="entity-snippet">{{ snippet|truncate(120) }}</p>{% endif %}
-            </div>
-            <div class="entity-actions">
-              <a class="edit-link" href="/worlds/{{ world.id }}/entities/{{ e.id }}">edit</a>
-              <form method="post" action="/worlds/{{ world.id }}/entities/{{ e.id }}/delete"
-                    onsubmit='return confirm({{ ("Delete " ~ e.name ~ "?")|tojson }})'>
-                <button class="link">delete</button>
-              </form>
-            </div>
-          </article>
-        {% endfor %}
-        </div>
-      </section>
-    {% endif %}
-  {% endfor %}
-  </div>
-
-  <p class="muted entity-empty" id="ent-empty" hidden>Nothing here matches that search.</p>
-  {% else %}
-    <p class="muted entity-empty">No entities yet. Pick a kind above to add the first one.</p>
-  {% endif %}
-</section>
-
-<section class="card" id="prompt">
-  <h2>Prompt</h2>
+<details class="desk-fold" id="prompt">
+  <summary>PROMPT // ASSEMBLY &amp; EXTRAS</summary>
   <p class="muted tiny">
     {% if preset %}
       Using <strong>{{ preset.name }}</strong>
@@ -205,6 +168,7 @@
   {% for x in extras %}
     <li>
       <strong>{{ x.title }}</strong>
+      <span class="muted tiny">{{ x.type }}</span>
       <span class="muted small-cell">{{ x.content|truncate(90) }}</span>
       <form method="post" action="/worlds/{{ world.id }}/extras/{{ x.id }}/delete">
         <input type="hidden" name="back" value="/worlds/{{ world.id }}#prompt">
@@ -217,15 +181,23 @@
     <input name="title" placeholder="Title" required>
     <textarea name="content" rows="2" placeholder="Text, with the same {{ '{{tokens}}' }} as a section"></textarea>
     <button class="ghost">Append</button>
+    <select name="type" aria-label="Entry type">
+      {% for t in entry_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+    </select>
   </form>
   <p><a href="/worlds/{{ world.id }}/prompt">Prompt assembly</a> · <a href="/presets">edit presets</a> · <a href="/worlds/{{ world.id }}/crunch">crunch entries</a></p>
-</section>
+</details>
 
-<section class="card">
-  <h2>World info</h2>
+<details class="desk-fold" id="worldfile">
+  <summary>WORLD FILE // SETTINGS, FEED, DELETE</summary>
+  {% set label = world.name %}
+  {% set thumb = world.thumb %}
+  {% set thumb_prompt = world.thumb_prompt %}
+  {% include "_thumb.html" %}
   <form method="post" action="/worlds/{{ world.id }}" class="grid" data-autosave>
     <label>Name<input name="name" value="{{ world.name }}"></label>
-    <label>Description<textarea name="description" rows="3">{{ world.description }}</textarea></label>
+    <label>General description<textarea name="description" rows="4" placeholder="The shared backdrop every scene starts from — always sent to the AI">{{ world.description }}</textarea></label>
+    <p class="muted tiny">Always carried into every turn, whatever the prompt preset says, so the AI never loses the world's own premise. A timeline can override it with its own description.</p>
     <label>Tone<input name="tone" value="{{ world.tone }}"></label>
     <label>Rules<textarea name="rules" rows="3">{{ world.rules }}</textarea></label>
     <button>Save world</button>
@@ -251,8 +223,16 @@
       <button class="danger">Delete world permanently</button>
     </form>
   </details>
-</section>
+</details>
 
+</div>
+<script>
+/* Geometry and case text for desk.js — the same server shapes the SVG rail and the arc
+   register use, handed over once so the client never has to reconstruct them. */
+window.TVA_GRAPH = {{ graph|tojson }};
+window.TVA_ARC = {{ arc_json|tojson }};
+window.WORLD_ID = {{ world.id }};
+</script>
+<script src="/static/desk.js" defer></script>
 <script src="/static/guard.js" defer></script>
-{% if entities %}<script src="/static/entities.js" defer></script>{% endif %}
 {% endblock %}

@@ -52,14 +52,21 @@
 <link rel="stylesheet" href="https://fonts.bunny.net/css?family=atkinson-hyperlegible:400,400i,700,700i|lexend:400,500,600&display=swap">
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="{% block bodyclass %}{% endblock %}">
+<body class="{% block bodyclass %}{% endblock %}"{% if world is defined and world and world.id is defined %} data-world="{{ world.id }}"{% endif %}>
 <nav>
-  <a href="/" class="brand">Dreamloom <span class="brand-version">{{ APP_VERSION }}</span></a>
+  <div class="navleft">
+    {# One Back control on every page: history.back() when you arrived from inside
+       Dreamloom, the page's own parent breadcrumb when you did not. See back.js. #}
+    <a href="/" class="nav-back" id="nav-back" title="Back to where you were" aria-label="Back">←</a>
+    <a href="/" class="brand">Dreamloom <span class="brand-version">{{ APP_VERSION }}</span></a>
+  </div>
   <div class="navlinks">
     <a href="/worlds/import" class="navlink-import">Import</a>
+    <a href="/quick-play" class="navlink-plain" title="Start a blank scene on the arc you were last writing">▶ Quick play</a>
     <a href="/presets" class="navlink-plain" title="Prompt presets">Prompts</a>
     <a href="/settings" class="navlink-gear" title="Settings" aria-label="Settings"
        {% if request.url.path == '/settings' %}aria-current="page"{% endif %}>⚙</a>
+    {% if account %}<span class="nav-user" title="Signed in as {{ account.name }}">{{ account.display or account.name }}</span>{% endif %}
     <form method="post" action="/logout"><button class="link">Log out</button></form>
   </div>
 </nav>
@@ -68,6 +75,12 @@
 </main>
 <footer>build {{ build }}</footer>
 <script src="/static/autosave.js" defer></script>
-<script src="{{ url_for('static', path='toast.js') }}" defer></script>
+<script src="/static/wait.js" defer></script>
+<script>window.WAIT_GAME = {{ 'true' if wait_game() else 'false' }};</script>
+<script>window.WAIT_QUIZ = {{ 'true' if wait_quiz() else 'false' }};</script>
+<script src="/static/minigame.js" defer></script>
+<script src="/static/fade.js" defer></script>
+<script src="/static/toast.js" defer></script>
+<script src="/static/back.js" defer></script>
 </body>
 </html>

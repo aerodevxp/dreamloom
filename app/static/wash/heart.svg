@@ -1,0 +1,1 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'><defs><filter id='f' x='-25%' y='-25%' width='150%' height='150%'><feGaussianBlur stdDeviation='3.5'/></filter></defs><g filter='url(#f)' fill='#fff'><path d='M60 100 C 28 76, 14 54, 14 38 C 14 23, 27 16, 38 16 C 48 16, 55 23, 60 32 C 65 23, 72 16, 82 16 C 93 16, 106 23, 106 38 C 106 54, 92 76, 60 100 Z'/></g></svg>

@@ -1,0 +1,325 @@
+{% extends "base.html" %}
+{% block title %}X · {{ timeline.title }}{% endblock %}
+{% block bodyclass %}social{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/social.css">
+{% macro av(p, cls='') %}
+  {% if p.avatar %}<img class="soc-av {{ cls }}" src="/thumbs/{{ p.avatar }}" alt="" loading="lazy">
+  {% else %}<span class="soc-av-ph {{ cls }}">{{ (p.display or p.handle or '?')[:1]|upper }}</span>{% endif %}
+{% endmacro %}
+<div class="soc-appbar">
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">← {{ timeline.title }}</a>
+  <span class="soc-sep">/</span>
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social">Social</a>
+  <div class="soc-tabs">
+    {% for p in platforms %}
+      <a class="soc-tab{% if p == platform %} on{% endif %}" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/{{ p }}">{{ labels[p] }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+{% if failed %}<div class="soc-banner"><div class="soc-panel"><p class="error">{{ failed }}</p></div></div>{% endif %}
+{% if error %}<div class="soc-banner"><div class="soc-panel"><p class="error">{{ error }}</p></div></div>{% endif %}
+{% if pending %}<div class="soc-banner"><div class="soc-panel"><p class="ok" id="soc-stage">{{ pending.stage or 'Generating…' }}</p></div></div>{% endif %}
+
+<div class="sx-x">
+<div class="sx-shell">
+
+  <aside class="sx-side">
+    <div class="sx-logo">𝕏</div>
+    <a class="sx-nav-item{% if view == 'feed' %} on{% endif %}" href="{{ back }}">🏠 Home</a>
+    <a class="sx-nav-item{% if view == 'notes' %} on{% endif %}" href="{{ back }}?tab=notes">🔔 Notifications{% if unread_notes %}<span class="sx-badge">{{ unread_notes }}</span>{% endif %}</a>
+    <a class="sx-nav-item{% if view == 'dm' %} on{% endif %}" href="{{ back }}?tab=dm">✉️ Messages{% if unread_dms %}<span class="sx-badge">{{ unread_dms }}</span>{% endif %}</a>
+    {% if me %}
+      <a class="sx-nav-item{% if view == 'profile' and profile and profile.id == me.id %} on{% endif %}" href="{{ back }}?u={{ me.handle }}">👤 Profile</a>
+    {% endif %}
+    {% if profiles %}
+    <details class="sx-composer-details">
+      <summary class="sx-post-btn">Post</summary>
+      <form method="post" action="{{ back }}/post" enctype="multipart/form-data" class="sx-compose">
+        <select name="author" aria-label="Post as">
+          {% for p in profiles %}
+            <option value="{{ p.id }}"{% if me and p.id == me.id %} selected{% endif %}>@{{ p.handle }}{% if p.you %} (you){% endif %}</option>
+          {% endfor %}
+        </select>
+        <textarea name="body" rows="3" placeholder="What's happening?"></textarea>
+        <div class="soc-form-row">
+          <input type="text" name="when" value="{{ latest_when }}" placeholder="Date">
+          <input type="file" name="file" accept="image/*,video/*">
+        </div>
+        <button>Post</button>
+      </form>
+    </details>
+    {% endif %}
+    <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/generate" class="sx-compose">
+      <input type="hidden" name="platform" value="x">
+      <input type="hidden" name="back" value="{{ back }}">
+      <input type="hidden" name="count" value="6">
+      <input type="text" name="brief" placeholder="Generate 6 posts — optional brief">
+      <button{% if pending %} disabled{% endif %} style="justify-self:stretch">Generate with AI</button>
+    </form>
+  </aside>
+
+  <section class="sx-center">
+  {% if view == 'post' and post %}
+    <div class="sx-center-head">Post<small>@{{ post.handle }}</small></div>
+    <article class="sx-tweet">
+      {{ av(post) }}
+      <div>
+        <div class="sx-tweet-head">
+          <strong>{{ post.display }}</strong>{% if post.verified %} <span class="soc-verify">✓</span>{% endif %}
+          <span class="soc-handle">@{{ post.handle }}</span>
+          {% if post.when_at %}<span class="sx-when">· {{ post.when_at }}</span>{% endif %}
+        </div>
+        {% if post.body %}<p class="sx-tweet-body">{{ post.body }}</p>{% endif %}
+        {% if post.media %}
+          <div class="sx-tweet-media">
+            {% if post.media_kind == 'video' %}<video class="soc-media" controls preload="metadata" src="/thumbs/{{ post.media }}"></video>
+            {% else %}<img class="soc-media" src="/thumbs/{{ post.media }}" alt="">{% endif %}
+          </div>
+        {% endif %}
+        <div class="sx-actions">
+          <span>💬 {{ post.reply_count or 0 }}</span>
+          <span>🔁 {{ post.reposts_short }}</span>
+          <button type="button" class="sx-like{% if post.liked %} on{% endif %}" data-like-url="{{ back }}/post/{{ post.id }}/like" data-count="{{ post.likes }}">♥ <span>{{ post.likes_short }}</span></button>
+          <span>👁 {{ post.views_short }}</span>
+        </div>
+        <details style="margin-top:0.4rem">
+          <summary class="soc-muted" style="cursor:pointer">Attach media</summary>
+          <form method="post" action="{{ back }}/post/{{ post.id }}/media/upload" enctype="multipart/form-data" class="soc-form-row" style="margin-top:0.3rem">
+            <input type="file" name="file" accept="image/*,video/mp4,video/webm">
+            <button style="border:1px solid #ccc;border-radius:6px;padding:0.25rem 0.6rem;background:#fff;cursor:pointer">Upload</button>
+          </form>
+          {% if can_media %}
+          <form method="post" action="{{ back }}/post/{{ post.id }}/media" style="margin-top:0.3rem">
+            <button style="border:1px solid #ccc;border-radius:6px;padding:0.25rem 0.6rem;background:#fff;cursor:pointer">Generate image with AI</button>
+          </form>
+          {% endif %}
+        </details>
+        {% if post.you %}
+        <form method="post" action="{{ back }}/post/{{ post.id }}/delete" onsubmit="return confirm('Delete this post?')" style="margin-top:0.4rem">
+          <button class="soc-danger">Delete post</button>
+        </form>
+        {% endif %}
+      </div>
+    </article>
+    {% if profiles %}
+    <form method="post" action="{{ back }}/post/{{ post.id }}/reply" class="sx-compose" style="padding:0.7rem 1rem;border-bottom:1px solid #eff3f4">
+      <select name="author" aria-label="Reply as">
+        {% for p in profiles %}<option value="{{ p.id }}"{% if me and p.id == me.id %} selected{% endif %}>@{{ p.handle }}</option>{% endfor %}
+      </select>
+      <textarea name="body" rows="2" placeholder="Post your reply"></textarea>
+      <button>Reply</button>
+    </form>
+    {% endif %}
+    {% for r in post_replies %}
+      <div class="sx-tweet">
+        {{ av(r, 'soc-av-sm') }}
+        <div>
+          <div class="sx-tweet-head">
+            <strong>{{ r.display }}</strong>{% if r.verified %} <span class="soc-verify">✓</span>{% endif %}
+            <span class="soc-handle">@{{ r.handle }}</span>
+            {% if r.when_at %}<span class="sx-when">· {{ r.when_at }}</span>{% endif %}
+          </div>
+          <p class="sx-tweet-body">{{ r.body }}</p>
+          <div class="sx-actions"><span>♥ {{ r.likes }}</span></div>
+        </div>
+      </div>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">No replies yet.</p>
+    {% endfor %}
+
+  {% elif view == 'profile' and profile %}
+    <div class="sx-center-head">@{{ profile.handle }}<small>{{ profile.post_count }} posts</small></div>
+    <div class="sx-profile-head">
+      {{ av(profile, 'soc-av-lg') }}
+      <h1>{{ profile.display }}{% if profile.verified %} <span class="soc-verify">✓</span>{% endif %}</h1>
+      <p class="soc-handle">@{{ profile.handle }}</p>
+      {% if profile.bio %}<p>{{ profile.bio }}</p>{% endif %}
+      <div class="sx-profile-stats">
+        <span><strong>{{ profile.following_short }}</strong> Following</span>
+        <span><strong>{{ profile.followers_short }}</strong> Followers</span>
+      </div>
+      <details style="margin-top:0.5rem">
+        <summary class="soc-muted" style="cursor:pointer">Edit profile</summary>
+        <form method="post" action="{{ back }}/profile/{{ profile.id }}" class="sx-compose">
+          <input type="text" name="display" value="{{ profile.display }}" placeholder="Display name">
+          <input type="text" name="handle" value="{{ profile.handle }}" placeholder="Handle">
+          <textarea name="bio" rows="2" placeholder="Bio">{{ profile.bio }}</textarea>
+          <div class="soc-form-row">
+            <input type="text" name="followers" value="{{ profile.followers }}" placeholder="Followers" style="width:8rem">
+            <input type="text" name="following" value="{{ profile.following }}" placeholder="Following" style="width:8rem">
+            <label class="soc-muted"><input type="checkbox" name="verified" value="1"{% if profile.verified %} checked{% endif %}> Verified</label>
+          </div>
+          <button>Save profile</button>
+        </form>
+      </details>
+      {% if me and profile.id != me.id %}
+      <form method="post" action="{{ back }}/dm" class="sx-compose" style="margin-top:0.4rem">
+        <input type="hidden" name="to" value="{{ profile.id }}">
+        <input type="text" name="body" placeholder="Message @{{ profile.handle }}">
+        <button>Send message</button>
+      </form>
+      {% endif %}
+    </div>
+    {% for p in profile_posts %}
+      <article class="sx-tweet">
+        {{ av(p) }}
+        <div>
+          <div class="sx-tweet-head">
+            <strong>{{ p.display }}</strong>{% if p.verified %} <span class="soc-verify">✓</span>{% endif %}
+            <span class="soc-handle">@{{ p.handle }}</span>
+            {% if p.when_at %}<span class="sx-when">· {{ p.when_at }}</span>{% endif %}
+          </div>
+          {% if p.body %}<p class="sx-tweet-body">{{ p.body }}</p>{% endif %}
+          {% if p.media %}
+            <div class="sx-tweet-media">
+              {% if p.media_kind == 'video' %}<video class="soc-media" controls preload="metadata" src="/thumbs/{{ p.media }}"></video>
+              {% else %}<img class="soc-media" src="/thumbs/{{ p.media }}" alt="">{% endif %}
+            </div>
+          {% endif %}
+          <div class="sx-actions">
+            <a href="{{ back }}?v={{ p.id }}">💬 {{ p.reply_count or 0 }}</a>
+            <span>🔁 {{ p.reposts_short }}</span>
+            <button type="button" class="sx-like{% if p.liked %} on{% endif %}" data-like-url="{{ back }}/post/{{ p.id }}/like" data-count="{{ p.likes }}">♥ <span>{{ p.likes_short }}</span></button>
+          </div>
+        </div>
+      </article>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">No posts yet.</p>
+    {% endfor %}
+
+  {% elif view == 'notes' %}
+    <div class="sx-center-head">Notifications</div>
+    {% for n in notes_list %}
+      <div class="sx-tweet">
+        <span class="soc-av-ph">{{ {'like':'♥','reply':'💬','mention':'@','comment':'💬'}.get(n.kind,'🔔') }}</span>
+        <div>
+          <p class="sx-tweet-body">{{ n.body }}{% if n.when_at %} <span class="soc-handle">· {{ n.when_at }}</span>{% endif %}</p>
+          {% if n.post_id %}<a class="soc-handle" href="{{ back }}?v={{ n.post_id }}">View post →</a>{% endif %}
+        </div>
+      </div>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">No notifications yet. Mentions, replies to your posts and likes land here.</p>
+    {% endfor %}
+
+  {% elif view == 'dm' %}
+    <div class="sx-center-head">Messages</div>
+    {% for c in dm_convs %}
+      <a class="sx-tweet" href="{{ back }}?tab=dm&dm={{ c.other.id }}" style="text-decoration:none;color:inherit">
+        {{ av(c.other) }}
+        <div>
+          <div class="sx-tweet-head"><strong>{{ c.other.display }}</strong> <span class="soc-handle">@{{ c.other.handle }}</span>{% if c.unread %}<span class="sx-badge" style="margin-left:auto">{{ c.unread }}</span>{% endif %}</div>
+          <p class="sx-tweet-body soc-muted">{{ (c.last.body or '')[:90] }}</p>
+        </div>
+      </a>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">No conversations yet. Open a profile and message them.</p>
+    {% endfor %}
+    {% if dm_other %}
+      <div class="sx-center-head" style="border-top:1px solid #eff3f4">Chat with @{{ dm_other.handle }}</div>
+      {% for m in dm_msgs %}
+        <div class="sx-tweet">
+          {{ av(m, 'soc-av-sm') }}
+          <div>
+            <div class="sx-tweet-head"><strong>{{ m.from_display }}</strong> <span class="soc-handle">@{{ m.from_handle }}</span>{% if m.when_at %}<span class="sx-when">· {{ m.when_at }}</span>{% endif %}</div>
+            <p class="sx-tweet-body">{{ m.body }}</p>
+          </div>
+        </div>
+      {% else %}
+        <p class="soc-muted" style="padding:0.8rem 1rem">Nothing here yet — say hello.</p>
+      {% endfor %}
+      <form method="post" action="{{ back }}/dm" class="sx-compose" style="padding:0.7rem 1rem">
+        <input type="hidden" name="to" value="{{ dm_other.id }}">
+        <textarea name="body" rows="2" placeholder="Message @{{ dm_other.handle }}"></textarea>
+        <button>Send</button>
+      </form>
+    {% endif %}
+
+  {% else %}
+    <div class="sx-center-head">Home</div>
+    {% if q %}<div class="sx-center-head" style="background:#fff">Results for “{{ q }}” <a class="soc-handle" href="{{ back }}">clear</a></div>{% endif %}
+    {% for p in feed_posts %}
+      <article class="sx-tweet">
+        {{ av(p) }}
+        <div>
+          <div class="sx-tweet-head">
+            <a href="{{ back }}?u={{ p.handle }}" style="text-decoration:none;color:inherit"><strong>{{ p.display }}</strong></a>{% if p.verified %} <span class="soc-verify">✓</span>{% endif %}
+            <span class="soc-handle">@{{ p.handle }}</span>
+            {% if p.when_at %}<span class="sx-when">· {{ p.when_at }}</span>{% endif %}
+          </div>
+          {% if p.title %}<p class="sx-tweet-body"><strong>{{ p.title }}</strong></p>{% endif %}
+          {% if p.body %}<p class="sx-tweet-body">{{ p.body }}</p>{% endif %}
+          {% if p.media %}
+            <div class="sx-tweet-media">
+              {% if p.media_kind == 'video' %}<video class="soc-media" controls preload="metadata" src="/thumbs/{{ p.media }}"></video>
+              {% else %}<img class="soc-media" src="/thumbs/{{ p.media }}" alt="">{% endif %}
+            </div>
+          {% endif %}
+          <div class="sx-actions">
+            <a href="{{ back }}?v={{ p.id }}">💬 {{ p.reply_count or 0 }}</a>
+            <span>🔁 {{ p.reposts_short }}</span>
+            <button type="button" class="sx-like{% if p.liked %} on{% endif %}" data-like-url="{{ back }}/post/{{ p.id }}/like" data-count="{{ p.likes }}">♥ <span>{{ p.likes_short }}</span></button>
+            <span>👁 {{ p.views_short }}</span>
+          </div>
+          {% if p.replies %}
+          <div class="sx-replies">
+            {% for r in p.replies %}
+              <div class="sx-reply">
+                <span class="soc-muted">@{{ r.handle }}</span>
+                <p class="sx-reply-body"><strong>{{ r.display }}</strong>{{ r.body }}</p>
+              </div>
+            {% endfor %}
+            {% if (p.reply_count or 0) > (p.replies|length) %}<a class="soc-handle" href="{{ back }}?v={{ p.id }}">See all {{ p.reply_count }} replies</a>{% endif %}
+          </div>
+          {% endif %}
+          {% if p.you %}
+          <form method="post" action="{{ back }}/post/{{ p.id }}/delete" onsubmit="return confirm('Delete this post?')" style="margin-top:0.3rem">
+            <button class="soc-danger">Delete</button>
+          </form>
+          {% endif %}
+        </div>
+      </article>
+    {% else %}
+      <p class="soc-muted" style="padding:1rem">No posts yet. Generate a batch or write the first post.</p>
+    {% endfor %}
+  {% endif %}
+  </section>
+
+  <aside class="sx-rail">
+    <form method="get" action="{{ back }}" style="display:flex;gap:0.4rem">
+      <input type="text" name="q" value="{{ q }}" placeholder="Search this timeline" style="flex:1;border:1px solid #cfd9de;border-radius:999px;padding:0.35rem 0.7rem;font:0.85rem inherit">
+    </form>
+    {% if trends %}
+    <div class="sx-box">
+      <h3>Trending in {{ timeline.title }}</h3>
+      {% for t in trends %}
+        <a class="sx-trend" href="{{ back }}?q={{ t.tag|urlencode }}">{{ t.tag }}<span>{{ t.count }} post{{ '' if t.count == 1 else 's' }}</span></a>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="sx-box">
+      <h3>Accounts</h3>
+      {% for p in profiles[:30] %}
+        <a class="sx-trend" href="{{ back }}?u={{ p.handle }}">@{{ p.handle }}{% if p.you %} (you){% endif %}<span>{{ p.display }} · {{ p.followers_short }} followers</span></a>
+      {% endfor %}
+      <details style="margin-top:0.5rem">
+        <summary class="soc-muted" style="cursor:pointer">Add an account</summary>
+        <form method="post" action="{{ back }}/profile" class="sx-compose">
+          <input type="text" name="display" placeholder="Display name" required>
+          <input type="text" name="handle" placeholder="Handle (optional)">
+          <input type="text" name="bio" placeholder="Bio">
+          <button>Add account</button>
+        </form>
+      </details>
+    </div>
+  </aside>
+
+</div>
+</div>
+
+<script>
+window.SOCIAL = { worldId: {{ world.id }}, timelineId: {{ timeline.id }}, jobId: {{ job_id or 0 }}, mediaJob: {{ media_job or 0 }} };
+</script>
+<script src="/static/social.js" defer></script>
+{% endblock %}

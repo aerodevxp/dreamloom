@@ -1,0 +1,194 @@
+/* The world builder — a chat that edits the world bible with full tools.
+
+   Deliberately plain: a single measured column of turns, a composer at the foot, and a small
+   working indicator while a turn's tool calls run. It sits on the TVA amber palette so it
+   belongs beside the timeline desk and the Writer. */
+
+body.bd-page main {
+  max-width: 900px;
+}
+
+.bd { display: grid; gap: 0.9rem; }
+
+/* ---------- header ---------- */
+
+.bd-head { display: grid; gap: 0.3rem; }
+.bd-kicker {
+  margin: 0;
+  font-family: var(--tva-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.18em;
+  color: var(--tva-muted);
+  text-transform: uppercase;
+}
+.bd-head h1 {
+  margin: 0;
+  font-family: var(--tva-mono);
+  font-size: 1.5rem;
+  letter-spacing: 0.1em;
+  color: var(--tva-accent);
+  text-shadow: 0 0 22px var(--tva-glow);
+}
+.bd-sub { margin: 0.15rem 0 0; max-width: 72ch; font-size: 0.78rem; line-height: 1.55; color: var(--tva-text); }
+.bd-counts {
+  margin: 0.2rem 0 0;
+  font-family: var(--tva-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  color: var(--tva-muted);
+  text-transform: uppercase;
+}
+
+.bd-error {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.76rem;
+  color: var(--tva-warn);
+  border: 1px solid var(--tva-warn);
+  background: rgba(255, 90, 60, 0.1);
+}
+
+/* ---------- conversation ---------- */
+
+.bd-chat {
+  border: 1px solid var(--tva-line);
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 176, 58, 0.03) 0 1px, transparent 1px 22px),
+    linear-gradient(180deg, rgba(20, 14, 6, 0.78), rgba(9, 6, 3, 0.9));
+  padding: 0.85rem;
+  min-height: 16rem;
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+
+.bd-msgs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+}
+.bd-msg {
+  display: grid;
+  gap: 0.22rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--tva-line);
+  border-left: 3px solid var(--tva-line-strong);
+  background: rgba(255, 176, 58, 0.035);
+  max-width: 100%;
+}
+.bd-msg.user {
+  border-left-color: var(--tva-accent);
+  background: rgba(255, 176, 58, 0.07);
+  margin-left: auto;
+  max-width: 88%;
+}
+.bd-msg.assistant { margin-right: auto; max-width: 92%; }
+.bd-who {
+  margin: 0;
+  font-family: var(--tva-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.18em;
+  color: var(--tva-muted);
+  text-transform: uppercase;
+}
+.bd-msg.user .bd-who { color: var(--tva-accent); }
+.bd-body {
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: var(--tva-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bd-empty {
+  margin: 0.6rem 0;
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: var(--tva-muted);
+}
+
+.bd-working {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--tva-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  color: var(--tva-accent-2);
+}
+.bd-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--tva-accent-2);
+  box-shadow: 0 0 10px var(--tva-glow);
+  animation: bd-pulse 1.2s ease-in-out infinite;
+}
+@keyframes bd-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.75); }
+}
+
+/* ---------- composer ---------- */
+
+.bd-form {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--tva-line-strong);
+  background: var(--tva-panel);
+}
+.bd-form textarea {
+  font-family: var(--tva-mono);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--tva-text);
+  background: rgba(8, 5, 2, 0.75);
+  border: 1px solid var(--tva-line);
+  border-radius: 3px;
+  padding: 0.5rem 0.6rem;
+  width: 100%;
+  resize: vertical;
+}
+.bd-form textarea:focus {
+  outline: none;
+  border-color: var(--tva-accent);
+  box-shadow: 0 0 0 2px rgba(255, 176, 58, 0.16);
+}
+.bd-form-row { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+.bd-form button {
+  font-family: var(--tva-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  padding: 0.34rem 0.95rem;
+  border-radius: 3px;
+  border: 1px solid var(--tva-accent);
+  background: linear-gradient(180deg, #d99328, #b0741c);
+  color: #160d04;
+  box-shadow: 0 6px 16px rgba(255, 140, 30, 0.16);
+  cursor: pointer;
+  width: auto;
+}
+.bd-form button:hover { box-shadow: 0 8px 20px rgba(255, 140, 30, 0.26); transform: translateY(-1px); }
+.bd-form button:disabled { opacity: 0.45; cursor: default; transform: none; box-shadow: none; }
+.bd-ghost {
+  background: rgba(255, 176, 58, 0.07) !important;
+  color: var(--tva-text) !important;
+  border: 1px solid var(--tva-line) !important;
+  box-shadow: none !important;
+}
+.bd-ghost:hover { border-color: var(--tva-line-strong) !important; transform: none !important; }
+
+@media (max-width: 620px) {
+  .bd-msg.user { max-width: 100%; }
+  .bd-msg.assistant { max-width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bd-dot { animation: none; }
+  .bd-form button:hover { transform: none; }
+}

@@ -1,0 +1,41 @@
+{# Rail-map of a world's arcs: one horizontal line per timeline, forks peel off the parent
+   at the scene they were branched from. Geometry is computed by timeline_graph() in main.py. #}
+{% if graph and graph.lanes %}
+<div class="tvg-wrap" role="region" aria-label="Timeline rail map" tabindex="0">
+  <svg class="tvg" viewBox="0 0 {{ graph.width }} {{ graph.height }}" width="{{ graph.width }}" height="{{ graph.height }}" role="img" aria-label="Timelines and their branches">
+    {% for l in graph.lanes %}
+    <g class="tvg-lane{% if l.is_root %} tvg-root{% endif %}{% if l.depth %} tvg-depth-{{ l.depth }}{% endif %}" style="--line: {{ l.color }};">
+      <a class="tvg-line-link" href="/worlds/{{ world.id }}/timelines/{{ l.id }}" aria-label="{{ l.title }}">
+        <path class="tvg-hit" d="{{ l.path }}"/>
+        <path class="tvg-line" d="{{ l.path }}"/>
+      </a>
+      <a class="tvg-title-link" href="/worlds/{{ world.id }}/timelines/{{ l.id }}">
+        <text class="tvg-title" x="{{ l.title_x }}" y="{{ l.title_y }}">{{ l.title_short }}</text>
+        <text class="tvg-meta" x="{{ l.title_x }}" y="{{ l.meta_y }}">{{ l.meta }}</text>
+      </a>
+      {% for s in l.scenes %}
+      <a class="tvg-node{% if s.live %} tvg-live{% endif %}" href="/worlds/{{ world.id }}/timelines/{{ l.id }}/scenes/{{ s.id }}">
+        <title>{{ s.title }}{% if s.when %} — {{ s.when }}{% endif %} ({{ s.turns }} msg)</title>
+        <circle cx="{{ s.x }}" cy="{{ s.y }}" r="{{ 7 if s.live else 5.5 }}"/>
+        <text class="tvg-idx" x="{{ s.x }}" y="{{ s.y - 14 }}" text-anchor="middle">{{ s.idx }}</text>
+        <text class="tvg-scene" x="{{ s.x }}" y="{{ s.y + 22 }}" text-anchor="middle">{{ s.short }}</text>
+        {% if s.live %}<text class="tvg-live-label" x="{{ s.x }}" y="{{ s.y + 37 }}" text-anchor="middle">LIVE</text>{% endif %}
+      </a>
+      {% endfor %}
+      {% if l.world_overlay %}
+      {# World entries laid under the arc as small diamonds. Per-arc switchable (arc controls) so
+         a big cast does not crowd every lane; hover names it, click opens the entry. #}
+      {% for wn in l.world_nodes %}
+      <a class="tvg-wnode" href="/worlds/{{ world.id }}/entities/{{ wn.id }}">
+        <title>{{ wn.label }}{% if wn.kind %} — {{ wn.kind }}{% endif %}</title>
+        <path class="tvg-wnode-mark" d="M {{ wn.x }} {{ wn.y + 46 }} l 6 6 l -6 6 l -6 -6 z"/>
+      </a>
+      {% endfor %}
+      {% endif %}
+    </g>
+    {% endfor %}
+  </svg>
+</div>
+{% else %}
+<p class="tva-empty">NO TIMELINES ON RECORD.</p>
+{% endif %}

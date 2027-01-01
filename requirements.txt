@@ -6,3 +6,11 @@ jinja2==3.1.5
 python-multipart==0.0.20
 itsdangerous==2.2.0
 httpx==0.28.1
+
+# Click-to-translate reading overlay: local NLLB-200 engine, no LLM and no network at
+# translation time. ctranslate2 runs the int8 model, sentencepiece tokenises, lingua names
+# the source language. The model itself is a ~600 MB download (python -m app.translate --fetch).
+ctranslate2==4.9.5
+sentencepiece==0.2.3
+lingua-language-detector==2.2.0
+numpy==2.6.0

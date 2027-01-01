@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{% block title %}YouTube · {{ timeline.title }}{% endblock %}
+{% block bodyclass %}social{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="/static/social.css">
+{% macro av(p, cls='') %}
+  {% if p.avatar %}<img class="soc-av {{ cls }}" src="/thumbs/{{ p.avatar }}" alt="" loading="lazy">
+  {% else %}<span class="soc-av-ph {{ cls }}">{{ (p.display or p.handle or '?')[:1]|upper }}</span>{% endif %}
+{% endmacro %}
+<div class="soc-appbar">
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}">← {{ timeline.title }}</a>
+  <span class="soc-sep">/</span>
+  <a href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social">Social</a>
+  <div class="soc-tabs">
+    {% for p in platforms %}
+      <a class="soc-tab{% if p == platform %} on{% endif %}" href="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/{{ p }}">{{ labels[p] }}</a>
+    {% endfor %}
+  </div>
+</div>
+
+{% if failed %}<div class="soc-banner"><div class="soc-panel"><p class="error">{{ failed }}</p></div></div>{% endif %}
+{% if error %}<div class="soc-banner"><div class="soc-panel"><p class="error">{{ error }}</p></div></div>{% endif %}
+{% if pending or media_pending %}<div class="soc-banner"><div class="soc-panel"><p class="ok" id="soc-stage">{{ (pending or media_pending).stage or 'Working…' }}</p></div></div>{% endif %}
+
+<div class="sx-yt">
+
+<header class="yt-top">
+  <a href="{{ back }}" class="yt-logo">You<b>Tube</b></a>
+  <form class="yt-search" method="get" action="{{ back }}">
+    <input type="text" name="q" value="{{ q }}" placeholder="Search this timeline">
+    <button type="submit" aria-label="Search">🔍</button>
+  </form>
+  {% if me %}<a href="{{ back }}?u={{ me.handle }}" class="soc-muted" style="text-decoration:none">@{{ me.handle }}</a>{% endif %}
+</header>
+
+<div class="yt-main{% if view != 'feed' %} solo{% endif %}">
+  <section>
+  {% if view == 'post' and post %}
+    <div class="yt-watch">
+      <div class="yt-player">
+        {% if post.media %}
+          {% if post.media_kind == 'video' %}
+            <video controls preload="metadata" src="/thumbs/{{ post.media }}"></video>
+          {% else %}
+            <img src="/thumbs/{{ post.media }}" alt="">
+          {% endif %}
+        {% else %}
+          <div class="yt-thumb plain" style="width:100%;height:100%">{{ post.title or 'Video' }}</div>
+        {% endif %}
+      </div>
+      <h1>{{ post.title or 'Untitled' }}</h1>
+      <div class="yt-meta">
+        <span>{{ post.views_short }} views</span>
+        <span>{{ post.when_at }}</span>
+        {% if post.likes_short %}<span>{{ post.likes_short }} likes</span>{% endif %}
+      </div>
+      <div class="yt-chan">
+        {{ av(post) }}
+        <div>
+          <strong>{{ post.display }}{% if post.verified %} <span class="soc-verify">✓</span>{% endif %}</strong>
+          <span class="soc-muted">@{{ post.handle }} · {{ post.subscribers_short or '—' }} subscribers</span>
+        </div>
+        <form method="post" action="{{ back }}/post/{{ post.id }}/like">
+          <button type="submit">👍 {{ post.likes_short }}</button>
+        </form>
+      </div>
+      {% if post.body %}
+      <div class="yt-desc">
+        <span class="soc-muted">{{ post.views_short }} views · {{ post.when_at }}</span>
+        {{ post.body }}
+      </div>
+      {% endif %}
+      {% if post.you %}
+      <div class="soc-form-row">
+        <form method="post" action="{{ back }}/post/{{ post.id }}/delete" onsubmit="return confirm('Delete this video?')"><button class="soc-danger">Delete video</button></form>
+      </div>
+      {% endif %}
+
+      <div class="soc-form-row" style="border:1px solid #e5e5e5;border-radius:10px;padding:0.6rem">
+        <form method="post" action="{{ back }}/post/{{ post.id }}/media/upload" enctype="multipart/form-data" class="soc-form-row">
+          <input type="file" name="file" accept="video/mp4,video/webm,image/*">
+          <button style="border:1px solid #ccc;border-radius:6px;padding:0.3rem 0.7rem;background:#fff;cursor:pointer">Upload video/thumbnail</button>
+        </form>
+        {% if can_media %}
+        <form method="post" action="{{ back }}/post/{{ post.id }}/media">
+          <button style="border:1px solid #ccc;border-radius:6px;padding:0.3rem 0.7rem;background:#fff;cursor:pointer">Generate thumbnail with AI</button>
+        </form>
+        {% endif %}
+      </div>
+
+      <div class="yt-comments">
+        <h3>{{ post_replies|length }} comment{{ '' if post_replies|length == 1 else 's' }}</h3>
+        {% if profiles %}
+        <form method="post" action="{{ back }}/post/{{ post.id }}/reply" class="yt-compose">
+          <select name="author" aria-label="Comment as" style="border:1px solid #ccc;border-radius:8px;padding:0.35rem">
+            {% for p in profiles %}<option value="{{ p.id }}"{% if me and p.id == me.id %} selected{% endif %}>@{{ p.handle }}</option>{% endfor %}
+          </select>
+          <textarea name="body" rows="2" placeholder="Add a comment…"></textarea>
+          <button>Comment</button>
+        </form>
+        {% endif %}
+        {% for r in post_replies %}
+          <div class="yt-comment">
+            {{ av(r, 'soc-av-sm') }}
+            <div class="yt-comment-body">
+              <strong>@{{ r.handle }}</strong> {{ r.body }}
+              <div class="soc-muted">👍 {{ r.likes }}</div>
+            </div>
+          </div>
+        {% else %}
+          <p class="soc-muted">No comments yet.</p>
+        {% endfor %}
+      </div>
+    </div>
+
+  {% elif view == 'profile' and profile %}
+    <div class="yt-chan" style="border-top:0">
+      {{ av(profile, 'soc-av-lg') }}
+      <div>
+        <h1 style="margin:0;font-size:1.3rem">{{ profile.display }}{% if profile.verified %} <span class="soc-verify">✓</span>{% endif %}</h1>
+        <span class="soc-muted">@{{ profile.handle }} · {{ profile.followers_short }} subscribers · {{ profile.post_count }} videos</span>
+        {% if profile.bio %}<p style="margin:0.3rem 0 0">{{ profile.bio }}</p>{% endif %}
+      </div>
+    </div>
+    <details style="margin:0.5rem 0">
+      <summary class="soc-muted" style="cursor:pointer">Edit channel</summary>
+      <form method="post" action="{{ back }}/profile/{{ profile.id }}" class="yt-compose">
+        <input type="text" name="display" value="{{ profile.display }}" placeholder="Channel name">
+        <input type="text" name="handle" value="{{ profile.handle }}" placeholder="Handle">
+        <textarea name="bio" rows="2" placeholder="Channel description">{{ profile.bio }}</textarea>
+        <div class="soc-form-row">
+          <input type="text" name="followers" value="{{ profile.followers }}" placeholder="Subscribers" style="width:9rem">
+          <label class="soc-muted"><input type="checkbox" name="verified" value="1"{% if profile.verified %} checked{% endif %}> Verified</label>
+        </div>
+        <button>Save channel</button>
+      </form>
+    </details>
+    <div class="yt-grid" style="margin-top:0.8rem">
+      {% for p in profile_posts %}
+        <a class="yt-card" href="{{ back }}?v={{ p.id }}">
+          <div class="yt-thumb{% if not p.media %} plain{% endif %}">
+            {% if p.media %}
+              {% if p.media_kind == 'video' %}<video muted preload="metadata" src="/thumbs/{{ p.media }}"></video>
+              {% else %}<img src="/thumbs/{{ p.media }}" alt="">{% endif %}
+            {% else %}{{ p.title or 'Video' }}{% endif %}
+          </div>
+          <strong>{{ p.title or 'Untitled' }}</strong>
+          <span class="soc-handle">{{ p.display }}</span>
+          <span class="soc-muted">{{ p.views_short }} views{% if p.when_at %} · {{ p.when_at }}{% endif %}</span>
+        </a>
+      {% else %}
+        <p class="soc-muted">No videos on this channel yet.</p>
+      {% endfor %}
+    </div>
+
+  {% elif view == 'notes' %}
+    <h2 style="font-size:1.1rem">Notifications</h2>
+    {% for n in notes_list %}
+      <div class="yt-comment" style="margin:0.6rem 0">
+        <span class="soc-av-ph">{{ {'like':'👍','reply':'💬','mention':'@','comment':'💬'}.get(n.kind,'🔔') }}</span>
+        <div class="yt-comment-body">{{ n.body }}{% if n.when_at %} <span class="soc-muted">· {{ n.when_at }}</span>{% endif %}
+          {% if n.post_id %}<br><a href="{{ back }}?v={{ n.post_id }}" class="soc-handle">View video →</a>{% endif %}
+        </div>
+      </div>
+    {% else %}
+      <p class="soc-muted">No notifications yet.</p>
+    {% endfor %}
+
+  {% elif view == 'dm' %}
+    <h2 style="font-size:1.1rem">Messages</h2>
+    {% for c in dm_convs %}
+      <a class="yt-comment" href="{{ back }}?tab=dm&dm={{ c.other.id }}" style="display:flex;text-decoration:none;color:inherit;margin:0.5rem 0">
+        {{ av(c.other, 'soc-av-sm') }}
+        <div class="yt-comment-body"><strong>@{{ c.other.handle }}</strong>{% if c.unread %} <span class="sx-badge">{{ c.unread }}</span>{% endif %}
+          <div class="soc-muted">{{ (c.last.body or '')[:90] }}</div>
+        </div>
+      </a>
+    {% else %}
+      <p class="soc-muted">No conversations yet. Open a channel and message them.</p>
+    {% endfor %}
+    {% if dm_other %}
+      <h3 style="margin-top:1rem">Chat with @{{ dm_other.handle }}</h3>
+      {% for m in dm_msgs %}
+        <p style="font-size:0.88rem"><strong>@{{ m.from_handle }}</strong> {{ m.body }}</p>
+      {% else %}
+        <p class="soc-muted">Nothing here yet.</p>
+      {% endfor %}
+      <form method="post" action="{{ back }}/dm" class="yt-compose">
+        <input type="hidden" name="to" value="{{ dm_other.id }}">
+        <textarea name="body" rows="2" placeholder="Message…"></textarea>
+        <button>Send</button>
+      </form>
+    {% endif %}
+
+  {% else %}
+    {% if q %}<p class="soc-muted">Results for “{{ q }}” — <a href="{{ back }}">clear</a></p>{% endif %}
+    <div class="yt-grid">
+      {% for p in feed_posts %}
+        <a class="yt-card" href="{{ back }}?v={{ p.id }}">
+          <div class="yt-thumb{% if not p.media %} plain{% endif %}">
+            {% if p.media %}
+              {% if p.media_kind == 'video' %}<video muted preload="metadata" src="/thumbs/{{ p.media }}"></video>
+              {% else %}<img src="/thumbs/{{ p.media }}" alt="">{% endif %}
+            {% else %}{{ p.title or 'Video' }}{% endif %}
+          </div>
+          <strong>{{ p.title or 'Untitled' }}</strong>
+          <span class="soc-handle">{{ p.display }}{% if p.verified %} <span class="soc-verify">✓</span>{% endif %}</span>
+          <span class="soc-muted">{{ p.views_short }} views{% if p.when_at %} · {{ p.when_at }}{% endif %}</span>
+        </a>
+      {% else %}
+        <p class="soc-muted">No videos yet. Generate a batch or upload one from a channel page.</p>
+      {% endfor %}
+    </div>
+  {% endif %}
+  </section>
+
+  {% if view == 'feed' %}
+  <aside class="yt-rail">
+    {% if profiles %}
+    <div class="yt-box yt-compose">
+      <h3>Upload a video</h3>
+      <form method="post" action="{{ back }}/post" enctype="multipart/form-data" class="yt-compose" style="border:0;padding:0">
+        <select name="author" aria-label="Channel">
+          {% for p in profiles %}<option value="{{ p.id }}"{% if me and p.id == me.id %} selected{% endif %}>@{{ p.handle }}{% if p.you %} (you){% endif %}</option>{% endfor %}
+        </select>
+        <input type="text" name="title" placeholder="Video title" required>
+        <textarea name="body" rows="2" placeholder="Description"></textarea>
+        <input type="text" name="when" value="{{ latest_when }}" placeholder="Date">
+        <input type="file" name="file" accept="video/mp4,video/webm,image/*">
+        <button>Upload</button>
+      </form>
+    </div>
+    {% endif %}
+    <div class="yt-box">
+      <h3>Generate with AI</h3>
+      <form method="post" action="/worlds/{{ world.id }}/timelines/{{ timeline.id }}/social/generate" class="yt-compose" style="border:0;padding:0">
+        <input type="hidden" name="platform" value="youtube">
+        <input type="hidden" name="back" value="{{ back }}">
+        <input type="hidden" name="count" value="4">
+        <input type="text" name="brief" placeholder="Optional brief">
+        <button{% if pending %} disabled{% endif %}>Generate 4 videos</button>
+      </form>
+    </div>
+    {% if trends %}
+    <div class="yt-box">
+      <h3>Trending in {{ timeline.title }}</h3>
+      {% for t in trends %}
+        <a class="yt-trend" href="{{ back }}?q={{ t.tag|urlencode }}">{{ t.tag }} <span class="soc-muted">{{ t.count }}</span></a>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="yt-box">
+      <h3>Channels</h3>
+      {% for p in profiles[:30] %}
+        <a class="yt-trend" href="{{ back }}?u={{ p.handle }}">@{{ p.handle }}{% if p.you %} (you){% endif %} <span class="soc-muted">{{ p.followers_short }}</span></a>
+      {% endfor %}
+      <details style="margin-top:0.5rem">
+        <summary class="soc-muted" style="cursor:pointer">Add a channel</summary>
+        <form method="post" action="{{ back }}/profile" class="yt-compose" style="border:0;padding:0">
+          <input type="text" name="display" placeholder="Channel name" required>
+          <input type="text" name="handle" placeholder="Handle (optional)">
+          <input type="text" name="bio" placeholder="About">
+          <button>Add channel</button>
+        </form>
+      </details>
+    </div>
+  </aside>
+  {% endif %}
+
+</div>
+</div>
+
+<script>
+window.SOCIAL = { worldId: {{ world.id }}, timelineId: {{ timeline.id }}, jobId: {{ job_id or 0 }}, mediaJob: {{ media_job or 0 }} };
+</script>
+<script src="/static/social.js" defer></script>
+{% endblock %}

@@ -61,7 +61,7 @@ SCOPES = {"world": "world", "timeline": "timeline", "scene": "scene"}
 
 BUILTIN = [
     ("Role",
-     "You are the guide and world engine of {{world_name}}. "
+     "You are the world engine and narrator of {{world_name}}. "
      "You run the world, not the player's character. Write in present tense, "
      "second person for the player, and stay consistent with established canon."),
     ("World", "{{world_description}}"),
@@ -182,7 +182,22 @@ def effective_extras(conn, world_id, timeline_id=None, scene_id=None):
     return [e for e in found if e["enabled"]]
 
 
-def add_extra(conn, scope, owner_id, title, content):
+def update_extra(conn, extra_id, title=None, content=None, type=None):
+    """Rewrite an existing extra section in place. Returns False when the row is gone."""
+    row = db.one(conn.execute("SELECT * FROM preset_extra WHERE id = ?", (extra_id,)))
+    if not row:
+        return False
+    new_title = (title if title is not None else row.get("title") or "").strip()[:80]
+    new_content = (content if content is not None else row.get("content") or "").strip()
+    new_type = db.normalize_entry_type(type if type is not None else row.get("type") or "NOTE")
+    conn.execute(
+        "UPDATE preset_extra SET title = ?, content = ?, type = ? WHERE id = ?",
+        (new_title, new_content, new_type, extra_id),
+    )
+    return True
+
+
+def add_extra(conn, scope, owner_id, title, content, type="NOTE"):
     if scope not in SCOPES or not (title or "").strip():
         return
     position = conn.execute(
@@ -190,10 +205,11 @@ def add_extra(conn, scope, owner_id, title, content):
         "WHERE scope = ? AND owner_id = ?",
         (scope, owner_id),
     ).fetchone()[0]
+    entry_type = db.normalize_entry_type(type)
     conn.execute(
-        "INSERT INTO preset_extra (scope, owner_id, position, title, content) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (scope, owner_id, position, title.strip()[:80], (content or "").strip()),
+        "INSERT INTO preset_extra (scope, owner_id, position, title, content, type) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (scope, owner_id, position, title.strip()[:80], (content or "").strip(), entry_type),
     )
 
 
@@ -232,8 +248,38 @@ def clone(conn, preset_id, name):
 
 
 def delete(conn, preset_id):
-    """Remove a preset. Anything pointed at it falls back down the chain."""
+    """Remove a preset. Anything pointed at it falls back down the chain.
+
+    The pointer columns (`world.preset_id`, `timeline.preset_id`, `scene.preset_id`) are
+    plain integers with no foreign key, so clearing them is this function's job. Left in
+    place they still *resolve* safely (resolve() treats an unknown id as unset), but the
+    assignment UI would keep showing a preset that no longer exists, and a later preset that
+    reused the id would silently inherit every scope that pointed at the old one.
+    """
+    for table in SCOPES.values():
+        conn.execute(f"UPDATE {table} SET preset_id = NULL WHERE preset_id = ?", (preset_id,))
     conn.execute("DELETE FROM prompt_preset WHERE id = ?", (preset_id,))
+
+
+def repair_pointers(conn):
+    """Clear scope pointers naming a preset that no longer exists.
+
+    `world.preset_id`, `timeline.preset_id` and `scene.preset_id` are plain integers with no
+    foreign key. A world's private presets cascade away when the world is deleted (which
+    does not go through `delete`), so a scope elsewhere that was assigned one keeps a dead
+    id. resolve() already ignores an unknown id, but the assignment UI would keep showing a
+    preset that no longer exists and a later preset reusing the id would silently inherit
+    every scope that pointed at the old one.
+    """
+    fixed = 0
+    for table in SCOPES.values():
+        fixed += conn.execute(
+            f"UPDATE {table} SET preset_id = NULL WHERE preset_id IS NOT NULL "
+            "AND preset_id NOT IN (SELECT id FROM prompt_preset)"
+        ).rowcount
+    if fixed:
+        log.info("cleared %d scope preset pointer(s) naming a missing preset", fixed)
+    return fixed
 
 
 def make_default(conn, preset_id):
